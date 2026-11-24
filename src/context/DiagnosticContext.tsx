@@ -679,13 +679,41 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     try {
       const s = localStorage.getItem(`${STORAGE_PREFIX}DELETED_ORDER_IDS`);
       const arr: string[] = s ? JSON.parse(s) : [];
-      return new Set(
-        arr.map(x => String(x).trim().toLowerCase())
-      );
+      const set = new Set<string>();
+      arr.forEach(x => {
+        const raw = String(x).trim().toLowerCase();
+        if (raw) {
+          set.add(raw);
+          const clean = raw.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
+          if (clean) {
+            set.add(clean);
+            set.add(`atl-ord-${clean}`);
+            set.add(`atl-bar-${clean}`);
+          }
+        }
+      });
+      return set;
     } catch {
       return new Set();
     }
   }, []);
+
+  const isOrderBlacklisted = React.useCallback((oId?: string, oInv?: string, oBar?: string, tombstoneSet?: Set<string>): boolean => {
+    const liveDel = tombstoneSet || getLiveDeletedOrderIds();
+    const candidates = [oId, oInv, oBar].filter(Boolean) as string[];
+    for (const c of candidates) {
+      const raw = String(c).trim().toLowerCase();
+      if (!raw) continue;
+      const clean = raw.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
+      if (
+        liveDel.has(raw) ||
+        (clean && (liveDel.has(clean) || liveDel.has(`atl-ord-${clean}`) || liveDel.has(`atl-bar-${clean}`)))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }, [getLiveDeletedOrderIds]);
 
   const getLiveDeletedPatientIds = React.useCallback((): Set<string> => {
     try {
@@ -854,11 +882,33 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
+          const delSet = new Set<string>();
+          delList.forEach(x => {
+            const raw = String(x).trim().toLowerCase();
+            if (raw) {
+              delSet.add(raw);
+              const clean = raw.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
+              if (clean) {
+                delSet.add(clean);
+                delSet.add(`atl-ord-${clean}`);
+                delSet.add(`atl-bar-${clean}`);
+              }
+            }
+          });
+
           const filtered = parsed.filter((o: DiagnosticOrder) => {
-            const inv = String(o.invoiceNumber || '');
-            const id = String(o.id || '');
-            if (inv.startsWith('INV-FB-') || id.includes('INV-FB-')) return false;
-            return !delList.includes(o.id) && !delList.includes(o.invoiceNumber);
+            const inv = String(o.invoiceNumber || '').trim().toLowerCase();
+            const id = String(o.id || '').trim().toLowerCase();
+            const bar = String(o.barcode || '').trim().toLowerCase();
+            if (inv.startsWith('inv-fb-') || id.includes('inv-fb-') || inv === 'invoice no') return false;
+            const cleanInv = inv.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
+            const cleanId = id.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
+            const cleanBar = bar.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
+            if (delSet.has(id) || delSet.has(inv) || delSet.has(bar)) return false;
+            if (cleanInv && (delSet.has(cleanInv) || delSet.has(`atl-ord-${cleanInv}`) || delSet.has(`atl-bar-${cleanInv}`))) return false;
+            if (cleanId && (delSet.has(cleanId) || delSet.has(`atl-ord-${cleanId}`) || delSet.has(`atl-bar-${cleanId}`))) return false;
+            if (cleanBar && (delSet.has(cleanBar) || delSet.has(`atl-ord-${cleanBar}`) || delSet.has(`atl-bar-${cleanBar}`))) return false;
+            return true;
           });
           const sanitized = sanitizeOrdersCollection(filtered);
           try {
@@ -1438,9 +1488,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               return !inv.startsWith('inv-fb-') && !id.includes('inv-fb-') && inv !== 'invoice no' && inv !== 'invoice_no';
             })
             .filter((o: DiagnosticOrder) => {
-              const oId = String(o.id || '').trim().toLowerCase();
-              const oInv = String(o.invoiceNumber || '').trim().toLowerCase();
-              return !liveDelOrders.has(oId) && !liveDelOrders.has(oInv) && !oInv.startsWith('inv-fb-') && oInv !== 'invoice no';
+              return !isOrderBlacklisted(o.id, o.invoiceNumber, o.barcode, liveDelOrders);
             });
 
           setAllOrders(prev => {
@@ -1497,7 +1545,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               const poKey = (po.invoiceNumber || po.id || '').trim().toUpperCase();
 
               // Skip explicitly deleted or tombstoned orders
-              if (liveDelOrders.has(poId) || liveDelOrders.has(poInv)) {
+              if (isOrderBlacklisted(po.id, po.invoiceNumber, po.barcode, liveDelOrders)) {
                 return;
               }
 
@@ -1505,8 +1553,13 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               if (dirtyEntry && dirtyEntry.order) {
                 sheetMap.set(poKey, dirtyEntry.order);
               } else if (!sheetMap.has(poKey)) {
-                // If order was created locally and has not yet appeared in sheet response, strictly preserve it!
-                sheetMap.set(poKey, po);
+                // Only preserve genuine local orders that have NOT yet synced to Google Sheets
+                // and were created recently (within last 15 minutes).
+                // Do NOT preserve old orders that were already synced, as their absence from sheets means they were DELETED!
+                const isRecentlyCreated = po.createdAt ? (Date.now() - new Date(po.createdAt).getTime() < 15 * 60 * 1000) : false;
+                if (!po.syncedToGoogleSheets && isRecentlyCreated) {
+                  sheetMap.set(poKey, po);
+                }
               } else {
                 const existing = sheetMap.get(poKey);
                 if (existing && !existing.syncedToGoogleSheets) {
@@ -2304,7 +2357,12 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   // Request & Approval Methods
   const requestDeleteOrder = (orderId: string, reason?: string) => {
-    if (currentRole === 'SUPER_ADMIN' || currentRole === 'CENTER_MANAGER') {
+    if (
+      currentRole === 'SUPER_ADMIN' ||
+      currentRole === 'CENTER_MANAGER' ||
+      currentUser?.role === 'SUPER_ADMIN' ||
+      currentUser?.role === 'CENTER_MANAGER'
+    ) {
       approveDeleteOrder(orderId);
       return;
     }
@@ -2336,11 +2394,34 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const approveDeleteOrder = (orderId: string) => {
-    const targetOrder = allOrders.find(o => o.id === orderId || o.invoiceNumber === orderId);
-    const idsToBlacklist: string[] = [orderId];
-    if (targetOrder?.invoiceNumber) idsToBlacklist.push(targetOrder.invoiceNumber);
-    if (targetOrder?.id) idsToBlacklist.push(targetOrder.id);
-    if (targetOrder?.barcode) idsToBlacklist.push(targetOrder.barcode);
+    const targetOrder = allOrders.find(o => {
+      const oId = String(o.id || '').trim().toLowerCase();
+      const oInv = String(o.invoiceNumber || '').trim().toLowerCase();
+      const oBar = String(o.barcode || '').trim().toLowerCase();
+      const targetLower = String(orderId || '').trim().toLowerCase();
+      const cleanTarget = targetLower.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
+      return (
+        oId === targetLower ||
+        oInv === targetLower ||
+        oBar === targetLower ||
+        (cleanTarget && (oId === cleanTarget || oInv === cleanTarget || oBar === cleanTarget || oId === `atl-ord-${cleanTarget}` || oBar === `atl-bar-${cleanTarget}`))
+      );
+    });
+
+    const candidates = [orderId, targetOrder?.invoiceNumber, targetOrder?.id, targetOrder?.barcode].filter(Boolean) as string[];
+    const idsToBlacklist: string[] = [];
+    candidates.forEach(c => {
+      const raw = String(c).trim().toLowerCase();
+      if (raw) {
+        idsToBlacklist.push(raw);
+        const clean = raw.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
+        if (clean) {
+          idsToBlacklist.push(clean);
+          idsToBlacklist.push(`atl-ord-${clean}`);
+          idsToBlacklist.push(`atl-bar-${clean}`);
+        }
+      }
+    });
 
     const currentSaved: string[] = (() => {
       try {
@@ -2359,15 +2440,16 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       console.warn(e);
     }
 
+    // Clear dirty edits so stale edits never resurrect the order
+    idsToBlacklist.forEach(k => {
+      dirtyOrderUpdatesRef.current.delete(k);
+    });
+    savePersistentOrderEdits(dirtyOrderUpdatesRef.current);
+
+    const tombstoneSet = new Set(newDeletedIds.map(x => String(x).trim().toLowerCase()));
+
     setAllOrders(prev => {
-      const updated = prev.filter(o => {
-        const oId = String(o.id || '').toLowerCase();
-        const oInv = String(o.invoiceNumber || '').toLowerCase();
-        return !idsToBlacklist.some(b => {
-          const bLower = String(b).toLowerCase();
-          return bLower === oId || bLower === oInv;
-        });
-      });
+      const updated = prev.filter(o => !isOrderBlacklisted(o.id, o.invoiceNumber, o.barcode, tombstoneSet));
       try {
         localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(updated));
       } catch (e) {
@@ -2377,9 +2459,10 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return updated;
     });
 
-    deleteOrderFromGoogleSheets(orderId, targetOrder?.invoiceNumber, targetOrder?.centerCode, targetOrder?.barcode).catch(() => {});
-    triggerDebouncedFullBackupToSheets(500);
-    logActivity('DELETION_APPROVED', `Admin permanently deleted Order #${targetOrder?.invoiceNumber || orderId}`);
+    const effectiveInvoice = targetOrder?.invoiceNumber || orderId.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
+    const effectiveOrderId = targetOrder?.id || (orderId.startsWith('ATL-ORD-') ? orderId : `ATL-ORD-${orderId}`);
+    deleteOrderFromGoogleSheets(effectiveOrderId, effectiveInvoice, targetOrder?.centerCode, targetOrder?.barcode).catch(() => {});
+    logActivity('DELETION_APPROVED', `Admin permanently deleted Order #${effectiveInvoice || orderId}`);
   };
 
   const rejectDeleteOrder = (orderId: string) => {
@@ -2400,7 +2483,12 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const requestDeletePatient = (patientId: string, reason?: string) => {
-    if (currentRole === 'SUPER_ADMIN' || currentRole === 'CENTER_MANAGER') {
+    if (
+      currentRole === 'SUPER_ADMIN' ||
+      currentRole === 'CENTER_MANAGER' ||
+      currentUser?.role === 'SUPER_ADMIN' ||
+      currentUser?.role === 'CENTER_MANAGER'
+    ) {
       approveDeletePatient(patientId);
       return;
     }
@@ -2506,7 +2594,12 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const requestDeleteExpense = (expenseId: string, reason?: string) => {
-    if (currentRole === 'SUPER_ADMIN' || currentRole === 'CENTER_MANAGER') {
+    if (
+      currentRole === 'SUPER_ADMIN' ||
+      currentRole === 'CENTER_MANAGER' ||
+      currentUser?.role === 'SUPER_ADMIN' ||
+      currentUser?.role === 'CENTER_MANAGER'
+    ) {
       approveDeleteExpense(expenseId);
       return;
     }
@@ -3358,7 +3451,12 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const requestDeleteAppointment = (appointmentId: string, reason?: string) => {
-    if (currentRole === 'SUPER_ADMIN' || currentRole === 'CENTER_MANAGER') {
+    if (
+      currentRole === 'SUPER_ADMIN' ||
+      currentRole === 'CENTER_MANAGER' ||
+      currentUser?.role === 'SUPER_ADMIN' ||
+      currentUser?.role === 'CENTER_MANAGER'
+    ) {
       approveDeleteAppointment(appointmentId);
       return;
     }
@@ -3429,10 +3527,15 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const deleteAppointment = (id: string) => {
-    if (currentRole === 'RECEPTIONIST') {
-      requestDeleteAppointment(id, 'Receptionist removed appointment');
-    } else {
+    if (
+      currentRole === 'SUPER_ADMIN' ||
+      currentRole === 'CENTER_MANAGER' ||
+      currentUser?.role === 'SUPER_ADMIN' ||
+      currentUser?.role === 'CENTER_MANAGER'
+    ) {
       approveDeleteAppointment(id);
+    } else {
+      requestDeleteAppointment(id, 'Receptionist removed appointment');
     }
   };
 

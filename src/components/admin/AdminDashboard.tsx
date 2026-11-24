@@ -240,6 +240,8 @@ export const AdminDashboard: React.FC = () => {
     currentUser, deleteStaff, clearActivities } = useDiagnostic();
 
   const isSuperAdmin = currentRole === 'SUPER_ADMIN' || currentUser?.role === 'SUPER_ADMIN';
+  const isManager = currentRole === 'CENTER_MANAGER' || currentUser?.role === 'CENTER_MANAGER';
+  const isManagerOrAdmin = isSuperAdmin || isManager;
 
   const handleSavePatientEdits = (updatedData: Partial<Patient>) => {
     if (!selectedPatientForEdit) return;
@@ -310,10 +312,10 @@ export const AdminDashboard: React.FC = () => {
     canAuthorizeReports: false
   });
 
-  // Guard: Center Managers cannot access restricted tabs (Staff Credentials, Doctor Approvals, Referral & Affiliation, Center Branches)
+  // Guard: Center Managers cannot access restricted tabs (Staff Credentials, Center Branches)
   useEffect(() => {
     if (!isSuperAdmin) {
-      if (['PAYROLL', 'REFERRAL_LEADERBOARD', 'BRANCHES'].includes(activeTab)) {
+      if (['PAYROLL', 'BRANCHES'].includes(activeTab)) {
         setActiveTab('DASHBOARD');
       }
     }
@@ -2392,8 +2394,8 @@ export const AdminDashboard: React.FC = () => {
           { id: 'MIS_OVERVIEW', label: 'Financial MIS' },
         ].filter(tab => {
           if (!isSuperAdmin) {
-            // Hide Staff Credentials, Deletion Gate, Referral & Approvals, and Center & Branches from Manager
-            if (['DELETION_APPROVALS', 'PAYROLL', 'REFERRAL_LEADERBOARD', 'BRANCHES'].includes(tab.id)) {
+            // Hide Staff Credentials (Payroll) and Center Branches from non-Super-Admin
+            if (['PAYROLL', 'BRANCHES'].includes(tab.id)) {
               return false;
             }
           }
@@ -4865,8 +4867,8 @@ export const AdminDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* TAB: STAFF DELETION APPROVAL GATE (Super Admin Only) */}
-      {activeTab === 'DELETION_APPROVALS' && isSuperAdmin && (
+      {/* TAB: STAFF DELETION APPROVAL GATE */}
+      {activeTab === 'DELETION_APPROVALS' && isManagerOrAdmin && (
         <div className="space-y-6">
           <div className="bg-white border border-rose-200 rounded-3xl p-6 shadow-xs space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
@@ -5826,7 +5828,7 @@ export const AdminDashboard: React.FC = () => {
                                     Disburse
                                   </button>
                                 )}
-                                {isSuperAdmin && (
+                                {(isSuperAdmin || isManager) && (
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -5988,7 +5990,7 @@ export const AdminDashboard: React.FC = () => {
                                     Disburse
                                   </button>
                                 )}
-                                {isSuperAdmin && (
+                                {(isSuperAdmin || isManager) && (
                                   <button
                                     type="button"
                                     onClick={() => {

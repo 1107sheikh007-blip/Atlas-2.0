@@ -107,6 +107,8 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
     requestDeleteOrder,
     approveDeleteOrder,
     requestDeletePatient,
+    approveDeletePatient,
+    approveDeleteAppointment,
     addReferringDoctor,
     appointments,
     addAppointment,
@@ -1822,28 +1824,45 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                       <button
                         type="button"
                         onClick={() => {
-                          const reason = prompt(
-                            `Request deletion for Patient UHID ${selectedPatientId} (${newName})?\n\nNote: This entry will be quarantined and sent to the Super Admin Deletion Gate for approval.\n\nReason for deletion (optional):`
-                          );
-                          if (reason !== null) {
-                            requestDeletePatient(selectedPatientId, reason || 'Requested by reception staff');
-                            showToast(`Patient UHID ${selectedPatientId} deletion requested. Sent to Super Admin Deletion Gate.`);
-                            setSelectedPatientId('');
-                            setNewTitle('Mr.');
-                            setNewFirstName('');
-                            setNewLastName('');
-                            setNewName('');
-                            setNewAge('');
-                            setNewPhone('');
-                            setNewEmail('');
-                            setNewAddress('');
-                            setNewAbhaId('');
+                          if (isSuperAdmin || isManager) {
+                            if (confirm(`Permanently remove Patient ${newName} (UHID: ${selectedPatientId}) and all associated records from database and Google Sheets?`)) {
+                              approveDeletePatient(selectedPatientId);
+                              showToast(`Permanently deleted Patient ${newName}`);
+                              setSelectedPatientId('');
+                              setNewTitle('Mr.');
+                              setNewFirstName('');
+                              setNewLastName('');
+                              setNewName('');
+                              setNewAge('');
+                              setNewPhone('');
+                              setNewEmail('');
+                              setNewAddress('');
+                              setNewAbhaId('');
+                            }
+                          } else {
+                            const reason = prompt(
+                              `Request deletion for Patient UHID ${selectedPatientId} (${newName})?\n\nNote: This entry will be quarantined and sent to the Manager/Admin Deletion Gate for approval.\n\nReason for deletion (optional):`
+                            );
+                            if (reason !== null) {
+                              requestDeletePatient(selectedPatientId, reason || 'Requested by reception staff');
+                              showToast(`Patient UHID ${selectedPatientId} deletion requested. Sent to Deletion Gate.`);
+                              setSelectedPatientId('');
+                              setNewTitle('Mr.');
+                              setNewFirstName('');
+                              setNewLastName('');
+                              setNewName('');
+                              setNewAge('');
+                              setNewPhone('');
+                              setNewEmail('');
+                              setNewAddress('');
+                              setNewAbhaId('');
+                            }
                           }
                         }}
                         className="px-2.5 py-1 bg-rose-50 border border-rose-200 text-rose-700 font-bold rounded-xl text-[10px] hover:bg-rose-100 transition-all cursor-pointer shadow-xs flex items-center gap-1"
                       >
                         <Trash2 className="w-3 h-3 text-rose-600" />
-                        Request Delete
+                        {isSuperAdmin || isManager ? 'Delete Patient' : 'Request Delete'}
                       </button>
                       <button
                         type="button"
@@ -3593,19 +3612,26 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                               <span>{ord.whatsappSent ? 'Resend WA' : 'WhatsApp'}</span>
                             </button>
 
-                            {/* Request Deletion Button */}
+                            {/* Deletion Button */}
                             <button
                               type="button"
                               onClick={() => {
-                                const reason = prompt(
-                                  `Remove Order #${ord.invoiceNumber} (${ord.patient.name}) from your reception queue?\n\nNote: It will be removed from your screen immediately, and permanently purged only after Admin approval.\n\nReason for removal (optional):`
-                                );
-                                if (reason !== null) {
-                                  requestDeleteOrder(ord.id, reason || 'Removed by staff at reception');
-                                  showToast(`Order #${ord.invoiceNumber} removed from your view. Awaiting Admin approval.`);
+                                if (isSuperAdmin || isManager) {
+                                  if (confirm(`Permanently remove Order #${ord.invoiceNumber} (${ord.patient.name}) from database and Google Sheets?`)) {
+                                    approveDeleteOrder(ord.id);
+                                    showToast(`Permanently deleted Order #${ord.invoiceNumber}`);
+                                  }
+                                } else {
+                                  const reason = prompt(
+                                    `Remove Order #${ord.invoiceNumber} (${ord.patient.name}) from your reception queue?\n\nNote: It will be removed from your screen immediately, and permanently purged only after Manager/Admin approval.\n\nReason for removal (optional):`
+                                  );
+                                  if (reason !== null) {
+                                    requestDeleteOrder(ord.id, reason || 'Removed by staff at reception');
+                                    showToast(`Order #${ord.invoiceNumber} removed from your view. Awaiting Manager/Admin approval.`);
+                                  }
                                 }
                               }}
-                              title="Delete / Remove Order (Requires Admin Approval)"
+                              title={isSuperAdmin || isManager ? "Permanently Delete Order" : "Delete / Remove Order (Requires Approval)"}
                               className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg transition-colors inline-flex cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -3990,12 +4016,19 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                             <button
                               type="button"
                               onClick={() => {
-                                if (window.confirm(`Delete appointment for ${apt.patientName}? (Will be sent to Super Admin Delete Gate)`)) {
-                                  deleteAppointment(apt.id);
-                                  showToast(`Appointment removal submitted to Admin Delete Gate.`);
+                                if (isSuperAdmin || isManager) {
+                                  if (window.confirm(`Permanently delete appointment for ${apt.patientName} from database and Google Sheets?`)) {
+                                    deleteAppointment(apt.id);
+                                    showToast(`Permanently deleted appointment for ${apt.patientName}`);
+                                  }
+                                } else {
+                                  if (window.confirm(`Delete appointment for ${apt.patientName}? (Will be sent to Manager/Admin Delete Gate)`)) {
+                                    deleteAppointment(apt.id);
+                                    showToast(`Appointment removal submitted to Admin Delete Gate.`);
+                                  }
                                 }
                               }}
-                              title="Delete Appointment"
+                              title={isSuperAdmin || isManager ? "Permanently Delete Appointment" : "Delete Appointment"}
                               className="p-1.5 bg-slate-50 hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 rounded-xl transition-all inline-flex cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />

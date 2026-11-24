@@ -639,11 +639,14 @@ function doPost(e) {
     if (action === "DELETE_ORDER") {
       var delOrdId = payload.orderId;
       var delInv = payload.invoiceNumber;
+      var delBar = payload.barcode;
       var sheets = ss.getSheets();
       for (var si = 0; si < sheets.length; si++) {
-        if (sheets[si].getName().indexOf("Orders_") === 0) {
+        var sName = sheets[si].getName();
+        if (sName.indexOf("Orders_") === 0 || sName.indexOf("Atlas_Diagnostics_Master_Orders") === 0) {
           if (delOrdId) deleteRowAnyColumn(sheets[si], delOrdId);
           if (delInv) deleteRowAnyColumn(sheets[si], delInv);
+          if (delBar) deleteRowAnyColumn(sheets[si], delBar);
         }
       }
       return createJsonResponse({ status: "SUCCESS", message: "Deleted order " + (delInv || delOrdId) });
@@ -1229,14 +1232,21 @@ function deleteRowByColumnValue(sheet, colIndex, valueToFind) {
 
 function deleteRowAnyColumn(sheet, valueToFind) {
   if (!sheet || !valueToFind) return false;
-  var strFind = String(valueToFind).trim().toLowerCase();
+  var rawStr = String(valueToFind).trim().toLowerCase();
+  if (!rawStr || rawStr === "undefined" || rawStr === "null") return false;
+  var cleanStr = rawStr.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
   var data = sheet.getDataRange().getValues();
   var deleted = false;
   for (var i = data.length - 1; i >= 1; i--) {
     var row = data[i];
     for (var c = 0; c < row.length; c++) {
       var cellVal = String(row[c] || "").trim().toLowerCase();
-      if (cellVal === strFind || cellVal === ("atl-ord-" + strFind) || cellVal === ("atl-bar-" + strFind)) {
+      if (!cellVal) continue;
+      var cellClean = cellVal.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
+      if (
+        cellVal === rawStr ||
+        (cleanStr && (cellVal === cleanStr || cellClean === cleanStr || cellVal === ("atl-ord-" + cleanStr) || cellVal === ("atl-bar-" + cleanStr)))
+      ) {
         sheet.deleteRow(i + 1);
         deleted = true;
         break;
