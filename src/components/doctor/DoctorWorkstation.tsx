@@ -428,6 +428,38 @@ export const DoctorWorkstation: React.FC = () => {
   const currentSavedReport = reports.find(r => r.orderId === selectedOrderId && r.testId === selectedTestId);
   const isAuthorized = currentSavedReport?.status === 'AUTHORIZED';
 
+  const openCurrentReportPreview = () => {
+    if (!activeOrder) return;
+    const rep = reports.find(r => r.orderId === selectedOrderId && r.testId === selectedTestId);
+    const docStaff = staff.find(s => s.name === selectedDoctorName || s.role === 'Radiologist' || s.role === 'Pathologist');
+    const liveHtml = editorContentRef.current || editorContent;
+    setPreviewReport({
+      ...(rep || {
+        id: `PREVIEW-${Date.now().toString().slice(-4)}`,
+        orderId: selectedOrderId,
+        testId: selectedTestId,
+        testName: activeTest?.name || 'Diagnostic Investigation',
+        patientId: activeOrder.patientId,
+        patientName: activeOrder.patient.name,
+        patientAge: activeOrder.patient.age,
+        patientGender: activeOrder.patient.gender,
+        category: activeTest?.category || 'Radiology',
+        status: 'DRAFT',
+        attachments: [],
+      }),
+      findingsHtml: liveHtml,
+      impression,
+      recommendations,
+      doctorName: selectedDoctorName,
+      doctorSpecialty: selectedDoctorSpecialty,
+      doctorRegistrationNo: docStaff?.registrationNo || selectedDoctorRegNo,
+      doctorSignatureUrl: docStaff?.signatureUrl,
+      doctorSealUrl: docStaff?.sealUrl,
+      fontSize: editorFontSize,
+      lineHeight: editorLineHeight
+    });
+  };
+
   return (
     <div className="space-y-6">
       {/* Toast */}
@@ -855,7 +887,7 @@ export const DoctorWorkstation: React.FC = () => {
               </div>
 
               {/* Microsoft Word / Google Docs Style WYSIWYG Report Editor */}
-              <div className="border border-slate-300 rounded-2xl overflow-hidden shadow-xs flex flex-col min-h-[620px] max-h-[820px]">
+              <div className="border border-slate-300 rounded-2xl overflow-hidden shadow-xs flex flex-col min-h-[680px] max-h-[900px]">
                 <WordStyleReportEditor
                   html={editorContent}
                   onChange={handleEditorChange}
@@ -863,6 +895,9 @@ export const DoctorWorkstation: React.FC = () => {
                   onDocumentFontSizeChange={setEditorFontSize}
                   documentLineHeight={editorLineHeight}
                   onDocumentLineHeightChange={setEditorLineHeight}
+                  documentTitle={activeTest?.name ? `${activeTest.name} — ${activeOrder.patient.name}` : undefined}
+                  onSaveDraft={handleSaveDraft}
+                  onOpenPrintPreview={openCurrentReportPreview}
                   patientPreview={(() => {
                     const dt = activeOrder?.createdAt ? new Date(activeOrder.createdAt) : new Date();
                     const dd = String(dt.getDate()).padStart(2, '0');
@@ -1010,36 +1045,7 @@ export const DoctorWorkstation: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => {
-                      const rep = reports.find(r => r.orderId === selectedOrderId && r.testId === selectedTestId);
-                      const docStaff = staff.find(s => s.name === selectedDoctorName || s.role === 'Radiologist' || s.role === 'Pathologist');
-                      const liveHtml = editorContentRef.current || editorContent;
-                      setPreviewReport({
-                        ...(rep || {
-                          id: `PREVIEW-${Date.now().toString().slice(-4)}`,
-                          orderId: selectedOrderId,
-                          testId: selectedTestId,
-                          testName: activeTest?.name || 'Diagnostic Investigation',
-                          patientId: activeOrder.patientId,
-                          patientName: activeOrder.patient.name,
-                          patientAge: activeOrder.patient.age,
-                          patientGender: activeOrder.patient.gender,
-                          category: activeTest?.category || 'Radiology',
-                          status: 'DRAFT',
-                          attachments: [],
-                        }),
-                        findingsHtml: liveHtml,
-                        impression,
-                        recommendations,
-                        doctorName: selectedDoctorName,
-                        doctorSpecialty: selectedDoctorSpecialty,
-                        doctorRegistrationNo: docStaff?.registrationNo || selectedDoctorRegNo,
-                        doctorSignatureUrl: docStaff?.signatureUrl,
-                        doctorSealUrl: docStaff?.sealUrl,
-                        fontSize: editorFontSize,
-                        lineHeight: editorLineHeight
-                      });
-                    }}
+                    onClick={openCurrentReportPreview}
                     className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-sky-50 hover:bg-sky-100 text-sky-800 font-bold rounded-xl text-xs transition-colors cursor-pointer"
                   >
                     <Eye className="w-4 h-4 text-sky-600" />

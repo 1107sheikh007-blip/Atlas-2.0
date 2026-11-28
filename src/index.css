@@ -237,6 +237,30 @@
   background: rgba(14, 165, 233, 0.14);
   pointer-events: none;
 }
+.ProseMirror u,
+.atlas-prosemirror-sheet u {
+  text-decoration: underline !important;
+  text-underline-offset: 2px;
+}
+.ProseMirror sub,
+.atlas-prosemirror-sheet sub {
+  vertical-align: sub;
+  font-size: smaller;
+}
+.ProseMirror sup,
+.atlas-prosemirror-sheet sup {
+  vertical-align: super;
+  font-size: smaller;
+}
+.ProseMirror hr.atlas-page-break,
+.atlas-prosemirror-sheet hr.atlas-page-break,
+.ProseMirror hr[data-page-break="true"],
+.atlas-prosemirror-sheet hr[data-page-break="true"] {
+  border: none;
+  border-top: 2px dashed #3b82f6;
+  margin: 10px 0;
+  position: relative;
+}
 
 /* Keep A4 stationery canvas paper white & crisp black ink even in dark theme */
 html.dark #printable-report,

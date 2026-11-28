@@ -126,6 +126,13 @@ export const printElement = (
             zoom: 0.90 !important;
             transform-origin: top center !important;
           }
+          .atlas-print-container.is-printable-report,
+          .atlas-print-container.is-printable-report * {
+            zoom: 1 !important;
+          }
+          .atlas-print-container.is-printable-report {
+            font-family: 'Times New Roman', Georgia, Times, serif !important;
+          }
           #printable-report,
           #printable-report * {
             zoom: 1 !important;
@@ -208,6 +215,17 @@ export const printElement = (
             background-color: transparent !important;
             padding: 1px 8px 1px 0 !important;
           }
+          .report-content-body u {
+            text-decoration: underline !important;
+            text-underline-offset: 2px;
+          }
+          .report-content-body hr[data-page-break="true"] {
+            border: none !important;
+            height: 0 !important;
+            margin: 0 !important;
+            page-break-after: always !important;
+            break-after: page !important;
+          }
           .report-content-body h2,
           .report-content-body h3,
           .report-content-body h4 {
@@ -247,7 +265,7 @@ export const printElement = (
         </style>
       </head>
       <body>
-        <div class="atlas-print-container">
+        <div class="atlas-print-container ${element.id === 'printable-report' ? 'is-printable-report' : ''}">
           ${element.innerHTML}
         </div>
       </body>
