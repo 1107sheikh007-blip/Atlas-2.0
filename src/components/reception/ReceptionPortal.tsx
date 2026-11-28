@@ -16,6 +16,10 @@ import {
   sortOrdersChronologicallyDescending
 } from '../../utils/dateUtils';
 import {
+  buildConsolidatedBeneficiaries,
+  normalizeEntityKey
+} from '../../utils/entityMatching';
+import {
   UserPlus,
   Receipt,
   Barcode as BarcodeIcon,
@@ -516,13 +520,26 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
     return referrers.find(r => r.id === selectedDoctorId) || null;
   }, [selectedDoctorId, referrers]);
 
+  const allBeneficiaryOptions = useMemo(() => {
+    const consolidated = buildConsolidatedBeneficiaries(referrers, orders, {
+      includeRejected: false,
+      includePending: true
+    }).filter(b => normalizeEntityKey(b.name) !== 'atlasself');
+    return [ATLAS_SELF_BENEFICIARY as any, ...consolidated];
+  }, [referrers, orders]);
+
   const selectedBeneficiaryObj = useMemo(() => {
     if (!selectedBeneficiaryId) return null;
     if (selectedBeneficiaryId === ATLAS_SELF_BENEFICIARY.id || selectedBeneficiaryId === 'Atlas Self') {
       return ATLAS_SELF_BENEFICIARY as any;
     }
-    return referrers.find(r => r.id === selectedBeneficiaryId) || null;
-  }, [selectedBeneficiaryId, referrers]);
+    const qNorm = normalizeEntityKey(selectedBeneficiaryId);
+    return (
+      allBeneficiaryOptions.find(r => r.id === selectedBeneficiaryId || (qNorm && normalizeEntityKey(r.name) === qNorm)) ||
+      referrers.find(r => r.id === selectedBeneficiaryId) ||
+      null
+    );
+  }, [selectedBeneficiaryId, allBeneficiaryOptions, referrers]);
 
   const isDocHardlinkedToPatientOrOrder = Boolean(
     (orderBeingEdited && (orderBeingEdited.referringDoctorId || orderBeingEdited.referringDoctorName)) ||
@@ -596,18 +613,25 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
   }, [doctorSearchQuery, approvedReferrers, pendingReferrers]);
 
   const filteredBeneficiaries = useMemo(() => {
-    const allList = [ATLAS_SELF_BENEFICIARY as any, ...referrers.filter(r => r.id !== ATLAS_SELF_BENEFICIARY.id && r.name !== 'Atlas Self')];
     const query = beneficiarySearchQuery.trim().toLowerCase();
-    if (!query) return allList;
-    return allList.filter(r => {
+    const qNorm = normalizeEntityKey(query);
+    if (!query) return allBeneficiaryOptions;
+    return allBeneficiaryOptions.filter(r => {
       const name = (r.name || '').toLowerCase();
       const spec = (r.specialty || '').toLowerCase();
       const hosp = (r.hospital || '').toLowerCase();
       const org = (r.organizationName || '').toLowerCase();
       const phone = (r.phone || '').toLowerCase();
-      return name.includes(query) || spec.includes(query) || hosp.includes(query) || org.includes(query) || phone.includes(query);
+      return (
+        name.includes(query) ||
+        spec.includes(query) ||
+        hosp.includes(query) ||
+        org.includes(query) ||
+        phone.includes(query) ||
+        (qNorm.length >= 2 && (normalizeEntityKey(r.name).includes(qNorm) || normalizeEntityKey(r.organizationName).includes(qNorm)))
+      );
     });
-  }, [beneficiarySearchQuery, referrers]);
+  }, [beneficiarySearchQuery, allBeneficiaryOptions]);
 
   // Billing & Payment
   const [customTariff, setCustomTariff] = useState<number | null>(null);
@@ -680,17 +704,15 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
       );
       setSelectedDoctorId(matchedDoc ? matchedDoc.id : (orderBeingEdited.referringDoctorId || ''));
 
-      // 2. Resolve linked beneficiary
-      const isDiff = Boolean(
-        orderBeingEdited.commissionBeneficiaryName &&
-        orderBeingEdited.referringDoctorName &&
-        orderBeingEdited.commissionBeneficiaryName.toLowerCase() !== orderBeingEdited.referringDoctorName.toLowerCase()
-      );
+      // 2. Resolve linked beneficiary across all consolidated doctor, organization & historical beneficiaries
+      const benNorm = normalizeEntityKey(orderBeingEdited.commissionBeneficiaryName);
+      const docNorm = normalizeEntityKey(orderBeingEdited.referringDoctorName);
+      const isDiff = Boolean(benNorm && (!docNorm || benNorm !== docNorm));
       setIsBeneficiaryDifferent(isDiff);
-      const matchedBen = isDiff ? referrers.find(r =>
+      const matchedBen = isDiff ? allBeneficiaryOptions.find(r =>
         (orderBeingEdited.commissionBeneficiaryId && r.id === orderBeingEdited.commissionBeneficiaryId) ||
-        (r.organizationName && r.organizationName.toLowerCase() === orderBeingEdited.commissionBeneficiaryName?.toLowerCase()) ||
-        (r.name.toLowerCase() === orderBeingEdited.commissionBeneficiaryName?.toLowerCase())
+        (benNorm && normalizeEntityKey(r.name) === benNorm) ||
+        (benNorm && normalizeEntityKey(r.organizationName) === benNorm)
       ) : null;
       setSelectedBeneficiaryId(matchedBen ? matchedBen.id : (orderBeingEdited.commissionBeneficiaryId || ''));
       const discVal = Number(orderBeingEdited.discountAmount) || 0;
@@ -1229,7 +1251,9 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
 
       if (orderBeingEdited) {
         const docObj = selectedDoctorId ? referrers.find(r => r.id === selectedDoctorId) : undefined;
-        const beneficiaryObj = (isBeneficiaryDifferent && selectedBeneficiaryId) ? referrers.find(r => r.id === selectedBeneficiaryId) : undefined;
+        const beneficiaryObj = (isBeneficiaryDifferent && selectedBeneficiaryId)
+          ? allBeneficiaryOptions.find(r => r.id === selectedBeneficiaryId || normalizeEntityKey(r.name) === normalizeEntityKey(selectedBeneficiaryId))
+          : undefined;
 
         const updatedPatientData = {
           ...orderBeingEdited.patient,
@@ -1286,7 +1310,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
             : (docObj ? docObj.id : (selectedDoctorId || undefined)),
           commissionBeneficiaryName: isBeneficiaryDifferent
             ? (selectedBeneficiaryId === ATLAS_SELF_BENEFICIARY.id ? 'Atlas Self' : (beneficiaryObj ? (beneficiaryObj.name || beneficiaryObj.organizationName) : (selectedBeneficiaryId || undefined)))
-            : (docObj ? docObj.name : (selectedDoctorId || 'Direct Walk-in')),
+            : (docObj ? (docObj.organizationName || docObj.name) : (selectedDoctorId || 'Direct Walk-in')),
           appointmentDate: normDate,
           appointmentTime,
           notes: orderNotes,
@@ -1343,7 +1367,9 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
       }
 
       const effectiveDoc = selectedDoctorId ? referrers.find(r => r.id === selectedDoctorId) : undefined;
-      const effectiveBen = (isBeneficiaryDifferent && selectedBeneficiaryId) ? referrers.find(r => r.id === selectedBeneficiaryId) : undefined;
+      const effectiveBen = (isBeneficiaryDifferent && selectedBeneficiaryId)
+        ? allBeneficiaryOptions.find(r => r.id === selectedBeneficiaryId || normalizeEntityKey(r.name) === normalizeEntityKey(selectedBeneficiaryId))
+        : undefined;
 
       const createdOrder = createOrder({
         patientId: finalPatientId,
@@ -1351,8 +1377,8 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
         testIds: selectedTestIds,
         referringDoctorId: selectedDoctorId || undefined,
         commissionBeneficiaryId: isBeneficiaryDifferent && selectedBeneficiaryId ? (selectedBeneficiaryId === ATLAS_SELF_BENEFICIARY.id ? 'Atlas Self' : selectedBeneficiaryId) : (effectiveDoc ? effectiveDoc.id : undefined),
-        commissionBeneficiaryName: isBeneficiaryDifferent && selectedBeneficiaryId 
-          ? (selectedBeneficiaryId === ATLAS_SELF_BENEFICIARY.id ? 'Atlas Self' : (effectiveBen ? (effectiveBen.organizationName || effectiveBen.name) : undefined)) 
+        commissionBeneficiaryName: isBeneficiaryDifferent && selectedBeneficiaryId
+          ? (selectedBeneficiaryId === ATLAS_SELF_BENEFICIARY.id ? 'Atlas Self' : (effectiveBen ? (effectiveBen.name || effectiveBen.organizationName) : selectedBeneficiaryId))
           : (effectiveDoc ? (effectiveDoc.organizationName || effectiveDoc.name) : undefined),
         discountPct,
         discountReason: discountPct > 0 ? (discountReason || 'Authorized front-desk concession') : undefined,
@@ -2480,7 +2506,12 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                                         {r.name || r.organizationName}
                                       </div>
                                       <div className="text-[10px] text-slate-400 dark:text-slate-400 truncate">
-                                        {r.hospital || 'Direct Clinic'} • {r.commissionPct || 0}% commission
+                                        {r.isSyntheticOrg
+                                          ? (r.specialty || 'Partner Organization')
+                                          : r.organizationName && normalizeEntityKey(r.organizationName) !== normalizeEntityKey(r.name)
+                                            ? `Org: ${r.organizationName}`
+                                            : (r.hospital || 'Direct Clinic')}{' '}
+                                        • {r.commissionPct || 0}% commission{r.status === 'PENDING_APPROVAL' ? ' • Pending' : ''}
                                       </div>
                                     </div>
                                     {isSelected && <Check className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />}

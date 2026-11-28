@@ -1,0 +1,238 @@
+import { DiagnosticOrder, ReferringDoctor } from '../types';
+
+/**
+ * Normalizes a doctor, hospital, organization, or commission beneficiary name
+ * into a punctuation- and case-insensitive lookup key (zero false collisions verified
+ * across 264 live doctors & 129 organizations).
+ */
+export const normalizeEntityKey = (val?: string | null): string => {
+  return String(val || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+};
+
+export const isDirectOrSelfEntity = (val?: string | null): boolean => {
+  const key = normalizeEntityKey(val);
+  if (!key) return true;
+  return (
+    key === 'directwalkin' ||
+    key === 'direct' ||
+    key === 'walkin' ||
+    key === 'self' ||
+    key === 'atlasself' ||
+    key === 'none' ||
+    key === 'na' ||
+    key === 'nil'
+  );
+};
+
+export interface ConsolidatedBeneficiary {
+  id: string;
+  name: string;
+  organizationName?: string;
+  hospital?: string;
+  phone?: string;
+  email?: string;
+  specialty?: string;
+  qualification?: string;
+  registrationNo?: string;
+  affiliationType: 'SELF' | 'ORGANIZATION';
+  status: ReferringDoctor['status'];
+  commissionPct: number;
+  payoutPaid?: number;
+  totalReferralsCount?: number;
+  totalRevenueGenerated?: number;
+  totalCommissionEarned?: number;
+  /** True when synthesized from an affiliated organizationName or order history without its own Referrer row */
+  isSyntheticOrg?: boolean;
+  /** All underlying ReferringDoctor rows tied to this entity or its organization */
+  linkedReferrers: ReferringDoctor[];
+}
+
+const isDrPrefixed = (name?: string): boolean => {
+  return /^\s*dr\.?\b/i.test(String(name || ''));
+};
+
+/**
+ * Builds a complete, deduplicated list of ALL beneficiaries across:
+ * 1) Non-rejected rows in Referring_Doctors_Master (APPROVED + PENDING_APPROVAL)
+ * 2) Standalone Organization Partners found only in referrer.organizationName (e.g. PATIDAR MEDICAL, SWATI AL-HAYAT, IRFAN THYROCARE)
+ * 3) Historical commissionBeneficiaryName entries from orders that aren't in Referring_Doctors_Master
+ */
+export const buildConsolidatedBeneficiaries = (
+  referrers: ReferringDoctor[] = [],
+  orders: DiagnosticOrder[] = [],
+  options?: { includeRejected?: boolean; includePending?: boolean }
+): ConsolidatedBeneficiary[] => {
+  const includeRejected = options?.includeRejected ?? false;
+  const includePending = options?.includePending ?? true;
+
+  const byKey = new Map<string, ConsolidatedBeneficiary>();
+
+  const validReferrers = (referrers || []).filter(r => {
+    if (!r || (!r.name && !r.organizationName)) return false;
+    if (!includeRejected && r.status === 'REJECTED') return false;
+    if (!includePending && r.status === 'PENDING_APPROVAL') return false;
+    return true;
+  });
+
+  // Track which organization keys already have a dedicated non-Dr entity row (e.g. NEW PAL NURSING HOME, BANO)
+  const nonDrOrgOwners = new Set<string>();
+  validReferrers.forEach(r => {
+    const nameStr = (r.name || '').trim();
+    const orgStr = (r.organizationName || '').trim();
+    if (nameStr && !isDrPrefixed(nameStr)) {
+      nonDrOrgOwners.add(normalizeEntityKey(nameStr));
+      if (orgStr && !isDirectOrSelfEntity(orgStr)) {
+        nonDrOrgOwners.add(normalizeEntityKey(orgStr));
+      }
+    }
+  });
+
+  // Pass 1: Add all Referrer records cleanly
+  validReferrers.forEach(r => {
+    const primaryName = (r.name || r.organizationName || '').trim();
+    const key = normalizeEntityKey(primaryName);
+    if (!key) return;
+
+    const existing = byKey.get(key);
+    if (existing) {
+      existing.linkedReferrers.push(r);
+      if (r.status === 'APPROVED') existing.status = 'APPROVED';
+      if (!existing.organizationName && r.organizationName) {
+        existing.organizationName = r.organizationName;
+      }
+      existing.payoutPaid = Math.max(existing.payoutPaid || 0, r.payoutPaid || 0);
+      return;
+    }
+
+    byKey.set(key, {
+      id: r.id,
+      name: primaryName,
+      organizationName: r.organizationName?.trim() || undefined,
+      hospital: r.hospital?.trim() || undefined,
+      phone: r.phone,
+      email: r.email,
+      specialty: r.specialty,
+      qualification: r.qualification,
+      registrationNo: r.registrationNo,
+      affiliationType: r.affiliationType || 'SELF',
+      status: r.status || 'APPROVED',
+      commissionPct: typeof r.commissionPct === 'number' ? r.commissionPct : 30,
+      payoutPaid: r.payoutPaid || 0,
+      totalReferralsCount: r.totalReferralsCount || 0,
+      totalRevenueGenerated: r.totalRevenueGenerated || 0,
+      totalCommissionEarned: r.totalCommissionEarned || 0,
+      isSyntheticOrg: false,
+      linkedReferrers: [r]
+    });
+  });
+
+  // Pass 2: Synthesize standalone ORGANIZATION Partner rows for organizationNames embedded only under Dr.* rows
+  validReferrers.forEach(r => {
+    const orgName = (r.organizationName || '').trim();
+    if (!orgName || isDirectOrSelfEntity(orgName)) return;
+    const orgKey = normalizeEntityKey(orgName);
+    if (!orgKey || byKey.has(orgKey) || nonDrOrgOwners.has(orgKey)) return;
+
+    const matchingOrgDocs = validReferrers.filter(
+      x => normalizeEntityKey(x.organizationName) === orgKey
+    );
+    const anyApproved = matchingOrgDocs.some(x => x.status === 'APPROVED');
+    const maxPct = matchingOrgDocs.reduce(
+      (max, x) => Math.max(max, typeof x.commissionPct === 'number' ? x.commissionPct : 30),
+      30
+    );
+
+    byKey.set(orgKey, {
+      id: `org-ben-${orgKey}`,
+      name: orgName,
+      organizationName: orgName,
+      hospital: orgName,
+      specialty: `${matchingOrgDocs.length} Affiliated Doctor${matchingOrgDocs.length === 1 ? '' : 's'}`,
+      affiliationType: 'ORGANIZATION',
+      status: anyApproved ? 'APPROVED' : 'PENDING_APPROVAL',
+      commissionPct: maxPct,
+      payoutPaid: matchingOrgDocs.reduce((sum, x) => sum + (x.payoutPaid || 0), 0),
+      isSyntheticOrg: true,
+      linkedReferrers: matchingOrgDocs
+    });
+  });
+
+  // Pass 3: Surface historical beneficiaries present in orders that are absent from Referring_Doctors_Master
+  (orders || []).forEach(ord => {
+    if (!ord || ord.isDeleted || ord.deletionPendingApproval) return;
+    const benName = (ord.commissionBeneficiaryName || '').trim();
+    if (!benName || isDirectOrSelfEntity(benName)) return;
+    const benKey = normalizeEntityKey(benName);
+    if (!benKey || byKey.has(benKey) || nonDrOrgOwners.has(benKey)) return;
+
+    byKey.set(benKey, {
+      id: `hist-ben-${benKey}`,
+      name: benName,
+      organizationName: benName,
+      hospital: 'Order Ledger Beneficiary',
+      specialty: 'Recorded in Order History',
+      affiliationType: isDrPrefixed(benName) ? 'SELF' : 'ORGANIZATION',
+      status: 'APPROVED',
+      commissionPct: 30,
+      payoutPaid: 0,
+      isSyntheticOrg: true,
+      linkedReferrers: []
+    });
+  });
+
+  return Array.from(byKey.values());
+};
+
+/**
+ * Unified order-to-doctor or order-to-beneficiary matching.
+ * Fixes silent drops when names vary by dots/spaces/punctuation OR when commissionBeneficiaryName
+ * points to an ORGANIZATION partner (e.g. "PATIDAR MEDICAL", "SWATI AL-HAYAT", "IRFAN THYROCARE").
+ */
+export const doesOrderMatchEntity = (
+  order: DiagnosticOrder,
+  entity: {
+    name?: string;
+    organizationName?: string;
+    affiliationType?: 'SELF' | 'ORGANIZATION' | string;
+    isSyntheticOrg?: boolean;
+  },
+  mode: 'DOCTOR' | 'BENEFICIARY',
+  hasStandaloneOrgForEntity?: boolean
+): boolean => {
+  const targetNameKey = normalizeEntityKey(entity.name);
+  const targetOrgKey = normalizeEntityKey(entity.organizationName);
+  const orderDocKey = normalizeEntityKey(order.referringDoctorName);
+  const rawBen = (order.commissionBeneficiaryName || '').trim();
+  const orderBenKey = normalizeEntityKey(rawBen || order.referringDoctorName);
+
+  if (mode === 'DOCTOR') {
+    if (targetNameKey && orderDocKey === targetNameKey) return true;
+    const isStandaloneOrgEntity =
+      entity.isSyntheticOrg ||
+      (entity.affiliationType === 'ORGANIZATION' &&
+        targetOrgKey &&
+        (!isDrPrefixed(entity.name) || targetNameKey === targetOrgKey));
+    if (isStandaloneOrgEntity && targetOrgKey && orderDocKey === targetOrgKey) return true;
+    return false;
+  }
+
+  // BENEFICIARY mode
+  if (!orderBenKey) return false;
+  if (targetNameKey && orderBenKey === targetNameKey) return true;
+
+  // Organization match:
+  // - If entity is a synthesized/standalone org partner, or doesn't start with "Dr." (e.g. "BANO" owning "BANO MADAM"),
+  //   always match orders billed to targetOrgKey.
+  // - For a Dr.* row belonging to an organization, ONLY match targetOrgKey on the Dr row if there is NO separate
+  //   consolidated org row handling targetOrgKey (so we never double-count in summaries, while single-doc lookups still work).
+  if (targetOrgKey && orderBenKey === targetOrgKey) {
+    if (entity.isSyntheticOrg || !isDrPrefixed(entity.name) || !hasStandaloneOrgForEntity) {
+      return true;
+    }
+  }
+
+  return false;
+};

@@ -785,7 +785,13 @@ export const sanitizeOrderRecord = (ord: any, existingPatients: Patient[] = []):
     barcode: `ATL-BAR-${cleanInvoice}`,
     centerId: ord.centerId || 'cnt-01',
     centerCode: ord.centerCode || 'ATL-MAIN',
-    syncedToGoogleSheets: ord.syncedToGoogleSheets !== undefined ? ord.syncedToGoogleSheets : true
+    syncedToGoogleSheets: ord.syncedToGoogleSheets !== undefined ? ord.syncedToGoogleSheets : true,
+    isDeleted: ord.isDeleted,
+    deletionPendingApproval: ord.deletionPendingApproval,
+    deletedByStaffName: ord.deletedByStaffName,
+    deletionReason: ord.deletionReason,
+    deletionRequestedAt: ord.deletionRequestedAt,
+    updatedAt: (ord as any).updatedAt
   };
 };
 
@@ -845,18 +851,32 @@ export const sanitizeOrdersCollection = (rawOrders: any[], existingPatients: Pat
   // 2. Deduplicate only identical invoice numbers: if two items have identical invoice numbers,
   // preserve the one with higher paid amount, synced status, or later timestamp
   const dedupMap = new Map<string, DiagnosticOrder>();
-  sanitizedList.forEach(item => {
+  sanitizedList.forEach((item, idx) => {
     const key = (item.invoiceNumber || item.id || '').trim().toUpperCase();
     if (!key) return;
     const existing = dedupMap.get(key);
     if (!existing) {
       dedupMap.set(key, item);
-    } else {
-      const existingTime = new Date((existing as any).updatedAt || existing.createdAt).getTime();
-      const itemTime = new Date((item as any).updatedAt || item.createdAt).getTime();
-      if (itemTime > existingTime || (!existing.syncedToGoogleSheets && item.syncedToGoogleSheets)) {
-        dedupMap.set(key, item);
-      }
+      return;
+    }
+
+    const normN = (s?: string) => String(s || '').toLowerCase().replace(/^(mr\.?|mrs\.?|ms\.?|miss|smt\.?|shri|master|baby|dr\.?)\s+/i, '').replace(/[^a-z0-9]/g, '');
+    const normP = (s?: string) => String(s || '').replace(/\D/g, '').slice(-10);
+    const samePatient =
+      (item.patientId && existing.patientId && item.patientId === existing.patientId) ||
+      (normP(item.patient?.phone) && normP(existing.patient?.phone) && normP(item.patient?.phone) === normP(existing.patient?.phone)) ||
+      (normN(item.patient?.name) && normN(existing.patient?.name) && normN(item.patient?.name) === normN(existing.patient?.name));
+
+    if (!samePatient) {
+      // Preserve colliding orders belonging to DIFFERENT patients across devices
+      dedupMap.set(`${key}__${item.patientId || normN(item.patient?.name) || idx}`, item);
+      return;
+    }
+
+    const existingTime = new Date((existing as any).updatedAt || existing.createdAt).getTime();
+    const itemTime = new Date((item as any).updatedAt || item.createdAt).getTime();
+    if (itemTime > existingTime || (!existing.syncedToGoogleSheets && item.syncedToGoogleSheets)) {
+      dedupMap.set(key, item);
     }
   });
 

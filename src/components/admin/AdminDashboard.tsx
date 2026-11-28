@@ -14,6 +14,10 @@ import {
   sortOrdersChronologicallyDescending
 } from '../../utils/dateUtils';
 import {
+  normalizeEntityKey,
+  buildConsolidatedBeneficiaries
+} from '../../utils/entityMatching';
+import {
   Crown,
   TrendingUp,
   TrendingDown,
@@ -1650,8 +1654,56 @@ export const AdminDashboard: React.FC = () => {
     return false;
   }, [normalizeRefName]);
 
-  // Strict Beneficiary-Only Matching helper: Commission strictly belongs to the Beneficiary, NOT the Prescribing Doctor (unless Doctor is Self-Beneficiary)
-  const isOrderBeneficiaryMatching = useCallback((ord: DiagnosticOrder, r: ReferringDoctor) => {
+  // Consolidated Partner & Beneficiary Directory (All Referrers + Embedded Org Partners + Historical Order Beneficiaries)
+  const { consolidatedPartners, standaloneOrgKeySet } = useMemo(() => {
+    const consolidated = buildConsolidatedBeneficiaries(referrers, allOrders, {
+      includeRejected: false,
+      includePending: true
+    });
+    const orgKeys = new Set<string>();
+    const docs: Array<ReferringDoctor & { isSyntheticOrg?: boolean }> = consolidated.map(item => {
+      const ref0 = item.linkedReferrers[0];
+      const base: ReferringDoctor & { isSyntheticOrg?: boolean } = {
+        ...(ref0 || {
+          id: item.id,
+          name: item.name,
+          specialty: item.specialty || 'Referral Partner',
+          hospital: item.hospital || item.organizationName || 'Partner Center',
+          phone: item.phone || '',
+          email: item.email || '',
+          commissionPct: item.commissionPct ?? 30,
+          affiliationType: item.affiliationType,
+          organizationName: item.organizationName,
+          status: item.status,
+          totalReferralsCount: 0,
+          totalRevenueGenerated: 0,
+          totalCommissionEarned: 0,
+          payoutPaid: item.payoutPaid || 0,
+          addedByRole: 'SUPER_ADMIN',
+          addedAt: '2026-01-01T00:00:00.000Z'
+        }),
+        id: item.id,
+        name: item.name,
+        specialty: item.specialty || ref0?.specialty || 'Referral Partner',
+        hospital: item.hospital || ref0?.hospital || item.organizationName || 'Partner Center',
+        affiliationType: item.affiliationType,
+        organizationName: item.organizationName,
+        status: item.status,
+        commissionPct: item.commissionPct,
+        payoutPaid: item.payoutPaid || 0,
+        isSyntheticOrg: item.isSyntheticOrg
+      };
+      const nKey = normalizeRefName(item.name);
+      if (nKey && (item.isSyntheticOrg || !item.name.toLowerCase().startsWith('dr.'))) {
+        orgKeys.add(nKey);
+      }
+      return base;
+    });
+    return { consolidatedPartners: docs, standaloneOrgKeySet: orgKeys };
+  }, [referrers, allOrders, normalizeRefName]);
+
+  // Strict Beneficiary Matching helper: matches Doctor & Organization Partners accurately without dropping dotted/org names
+  const isOrderBeneficiaryMatching = useCallback((ord: DiagnosticOrder, r: ReferringDoctor & { isSyntheticOrg?: boolean }) => {
     const rawBenName = (ord.commissionBeneficiaryName || '').trim();
     const rawDocName = (ord.referringDoctorName || '').trim();
 
@@ -1660,37 +1712,37 @@ export const AdminDashboard: React.FC = () => {
       return isBenWalkIn;
     }
 
-    // Direct check if order beneficiary matches r
-    if (ord.commissionBeneficiaryId && ord.commissionBeneficiaryId === r.id) return true;
-
     const normRName = normalizeRefName(r.name);
     const normROrg = normalizeRefName(r.organizationName);
-    const normRHosp = normalizeRefName(r.hospital);
-
     const normBen = normalizeRefName(rawBenName);
     const normDoc = normalizeRefName(rawDocName);
     const isValidToken = (s: string) => s.length >= 3 && !s.includes('walkin') && !s.includes('direct') && s !== 'self' && s !== 'independentpractice';
 
-    const isOrgEntity = r.affiliationType === 'ORGANIZATION' && (!r.name.toLowerCase().startsWith('dr.') || r.name.toLowerCase() === r.organizationName?.toLowerCase());
-
-    // 1. If explicit beneficiary name exists on the order
+    // 1. Explicit beneficiary name present on the order
     if (isValidToken(normBen)) {
-      // Direct match with this partner's own name
       if (isValidToken(normRName) && normBen === normRName) return true;
-      // If this partner is an organization entity itself, match its organization name
-      if (isOrgEntity && isValidToken(normROrg) && normBen === normROrg) return true;
-      // Otherwise, this doctor is NOT the beneficiary of this order!
+      if (normalizeEntityKey(rawBenName) && normalizeEntityKey(rawBenName) === normalizeEntityKey(r.name)) return true;
+
+      // Only match organizationName if this row owns the org (synthetic org or non-Dr entity, OR no standalone org row exists)
+      const isOrgOwner =
+        Boolean(r.isSyntheticOrg) ||
+        !r.name.toLowerCase().startsWith('dr.') ||
+        !standaloneOrgKeySet.has(normROrg);
+      if (isOrgOwner && isValidToken(normROrg) && (normBen === normROrg || normalizeEntityKey(rawBenName) === normalizeEntityKey(r.organizationName))) {
+        return true;
+      }
       return false;
     }
 
-    // 2. If no separate beneficiary is specified, the prescribing doctor is their own self-beneficiary
+    // 2. Fallback to ID or self-beneficiary prescribing doctor when explicit beneficiary name is absent
+    if (ord.commissionBeneficiaryId && ord.commissionBeneficiaryId === r.id) return true;
     if (ord.referringDoctorId && ord.referringDoctorId === r.id) return true;
-    if (isValidToken(normDoc) && isValidToken(normRName) && normDoc === normRName) {
+    if (isValidToken(normDoc) && isValidToken(normRName) && (normDoc === normRName || normalizeEntityKey(rawDocName) === normalizeEntityKey(r.name))) {
       return true;
     }
 
     return false;
-  }, [normalizeRefName]);
+  }, [normalizeRefName, standaloneOrgKeySet]);
 
   // Dynamically compile all unique Prescribing Doctors and Organizations from both registered roster and actual patient orders
   const availablePrescribingDoctors = useMemo(() => {
@@ -1750,7 +1802,7 @@ export const AdminDashboard: React.FC = () => {
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [referrers, allOrders]);
 
-  // Dynamically compile all unique Commission Beneficiaries from both registered roster and actual patient orders
+  // Dynamically compile ALL unique Commission Beneficiaries across master roster, organization partners, and active orders
   const availableCommissionBeneficiaries = useMemo(() => {
     const map = new Map<string, { name: string; count: number }>();
     const getCanonicalName = (rawName: string) => {
@@ -1765,39 +1817,31 @@ export const AdminDashboard: React.FC = () => {
       return rawName.trim();
     };
 
-    referrers.forEach(r => {
-      const name = getCanonicalName(r.name || '');
-      if (name) {
-        const key = name.toLowerCase();
-        if (!map.has(key)) map.set(key, { name, count: 0 });
+    const addEntry = (raw: string, increment: number) => {
+      const name = getCanonicalName(raw);
+      if (!name) return;
+      const key = normalizeEntityKey(name) || name.toLowerCase();
+      const existing = map.get(key);
+      if (existing) {
+        existing.count += increment;
+      } else {
+        map.set(key, { name, count: increment });
       }
-      // If it's an organization partner entity, also list the org name
-      const isOrgEntity = r.affiliationType === 'ORGANIZATION' || !r.name.toLowerCase().startsWith('dr.');
-      if (isOrgEntity && r.organizationName) {
-        const org = getCanonicalName(r.organizationName);
-        const key = org.toLowerCase();
-        if (!map.has(key)) map.set(key, { name: org, count: 0 });
-      }
+    };
+
+    consolidatedPartners.forEach(r => {
+      if (r.name) addEntry(r.name, 0);
+      if (r.organizationName) addEntry(r.organizationName, 0);
     });
     allOrders.forEach(ord => {
       if (ord.isDeleted || ord.deletionPendingApproval) return;
       const effectiveBenName = (ord.commissionBeneficiaryName || ord.referringDoctorName || '').trim();
-      if (effectiveBenName) {
-        const name = getCanonicalName(effectiveBenName);
-        const key = name.toLowerCase();
-        const existing = map.get(key);
-        if (existing) {
-          existing.count += 1;
-        } else {
-          map.set(key, { name, count: 1 });
-        }
-      }
+      if (effectiveBenName) addEntry(effectiveBenName, 1);
     });
-    // Only return beneficiaries that have at least 1 actual affiliated order
-    return Array.from(map.values())
-      .filter(b => b.count > 0)
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [referrers, allOrders]);
+
+    // Return ALL beneficiaries (including registered partners with 0 current orders)
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [consolidatedPartners, allOrders]);
 
   // Filtered Referrers with Date Range & Affiliation Filter
   const filteredReferrers = useMemo(() => {
@@ -1822,25 +1866,21 @@ export const AdminDashboard: React.FC = () => {
       addedAt: '2026-01-01T00:00:00.000Z'
     };
 
-    const isWalkInFiltered = 
+    const isWalkInFiltered =
       normalizeRefName(referralBeneficiaryFilter) === 'directwalkin' ||
       normalizeRefName(referralDoctorFilter) === 'directwalkin' ||
       (referralSearch && 'direct walk-in'.includes(referralSearch.toLowerCase().trim()));
 
-    const baseList = isWalkInFiltered ? [...referrers, DIRECT_WALKIN_PARTNER] : referrers;
-    // Check if DR. UMAIMA JAMALI exists in referrers to avoid duplicate SWATI row
-    const hasUmaima = referrers.some(r => normalizeRefName(r.name) === 'umaimajamali');
-
+    const baseList = isWalkInFiltered ? [...consolidatedPartners, DIRECT_WALKIN_PARTNER] : consolidatedPartners;
+    const hasUmaima = consolidatedPartners.some(r => normalizeRefName(r.name) === 'umaimajamali');
     const seenRankKeys = new Set<string>();
 
     return baseList
       .filter(r => {
-        // Deduplicate: If Umaima Jamali is present as an approved/registered doctor with SWATI AL-HAYAT, omit standalone SWATI partner row
         if (hasUmaima && normalizeRefName(r.name) === 'swati') {
           return false;
         }
-        // Deduplicate repeated doctor records by normalized name
-        const normKey = normalizeRefName(r.name);
+        const normKey = normalizeEntityKey(r.name) || normalizeRefName(r.name);
         if (normKey) {
           if (seenRankKeys.has(normKey)) return false;
           seenRankKeys.add(normKey);
@@ -1848,53 +1888,53 @@ export const AdminDashboard: React.FC = () => {
         return true;
       })
       .map(r => {
-      // Strict Beneficiary Matching: Orders and revenue belong strictly to the Beneficiary entity
-      const beneficiaryOrders = allOrders.filter(o => 
-        !o.isDeleted && !o.deletionPendingApproval &&
-        isOrderBeneficiaryMatching(o, r) &&
-        isDateInSelectedRange(o.createdAt, referralDateRange, referralStartDate, referralEndDate)
-      );
-      // Gross Bill Value / MRP Revenue of all affiliated orders
-      const periodRevenue = beneficiaryOrders.reduce((sum, o) => sum + (o.subtotal || o.totalAmount || 0), 0);
-      const periodCommission = Math.round(beneficiaryOrders.reduce((sum, o) => sum + (o.totalAmount * ((r.commissionPct || 15) / 100)), 0));
-      const periodCount = beneficiaryOrders.length;
-      return {
-        ...r,
-        totalRevenueGenerated: periodRevenue,
-        totalReferralsCount: periodCount,
-        totalCommissionEarned: periodCommission
-      };
-    }).filter(r => {
-      if (referralDoctorFilter !== 'ALL') {
-        const qDoc = normalizeRefName(referralDoctorFilter);
-        const normR = normalizeRefName(r.name);
-        const normOrg = normalizeRefName(r.organizationName);
-        if (normR !== qDoc && normOrg !== qDoc && r.id !== referralDoctorFilter) return false;
-      }
-      if (referralBeneficiaryFilter !== 'ALL') {
-        const qBen = normalizeRefName(referralBeneficiaryFilter);
-        const normR = normalizeRefName(r.name);
-        const normOrg = normalizeRefName(r.organizationName);
-        // Only include if this partner itself is the beneficiary, or is an organization partner entity matching qBen
-        const isOrgPartner = r.affiliationType === 'ORGANIZATION' && (r.name.toLowerCase() === r.organizationName?.toLowerCase() || !r.name.toLowerCase().startsWith('dr.'));
-        if (r.id !== referralBeneficiaryFilter && normR !== qBen && (!isOrgPartner || normOrg !== qBen)) {
-          return false;
+        const beneficiaryOrders = allOrders.filter(o =>
+          !o.isDeleted && !o.deletionPendingApproval &&
+          isOrderBeneficiaryMatching(o, r) &&
+          isDateInSelectedRange(o.createdAt, referralDateRange, referralStartDate, referralEndDate)
+        );
+        const periodRevenue = beneficiaryOrders.reduce((sum, o) => sum + (o.subtotal || o.totalAmount || 0), 0);
+        const periodCommission = Math.round(beneficiaryOrders.reduce((sum, o) => sum + (o.totalAmount * ((r.commissionPct || 15) / 100)), 0));
+        const periodCount = beneficiaryOrders.length;
+        return {
+          ...r,
+          totalRevenueGenerated: periodRevenue,
+          totalReferralsCount: periodCount,
+          totalCommissionEarned: periodCommission
+        };
+      }).filter(r => {
+        if (referralDoctorFilter !== 'ALL') {
+          const qDoc = normalizeRefName(referralDoctorFilter);
+          const normR = normalizeRefName(r.name);
+          const normOrg = normalizeRefName(r.organizationName);
+          if (normR !== qDoc && normOrg !== qDoc && r.id !== referralDoctorFilter) return false;
         }
-      }
-      if (referralAffiliationFilter === 'SELF' && r.affiliationType === 'ORGANIZATION') return false;
-      if (referralAffiliationFilter === 'ORGANIZATION' && r.affiliationType !== 'ORGANIZATION') return false;
+        if (referralBeneficiaryFilter !== 'ALL') {
+          const qBen = normalizeRefName(referralBeneficiaryFilter);
+          const qBenExact = normalizeEntityKey(referralBeneficiaryFilter);
+          const normR = normalizeRefName(r.name);
+          const normOrg = normalizeRefName(r.organizationName);
+          const isOrgPartner = Boolean((r as any).isSyntheticOrg) || !r.name.toLowerCase().startsWith('dr.') || !standaloneOrgKeySet.has(normOrg);
+          const matchesName = r.id === referralBeneficiaryFilter || normR === qBen || (qBenExact && normalizeEntityKey(r.name) === qBenExact);
+          const matchesOrg = isOrgPartner && (normOrg === qBen || (qBenExact && normalizeEntityKey(r.organizationName) === qBenExact));
+          if (!matchesName && !matchesOrg) {
+            return false;
+          }
+        }
+        if (referralAffiliationFilter === 'SELF' && r.affiliationType === 'ORGANIZATION') return false;
+        if (referralAffiliationFilter === 'ORGANIZATION' && r.affiliationType !== 'ORGANIZATION') return false;
 
-      if (referralSearch) {
-        const q = referralSearch.toLowerCase();
-        const match = (r.name || '').toLowerCase().includes(q) ||
-                      (r.hospital || '').toLowerCase().includes(q) ||
-                      (r.organizationName && r.organizationName.toLowerCase().includes(q)) ||
-                      (r.specialty || '').toLowerCase().includes(q);
-        if (!match) return false;
-      }
-      return true;
-    });
-  }, [referrers, allOrders, isOrderMatchingReferrer, normalizeRefName, referralDoctorFilter, referralBeneficiaryFilter, referralDateRange, referralStartDate, referralEndDate, referralAffiliationFilter, referralSearch]);
+        if (referralSearch) {
+          const q = referralSearch.toLowerCase();
+          const match = (r.name || '').toLowerCase().includes(q) ||
+                        (r.hospital || '').toLowerCase().includes(q) ||
+                        (r.organizationName && r.organizationName.toLowerCase().includes(q)) ||
+                        (r.specialty || '').toLowerCase().includes(q);
+          if (!match) return false;
+        }
+        return true;
+      });
+  }, [consolidatedPartners, standaloneOrgKeySet, allOrders, isOrderBeneficiaryMatching, normalizeRefName, referralDoctorFilter, referralBeneficiaryFilter, referralDateRange, referralStartDate, referralEndDate, referralAffiliationFilter, referralSearch]);
 
   const sortedReferrers = [...filteredReferrers].sort((a, b) => b.totalRevenueGenerated - a.totalRevenueGenerated);
   const totalReferralGrossRevenue = sortedReferrers.reduce((sum, r) => sum + r.totalRevenueGenerated, 0);
@@ -1934,11 +1974,16 @@ export const AdminDashboard: React.FC = () => {
       // 2. Commission Beneficiary Filter
       if (referralBeneficiaryFilter !== 'ALL') {
         const qBen = normalizeRefName(referralBeneficiaryFilter);
-        // Effective beneficiary: explicit commissionBeneficiaryName, or fallback to prescribing doctor if none set
+        const qBenExact = normalizeEntityKey(referralBeneficiaryFilter);
         const effectiveBenName = ord.commissionBeneficiaryName || ord.referringDoctorName || '';
         const normBen = normalizeRefName(effectiveBenName);
+        const idMatchedBen = ord.commissionBeneficiaryId
+          ? consolidatedPartners.find(r => r.id === ord.commissionBeneficiaryId)
+          : undefined;
         const matchesBen =
-          (normBen.length >= 3 && normBen === qBen) ||
+          (normBen.length >= 2 && normBen === qBen) ||
+          (qBenExact.length >= 2 && normalizeEntityKey(effectiveBenName) === qBenExact) ||
+          (idMatchedBen && (normalizeRefName(idMatchedBen.name) === qBen || normalizeRefName(idMatchedBen.organizationName) === qBen)) ||
           (ord.commissionBeneficiaryId && (ord.commissionBeneficiaryId === referralBeneficiaryFilter || normalizeRefName(ord.commissionBeneficiaryId) === qBen));
         if (!matchesBen) return false;
       }
@@ -1978,13 +2023,17 @@ export const AdminDashboard: React.FC = () => {
         (ord.referringDoctorId && r.id === ord.referringDoctorId) ||
         (normDoc.length >= 3 && normalizeRefName(r.name) === normDoc)
       );
-      const beneficiaryDoc = (!isWalkIn && ord.commissionBeneficiaryId)
-        ? referrers.find(r => r.id === ord.commissionBeneficiaryId)
-        : (!isWalkIn && ord.commissionBeneficiaryName)
-          ? referrers.find(r => {
-              const nb = normalizeRefName(ord.commissionBeneficiaryName);
-              return nb.length >= 3 && (normalizeRefName(r.name) === nb || normalizeRefName(r.organizationName) === nb || normalizeRefName(r.hospital) === nb);
-            })
+      const beneficiaryDoc = (!isWalkIn && ord.commissionBeneficiaryName)
+        ? (consolidatedPartners.find(r => {
+            const nb = normalizeRefName(ord.commissionBeneficiaryName);
+            const nbe = normalizeEntityKey(ord.commissionBeneficiaryName);
+            return (nb.length >= 2 && normalizeRefName(r.name) === nb) || (nbe.length >= 2 && normalizeEntityKey(r.name) === nbe);
+          }) || referrers.find(r => {
+            const nb = normalizeRefName(ord.commissionBeneficiaryName);
+            return nb.length >= 2 && (normalizeRefName(r.name) === nb || normalizeRefName(r.organizationName) === nb || normalizeRefName(r.hospital) === nb);
+          }))
+        : (!isWalkIn && ord.commissionBeneficiaryId)
+          ? referrers.find(r => r.id === ord.commissionBeneficiaryId)
           : prescribingDoc;
 
       const doctorName = ord.referringDoctorName || prescribingDoc?.name || 'Direct Walk-in';
@@ -2007,7 +2056,7 @@ export const AdminDashboard: React.FC = () => {
         refDoc: beneficiaryDoc || prescribingDoc
       };
     });
-  }, [allOrders, referrers, isOrderMatchingReferrer, normalizeRefName, referralDoctorFilter, referralBeneficiaryFilter, referralAffiliationFilter, referralDateRange, referralStartDate, referralEndDate, referralSearch]);
+  }, [allOrders, referrers, consolidatedPartners, isOrderMatchingReferrer, normalizeRefName, referralDoctorFilter, referralBeneficiaryFilter, referralAffiliationFilter, referralDateRange, referralStartDate, referralEndDate, referralSearch]);
 
   // Test-level flattened rows for MIS report so Super Admin can view and assign commission per diagnostic investigation separately
   const misTestRows = useMemo(() => {
@@ -2083,17 +2132,16 @@ export const AdminDashboard: React.FC = () => {
     return 'Tashmiya';
   }, [staff]);
 
-  // Breakdown of Referred Diagnostics by Modality per Doctor / Partner
+  // Breakdown of Referred Diagnostics by Modality per Doctor / Beneficiary Partner
   const doctorDiagnosticsBreakdown = useMemo(() => {
     const map = new Map<string, Record<string, number>>();
-    allOrders.forEach(ord => {
-      if (ord.isDeleted || ord.deletionPendingApproval) return;
-      const docKey = (ord.referringDoctorName || '').trim().toLowerCase();
-      if (!docKey) return;
-      if (!map.has(docKey)) {
-        map.set(docKey, { MRI: 0, CT: 0, USG: 0, XRay: 0, Pathology: 0, Cardiology: 0, Other: 0 });
+    const addMods = (keyRaw: string, ord: DiagnosticOrder) => {
+      const k = keyRaw.trim().toLowerCase();
+      if (!k) return;
+      if (!map.has(k)) {
+        map.set(k, { MRI: 0, CT: 0, USG: 0, XRay: 0, Pathology: 0, Cardiology: 0, Other: 0 });
       }
-      const entry = map.get(docKey)!;
+      const entry = map.get(k)!;
       ord.tests.forEach(t => {
         const cat = t.category;
         const dept = (t.department || '').toLowerCase();
@@ -2106,6 +2154,16 @@ export const AdminDashboard: React.FC = () => {
         else if (cat === 'Cardiology' || dept.includes('cardio') || dept.includes('ecg') || dept.includes('echo')) entry.Cardiology += 1;
         else entry.Other += 1;
       });
+    };
+    allOrders.forEach(ord => {
+      if (ord.isDeleted || ord.deletionPendingApproval) return;
+      const docKey = (ord.referringDoctorName || '').trim().toLowerCase();
+      const benKey = (ord.commissionBeneficiaryName || '').trim().toLowerCase();
+      if (benKey) {
+        addMods(benKey, ord);
+      } else if (docKey) {
+        addMods(docKey, ord);
+      }
     });
     return map;
   }, [allOrders]);
@@ -8814,11 +8872,20 @@ export const AdminDashboard: React.FC = () => {
                       className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 font-semibold focus:outline-none focus:ring-2 focus:ring-sky-500"
                     >
                       <option value="">Direct / Walk-in (Self)</option>
-                      {approvedReferrers.map(doc => (
-                        <option key={doc.id} value={doc.id}>
-                          {doc.name} ({doc.specialty || doc.hospital || `${doc.commissionPct}%`})
-                        </option>
-                      ))}
+                      {editDoctorName &&
+                        editDoctorName !== 'Direct / Walk-in' &&
+                        editDoctorName !== 'Direct Walk-in' &&
+                        !referrers.some(d => d.status !== 'REJECTED' && (d.id === editDoctorId || normalizeEntityKey(d.name) === normalizeEntityKey(editDoctorName))) && (
+                          <option value={editDoctorId || editDoctorName}>{editDoctorName}</option>
+                        )}
+                      {referrers
+                        .filter(d => d.status !== 'REJECTED')
+                        .sort((a, b) => a.name.localeCompare(b.name))
+                        .map(doc => (
+                          <option key={doc.id} value={doc.id}>
+                            {doc.name} ({doc.specialty || doc.hospital || `${doc.commissionPct}%`}){doc.status === 'PENDING_APPROVAL' ? ' [Pending]' : ''}
+                          </option>
+                        ))}
                     </select>
                   </div>
                   <div>
@@ -8854,17 +8921,25 @@ export const AdminDashboard: React.FC = () => {
                     </div>
                     {isSuperAdmin ? (
                       <select
-                        value={editBeneficiaryId || (editBeneficiaryName === 'Direct / Walk-in' ? '' : editBeneficiaryName)}
+                        value={(() => {
+                          if (!editBeneficiaryId && (!editBeneficiaryName || editBeneficiaryName === 'Direct / Walk-in' || editBeneficiaryName === 'Direct Walk-in')) return '';
+                          const byId = editBeneficiaryId ? consolidatedPartners.find(p => p.id === editBeneficiaryId) : undefined;
+                          if (byId) return byId.id;
+                          const byName = editBeneficiaryName
+                            ? consolidatedPartners.find(p => normalizeEntityKey(p.name) === normalizeEntityKey(editBeneficiaryName))
+                            : undefined;
+                          return byName ? byName.id : (editBeneficiaryName || editBeneficiaryId);
+                        })()}
                         onChange={e => {
                           const val = e.target.value;
                           if (!val) {
                             setEditBeneficiaryId('');
                             setEditBeneficiaryName('Direct / Walk-in');
                           } else {
-                            const doc = referrers.find(r => r.id === val);
-                            if (doc) {
-                              setEditBeneficiaryId(doc.id);
-                              setEditBeneficiaryName(doc.organizationName || doc.name);
+                            const partner = consolidatedPartners.find(r => r.id === val || normalizeEntityKey(r.name) === normalizeEntityKey(val));
+                            if (partner) {
+                              setEditBeneficiaryId(partner.id);
+                              setEditBeneficiaryName(partner.name);
                             } else {
                               setEditBeneficiaryId('');
                               setEditBeneficiaryName(val);
@@ -8874,11 +8949,22 @@ export const AdminDashboard: React.FC = () => {
                         className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 font-semibold focus:outline-none focus:ring-2 focus:ring-sky-500"
                       >
                         <option value="">Same as Doctor / Walk-in</option>
-                        {approvedReferrers.map(doc => (
-                          <option key={doc.id} value={doc.id}>
-                            {doc.organizationName ? `${doc.organizationName} (${doc.name})` : doc.name} ({doc.commissionPct}% Share)
-                          </option>
-                        ))}
+                        {editBeneficiaryName &&
+                          editBeneficiaryName !== 'Direct / Walk-in' &&
+                          editBeneficiaryName !== 'Direct Walk-in' &&
+                          !consolidatedPartners.some(p => normalizeEntityKey(p.name) === normalizeEntityKey(editBeneficiaryName)) && (
+                            <option value={editBeneficiaryName}>{editBeneficiaryName}</option>
+                          )}
+                        {[...consolidatedPartners]
+                          .sort((a, b) => a.name.localeCompare(b.name))
+                          .map(ben => (
+                            <option key={ben.id} value={ben.id}>
+                              {ben.organizationName && normalizeEntityKey(ben.organizationName) !== normalizeEntityKey(ben.name)
+                                ? `${ben.name} (${ben.organizationName})`
+                                : ben.name}{' '}
+                              ({ben.commissionPct}% Share){ben.status === 'PENDING_APPROVAL' ? ' [Pending]' : ''}
+                            </option>
+                          ))}
                       </select>
                     ) : (
                       <div className="w-full bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-700 font-medium flex items-center justify-between cursor-not-allowed select-none">

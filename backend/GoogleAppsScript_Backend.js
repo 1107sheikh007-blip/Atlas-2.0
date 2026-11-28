@@ -25,7 +25,7 @@
 // ==========================================
 
 var APP_NAME = "Atlas Diagnostics Center";
-var APP_VERSION = "5.6.0";
+var APP_VERSION = "5.7.0";
 
 var SHEET_NAMES = {
   MASTER_TESTS: "Master_Test_Catalog",
@@ -178,10 +178,35 @@ function doGet(e) {
 
     // Action: GET_ALL_DATA (Complete Full-System Snapshot across all entities)
     if (action === "GET_ALL_DATA" || action === "FULL_SNAPSHOT") {
-      var snapshotOrders = fetchAllOrdersFromSheets(ss);
-      var snapshotPatients = fetchPatientsFromSheet(ss.getSheetByName(SHEET_NAMES.PATIENTS));
+      var tombstones = fetchDeletedTombstones(ss);
+      var snapshotOrders = fetchAllOrdersFromSheets(ss).filter(function (o) {
+        var oId = String(o.id || "").trim().toLowerCase();
+        var oInv = String(o.invoiceNumber || "").trim().toLowerCase();
+        var oClean = cleanOrderIdentifier(o.invoiceNumber || o.id || o.barcode);
+        if (
+          (oId && tombstones.deletedOrderSet[oId]) ||
+          (oInv && tombstones.deletedOrderSet[oInv]) ||
+          (oClean && tombstones.deletedOrderSet[oClean])
+        ) {
+          return false;
+        }
+        var pReq = (oId && tombstones.pendingOrderMap[oId]) || (oClean && tombstones.pendingOrderMap[oClean]);
+        if (pReq) {
+          o.isDeleted = true;
+          o.deletionPendingApproval = true;
+          o.deletionReason = pReq.reason || "Removed by staff at reception";
+          o.deletedBy = pReq.requestedBy || "Reception";
+          o.deletedAt = pReq.requestedAt || "";
+        }
+        return true;
+      });
+      var snapshotPatients = fetchPatientsFromSheet(ss.getSheetByName(SHEET_NAMES.PATIENTS)).filter(function (p) {
+        return !tombstones.deletedPatientSet[String(p.id || "").trim().toLowerCase()];
+      });
       var snapshotDoctors = fetchDoctorsFromSheet(ss.getSheetByName(SHEET_NAMES.DOCTORS));
-      var snapshotAppointments = fetchAppointmentsFromSheet(ss.getSheetByName(SHEET_NAMES.APPOINTMENTS));
+      var snapshotAppointments = fetchAppointmentsFromSheet(ss.getSheetByName(SHEET_NAMES.APPOINTMENTS)).filter(function (a) {
+        return !tombstones.deletedAppointmentSet[String(a.id || "").trim().toLowerCase()];
+      });
       var snapshotStaff = fetchStaffFromSheet(ss.getSheetByName(SHEET_NAMES.STAFF));
       var snapshotRoster = fetchDoctorRosterFromSheet(ss.getSheetByName(SHEET_NAMES.DOCTOR_ROSTER));
 
@@ -192,8 +217,10 @@ function doGet(e) {
         for (var ei = 1; ei < expValues.length; ei++) {
           var eR = expValues[ei];
           if (eR[0]) {
+            var expIdClean = String(eR[0]).trim();
+            if (tombstones.deletedExpenseSet[expIdClean.toLowerCase()]) continue;
             snapshotExpenses.push({
-              id: String(eR[0]).trim(),
+              id: expIdClean,
               receiptNo: String(eR[1] || "").trim(),
               date: String(eR[2] || "").trim(),
               category: String(eR[3] || "").trim(),
@@ -219,6 +246,11 @@ function doGet(e) {
         expenses: snapshotExpenses,
         staff: snapshotStaff,
         doctorRoster: snapshotRoster,
+        deletedOrderIds: tombstones.deletedOrderIds,
+        deletedPatientIds: tombstones.deletedPatientIds,
+        deletedExpenseIds: tombstones.deletedExpenseIds,
+        deletedAppointmentIds: tombstones.deletedAppointmentIds,
+        pendingDeleteOrders: tombstones.pendingDeleteOrders,
         count: snapshotOrders.length,
         timestamp: new Date().toISOString()
       });
@@ -245,9 +277,16 @@ function doPost(e) {
   var lock = LockService.getScriptLock();
   var hasLock = false;
   try {
-    hasLock = lock.tryLock(5000);
+    hasLock = lock.tryLock(15000);
   } catch (err) {
     hasLock = false;
+  }
+  if (!hasLock) {
+    return createJsonResponse({
+      status: "ERROR",
+      code: "LOCK_TIMEOUT",
+      message: "Google Sheets write lock busy due to concurrent traffic. Please retry."
+    });
   }
 
   try {
@@ -276,39 +315,39 @@ function doPost(e) {
       var centerCode = payload.centerCode || ord.centerCode || "ATL_MAIN";
       var sheetName = "Orders_" + centerCode.replace(/[^a-zA-Z0-9]/g, "_").toUpperCase();
       var orderSheet = getOrCreateSheet(ss, sheetName, getOrdersHeader());
+      var headers = ensureOrdersSheetIntegrity(orderSheet);
 
-      var headers = orderSheet.getRange(1, 1, 1, Math.max(orderSheet.getLastColumn(), 1)).getValues()[0];
-      if (!headers || headers.length === 0 || !headers[0]) {
-        headers = getOrdersHeader();
-        orderSheet.appendRow(headers);
-        styleHeaderRow(orderSheet, "#0369a1");
-      }
+      var originalInvoice = ord.invoiceNumber;
+      var isUpdateAction = (action === "UPDATE_ORDER" || action === "UPDATE_ORDER_PAYMENT" || payload.isUpdate === true || ord.isUpdate === true);
+      var collisionResolved = resolveInvoiceCollisionIfNeeded(orderSheet, headers, ord, isUpdateAction);
 
       var targetUhid = ord.patientId || (ord.patient ? (ord.patient.uhid || ord.patient.id) : "");
       var targetName = ord.patient ? (ord.patient.name || "") : (ord.patientName || "");
-      var existingRow = findOrderRowIndex(orderSheet, ord.id, ord.invoiceNumber, targetUhid, targetName);
+      var existingRow = collisionResolved ? -1 : findOrderRowIndex(orderSheet, ord.id, ord.invoiceNumber, targetUhid, targetName);
       var rowData = buildOrderRowFromHeaders(headers, ord);
 
       if (existingRow > 0) {
         orderSheet.getRange(existingRow, 1, 1, rowData.length).setValues([rowData]);
       } else {
-        // Double-check if invoice already exists in sheet to update in place rather than creating duplicate
-        var colInvIdx = -1;
-        for (var hc = 0; hc < headers.length; hc++) {
-          var hName = String(headers[hc] || "").toLowerCase().trim();
-          if (hName.indexOf("invoice") >= 0 || hName === "inv" || hName.indexOf("bill no") >= 0) {
-            colInvIdx = hc;
-            break;
-          }
-        }
+        // Double-check if invoice already exists for same order in sheet when not a collision reassignment
         var foundExistingInvRow = -1;
-        if (colInvIdx >= 0 && ord.invoiceNumber) {
-          var allSheetData = orderSheet.getDataRange().getValues();
-          var targetInvClean = String(ord.invoiceNumber).trim().toUpperCase();
-          for (var ar = 1; ar < allSheetData.length; ar++) {
-            if (String(allSheetData[ar][colInvIdx] || "").trim().toUpperCase() === targetInvClean) {
-              foundExistingInvRow = ar + 1;
+        if (!collisionResolved) {
+          var colInvIdx = -1;
+          for (var hc = 0; hc < headers.length; hc++) {
+            var hName = String(headers[hc] || "").toLowerCase().trim();
+            if (hName.indexOf("invoice") >= 0 || hName === "inv" || hName.indexOf("bill no") >= 0) {
+              colInvIdx = hc;
               break;
+            }
+          }
+          if (colInvIdx >= 0 && ord.invoiceNumber) {
+            var allSheetData = orderSheet.getDataRange().getValues();
+            var targetInvClean = String(ord.invoiceNumber).trim().toUpperCase();
+            for (var ar = 1; ar < allSheetData.length; ar++) {
+              if (String(allSheetData[ar][colInvIdx] || "").trim().toUpperCase() === targetInvClean) {
+                foundExistingInvRow = ar + 1;
+                break;
+              }
             }
           }
         }
@@ -319,6 +358,19 @@ function doPost(e) {
         }
       }
 
+      if (ord.isDeleted && ord.deletionPendingApproval) {
+        recordTombstone(
+          ss,
+          "ORDER",
+          ord.id,
+          ord.invoiceNumber,
+          ord.barcode,
+          "PENDING_DELETE",
+          ord.deletionReason || "Removed by staff at reception",
+          ord.deletedBy || "Reception"
+        );
+      }
+
       // Upsert patient into Patients_Master if patient object present
       if (ord.patient && (ord.patient.id || ord.patientId)) {
         upsertPatientRecord(ss, ord.patient);
@@ -326,7 +378,11 @@ function doPost(e) {
 
       return createJsonResponse({
         status: "SUCCESS",
-        message: "Order #" + ord.invoiceNumber + " recorded successfully into sheet [" + sheetName + "]."
+        message: "Order #" + ord.invoiceNumber + " recorded successfully into sheet [" + sheetName + "].",
+        assignedInvoiceNumber: ord.invoiceNumber,
+        assignedOrderId: ord.id,
+        assignedBarcode: ord.barcode,
+        collisionResolvedFrom: collisionResolved ? originalInvoice : undefined
       });
     }
 
@@ -500,12 +556,7 @@ function doPost(e) {
         var bOrd = bOrders[bi];
         var bCenter = bOrd.centerCode || "ATL_MAIN";
         var bSheet = getOrCreateSheet(ss, "Orders_" + bCenter.replace(/[^a-zA-Z0-9]/g, "_").toUpperCase(), getOrdersHeader());
-        var bHeaders = bSheet.getRange(1, 1, 1, Math.max(bSheet.getLastColumn(), 1)).getValues()[0];
-        if (!bHeaders || bHeaders.length === 0 || !bHeaders[0]) {
-          bHeaders = getOrdersHeader();
-          bSheet.appendRow(bHeaders);
-          styleHeaderRow(bSheet, "#0369a1");
-        }
+        var bHeaders = ensureOrdersSheetIntegrity(bSheet);
 
         var bUhid = bOrd.patientId || (bOrd.patient ? (bOrd.patient.uhid || bOrd.patient.id) : "");
         var bName = bOrd.patient ? (bOrd.patient.name || "") : (bOrd.patientName || "");
@@ -649,7 +700,33 @@ function doPost(e) {
           if (delBar) deleteRowAnyColumn(sheets[si], delBar);
         }
       }
+      recordTombstone(ss, "ORDER", delOrdId, delInv, delBar, "DELETED", payload.reason || "Deleted", payload.actor || "");
       return createJsonResponse({ status: "SUCCESS", message: "Deleted order " + (delInv || delOrdId) });
+    }
+
+    if (action === "REQUEST_DELETE_ORDER") {
+      recordTombstone(
+        ss,
+        "ORDER",
+        payload.orderId,
+        payload.invoiceNumber,
+        payload.barcode,
+        "PENDING_DELETE",
+        payload.reason || "Removed by staff at reception",
+        payload.requestedBy || "Reception"
+      );
+      return createJsonResponse({
+        status: "SUCCESS",
+        message: "Deletion request logged for Order " + (payload.invoiceNumber || payload.orderId)
+      });
+    }
+
+    if (action === "REJECT_DELETE_ORDER") {
+      clearPendingTombstone(ss, "ORDER", payload.orderId, payload.invoiceNumber, payload.barcode);
+      return createJsonResponse({
+        status: "SUCCESS",
+        message: "Cleared pending deletion request for Order " + (payload.invoiceNumber || payload.orderId)
+      });
     }
 
     // 13. DELETE PATIENT
@@ -665,6 +742,7 @@ function doPost(e) {
           deleteRowAnyColumn(oSheets[oi], delPatId);
         }
       }
+      recordTombstone(ss, "PATIENT", delPatId, "", "", "DELETED", payload.reason || "Deleted", payload.actor || "");
       return createJsonResponse({ status: "SUCCESS", message: "Deleted patient " + delPatId });
     }
 
@@ -675,6 +753,7 @@ function doPost(e) {
       if (expSheet && delExpId) {
         deleteRowAnyColumn(expSheet, delExpId);
       }
+      recordTombstone(ss, "EXPENSE", delExpId, "", "", "DELETED", payload.reason || "Deleted", payload.actor || "");
       return createJsonResponse({ status: "SUCCESS", message: "Deleted expense " + delExpId });
     }
 
@@ -685,6 +764,7 @@ function doPost(e) {
       if (aptSheet && delAptId) {
         deleteRowAnyColumn(aptSheet, delAptId);
       }
+      recordTombstone(ss, "APPOINTMENT", delAptId, "", "", "DELETED", payload.reason || "Deleted", payload.actor || "");
       return createJsonResponse({ status: "SUCCESS", message: "Deleted appointment " + delAptId });
     }
 
@@ -826,16 +906,27 @@ function doPost(e) {
       return createJsonResponse({ status: "ERROR", message: "No rows provided to restore." });
     }
 
-    // 20. REPAIR SHIFTED ORDER COLUMNS ACROSS ALL BRANCHES
+    // 20. REPAIR SHIFTED ORDER COLUMNS & HEADER ROWS ACROSS ALL BRANCHES
     if (action === "REPAIR_ORDER_COLUMNS" || action === "FIX_SHIFTED_COLUMNS") {
       var allSh = ss.getSheets();
       var repairedCount = 0;
+      var headerRowsRemoved = 0;
       for (var s = 0; s < allSh.length; s++) {
         var sh = allSh[s];
-        if (sh.getName().indexOf("Orders_") === 0) {
+        var sName = sh.getName();
+        if (sName.indexOf("Orders_") === 0 || sName.indexOf("Atlas_Diagnostics_Master_Orders") === 0) {
+          var sHeaders = ensureOrdersSheetIntegrity(sh);
           var sData = sh.getDataRange().getValues();
           if (sData.length <= 1) continue;
-          var sHeaders = sData[0];
+          // Remove any accidental literal "Invoice No" header rows appended into data rows (bottom-up)
+          for (var hr = sData.length - 1; hr >= 1; hr--) {
+            var c0 = String(sData[hr][0] || "").trim().toLowerCase();
+            if (c0 === "invoice no" || c0 === "invoice number") {
+              sh.deleteRow(hr + 1);
+              headerRowsRemoved++;
+            }
+          }
+          sData = sh.getDataRange().getValues();
           for (var r = 1; r < sData.length; r++) {
             var sRow = sData[r];
             var isShifted = (
@@ -878,7 +969,7 @@ function doPost(e) {
       }
       return createJsonResponse({
         status: "SUCCESS",
-        message: "Repaired " + repairedCount + " shifted order rows across all center sheets."
+        message: "Repaired headers, removed " + headerRowsRemoved + " duplicate header rows, and fixed " + repairedCount + " shifted order rows."
       });
     }
 
@@ -2401,6 +2492,7 @@ function fetchAllOrdersFromSheets(ss) {
           }
         }
 
+        if (!cleanInv || String(cleanInv).trim().toLowerCase() === "invoice no" || String(row[0] || "").trim().toLowerCase() === "invoice no") continue;
         orders.push({
           id: cleanId,
           invoiceNumber: cleanInv,
@@ -2440,6 +2532,282 @@ function fetchAllOrdersFromSheets(ss) {
   }
 
   return orders;
+}
+
+function ensureOrdersSheetIntegrity(sheet) {
+  var canonical = getOrdersHeader();
+  if (!sheet) return canonical;
+  var lastCol = Math.max(sheet.getLastColumn(), canonical.length);
+  var row1 = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  var firstCell = String(row1[0] || "").trim();
+
+  // If Row 1 accidentally starts with an order ID/invoice (someone deleted Row 1), push it down first
+  if (/^(ATLS|ATL-ORD-|ATL-BAR-)/i.test(firstCell)) {
+    sheet.insertRowBefore(1);
+    sheet.getRange(1, 1, 1, canonical.length).setValues([canonical]);
+    styleHeaderRow(sheet, "#0369a1");
+    return canonical;
+  }
+
+  // Repair Row 1 in place without EVER calling appendRow(headers)
+  var headerSet = {};
+  var normalizedRow1 = [];
+  var hasAnyCell = false;
+  for (var i = 0; i < row1.length; i++) {
+    var cell = String(row1[i] || "").trim();
+    if (cell) hasAnyCell = true;
+    normalizedRow1.push(cell);
+    if (cell) headerSet[cell.toLowerCase()] = true;
+  }
+
+  if (!hasAnyCell) {
+    sheet.getRange(1, 1, 1, canonical.length).setValues([canonical]);
+    styleHeaderRow(sheet, "#0369a1");
+    return canonical;
+  }
+
+  var changed = false;
+  if (!normalizedRow1[0]) {
+    normalizedRow1[0] = "Invoice No";
+    headerSet["invoice no"] = true;
+    changed = true;
+  }
+
+  // Keep existing columns intact and fill blank slots / append missing canonical headers on Row 1
+  for (var cIdx = 0; cIdx < canonical.length; cIdx++) {
+    var colName = canonical[cIdx];
+    var colLower = colName.toLowerCase();
+    if (!headerSet[colLower]) {
+      if (cIdx < normalizedRow1.length && !normalizedRow1[cIdx]) {
+        normalizedRow1[cIdx] = colName;
+      } else {
+        normalizedRow1.push(colName);
+      }
+      headerSet[colLower] = true;
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    sheet.getRange(1, 1, 1, normalizedRow1.length).setValues([normalizedRow1]);
+    styleHeaderRow(sheet, "#0369a1");
+  }
+  return sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), canonical.length)).getValues()[0];
+}
+
+function getTombstonesSheet(ss) {
+  var headers = ["Entity Type", "Entity ID", "Invoice Number", "Barcode", "State", "Reason", "Actor", "Timestamp"];
+  return getOrCreateSheet(ss, "Deleted_Tombstones", headers);
+}
+
+function cleanOrderIdentifier(val) {
+  return String(val || "").trim().toLowerCase().replace(/^(atl-ord-|atl-bar-)/i, "").trim();
+}
+
+function recordTombstone(ss, entityType, entityId, invoiceNumber, barcode, state, reason, actor) {
+  try {
+    var sheet = getTombstonesSheet(ss);
+    var lastRow = sheet.getLastRow();
+    var targetId = String(entityId || "").trim();
+    var targetClean = cleanOrderIdentifier(invoiceNumber || targetId || barcode);
+    var nowIso = Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyy-MM-dd'T'HH:mm:ss.SSSXXX");
+    var rowVal = [
+      String(entityType || "ORDER").toUpperCase(),
+      targetId,
+      String(invoiceNumber || ""),
+      String(barcode || ""),
+      String(state || "DELETED").toUpperCase(),
+      String(reason || ""),
+      String(actor || ""),
+      nowIso
+    ];
+
+    if (lastRow >= 2) {
+      var data = sheet.getRange(2, 1, lastRow - 1, 8).getValues();
+      for (var i = 0; i < data.length; i++) {
+        if (String(data[i][0] || "").toUpperCase() !== rowVal[0]) continue;
+        var rowId = String(data[i][1] || "").trim().toLowerCase();
+        var rowClean = cleanOrderIdentifier(data[i][2] || data[i][1] || data[i][3]);
+        if (
+          (targetId && rowId === targetId.toLowerCase()) ||
+          (targetClean && rowClean === targetClean)
+        ) {
+          // Never downgrade DELETED back to PENDING_DELETE
+          if (String(data[i][4] || "").toUpperCase() === "DELETED" && rowVal[4] === "PENDING_DELETE") {
+            return;
+          }
+          sheet.getRange(i + 2, 1, 1, 8).setValues([rowVal]);
+          return;
+        }
+      }
+    }
+    sheet.appendRow(rowVal);
+  } catch (err) {}
+}
+
+function clearPendingTombstone(ss, entityType, entityId, invoiceNumber, barcode) {
+  try {
+    var sheet = ss.getSheetByName("Deleted_Tombstones");
+    if (!sheet || sheet.getLastRow() < 2) return;
+    var data = sheet.getRange(2, 1, sheet.getLastRow() - 1, 8).getValues();
+    var typeUpper = String(entityType || "ORDER").toUpperCase();
+    var targetId = String(entityId || "").trim().toLowerCase();
+    var targetClean = cleanOrderIdentifier(invoiceNumber || entityId || barcode);
+    for (var i = data.length - 1; i >= 0; i--) {
+      if (String(data[i][0] || "").toUpperCase() !== typeUpper) continue;
+      if (String(data[i][4] || "").toUpperCase() !== "PENDING_DELETE") continue;
+      var rowId = String(data[i][1] || "").trim().toLowerCase();
+      var rowClean = cleanOrderIdentifier(data[i][2] || data[i][1] || data[i][3]);
+      if ((targetId && rowId === targetId) || (targetClean && rowClean === targetClean)) {
+        sheet.deleteRow(i + 2);
+      }
+    }
+  } catch (err) {}
+}
+
+function fetchDeletedTombstones(ss) {
+  var result = {
+    deletedOrderIds: [],
+    deletedPatientIds: [],
+    deletedExpenseIds: [],
+    deletedAppointmentIds: [],
+    pendingDeleteOrders: [],
+    deletedOrderSet: {},
+    deletedPatientSet: {},
+    deletedExpenseSet: {},
+    deletedAppointmentSet: {},
+    pendingOrderMap: {}
+  };
+  try {
+    var sheet = ss.getSheetByName("Deleted_Tombstones");
+    if (!sheet || sheet.getLastRow() < 2) return result;
+    var data = sheet.getRange(2, 1, sheet.getLastRow() - 1, 8).getValues();
+    for (var i = 0; i < data.length; i++) {
+      var type = String(data[i][0] || "").trim().toUpperCase();
+      var eid = String(data[i][1] || "").trim();
+      var inv = String(data[i][2] || "").trim();
+      var bar = String(data[i][3] || "").trim();
+      var state = String(data[i][4] || "").trim().toUpperCase();
+      var reason = String(data[i][5] || "").trim();
+      var actor = String(data[i][6] || "").trim();
+      var ts = String(data[i][7] || "").trim();
+      var clean = cleanOrderIdentifier(inv || eid || bar);
+
+      if (type === "ORDER") {
+        if (state === "PENDING_DELETE") {
+          var pendingObj = {
+            id: eid,
+            invoiceNumber: inv,
+            barcode: bar,
+            reason: reason,
+            requestedBy: actor,
+            requestedAt: ts
+          };
+          result.pendingDeleteOrders.push(pendingObj);
+          if (eid) result.pendingOrderMap[eid.toLowerCase()] = pendingObj;
+          if (clean) result.pendingOrderMap[clean] = pendingObj;
+        } else if (state === "DELETED") {
+          if (eid) {
+            result.deletedOrderIds.push(eid);
+            result.deletedOrderSet[eid.toLowerCase()] = true;
+          }
+          if (inv) {
+            result.deletedOrderIds.push(inv);
+            result.deletedOrderSet[inv.toLowerCase()] = true;
+          }
+          if (bar) {
+            result.deletedOrderIds.push(bar);
+            result.deletedOrderSet[bar.toLowerCase()] = true;
+          }
+          if (clean) result.deletedOrderSet[clean] = true;
+        }
+      } else if (type === "PATIENT" && state === "DELETED" && eid) {
+        result.deletedPatientIds.push(eid);
+        result.deletedPatientSet[eid.toLowerCase()] = true;
+      } else if (type === "EXPENSE" && state === "DELETED" && eid) {
+        result.deletedExpenseIds.push(eid);
+        result.deletedExpenseSet[eid.toLowerCase()] = true;
+      } else if (type === "APPOINTMENT" && state === "DELETED" && eid) {
+        result.deletedAppointmentIds.push(eid);
+        result.deletedAppointmentSet[eid.toLowerCase()] = true;
+      }
+    }
+  } catch (err) {}
+  return result;
+}
+
+function normalizePatientCompareName(val) {
+  return String(val || "")
+    .toLowerCase()
+    .replace(/^(mr\.?|mrs\.?|ms\.?|miss|smt\.?|shri|master|baby|dr\.?)\s+/i, "")
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function normalizePatientComparePhone(val) {
+  var digits = String(val || "").replace(/\D/g, "");
+  return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
+function resolveInvoiceCollisionIfNeeded(orderSheet, headers, ord, isUpdateAction) {
+  var rawInv = String(ord.invoiceNumber || "").trim();
+  if (isUpdateAction || !rawInv) return false;
+  var existingRow = findOrderRowIndex(orderSheet, ord.id, rawInv, "", "");
+  if (existingRow <= 0) return false;
+
+  // Read the existing row to verify if it's the SAME patient (retry) or a DIFFERENT patient (collision)
+  var lastCol = Math.max(orderSheet.getLastColumn(), headers.length);
+  var rowVals = orderSheet.getRange(existingRow, 1, 1, lastCol).getValues()[0];
+  var existingName = "";
+  var existingPhone = "";
+  var existingUhid = "";
+  for (var c = 0; c < headers.length; c++) {
+    var h = String(headers[c] || "").trim().toLowerCase();
+    if (h.indexOf("patient name") >= 0) existingName = String(rowVals[c] || "");
+    else if (h.indexOf("phone") >= 0) existingPhone = String(rowVals[c] || "");
+    else if (h.indexOf("uhid") >= 0) existingUhid = String(rowVals[c] || "");
+  }
+
+  var incomingName = normalizePatientCompareName(ord.patient && ord.patient.name ? ord.patient.name : "");
+  var existingNormName = normalizePatientCompareName(existingName);
+  var incomingPhone = normalizePatientComparePhone(ord.patient && ord.patient.phone ? ord.patient.phone : "");
+  var existingNormPhone = normalizePatientComparePhone(existingPhone);
+  var incomingUhid = String(ord.patientId || (ord.patient && ord.patient.id) || "").trim().toLowerCase();
+
+  var sameUhid = incomingUhid && existingUhid && incomingUhid === existingUhid.trim().toLowerCase();
+  var samePhone = incomingPhone && existingNormPhone && incomingPhone === existingNormPhone;
+  var sameName = incomingName && existingNormName && incomingName === existingNormName;
+
+  if (sameUhid || samePhone || sameName) {
+    return false; // Retry of the same patient's order — allow safe idempotent upsert
+  }
+
+  // Genuine multi-device collision on rawInv: allocate next unused .NNNNN under prefix ATLSyyMMdd.
+  var dotIdx = rawInv.lastIndexOf(".");
+  var prefix = dotIdx > 0 ? rawInv.substring(0, dotIdx + 1) : (rawInv + "-");
+  var invColIdx = 0;
+  for (var hc = 0; hc < headers.length; hc++) {
+    if (String(headers[hc] || "").trim().toLowerCase().indexOf("invoice") >= 0) {
+      invColIdx = hc;
+      break;
+    }
+  }
+  var maxSeq = 0;
+  var allRows = orderSheet.getDataRange().getValues();
+  for (var r = 1; r < allRows.length; r++) {
+    var cellInv = String(allRows[r][invColIdx] || "").trim();
+    if (cellInv.indexOf(prefix) === 0) {
+      var seqPart = parseInt(cellInv.substring(prefix.length).replace(/\D/g, ""), 10);
+      if (!isNaN(seqPart) && seqPart > maxSeq) maxSeq = seqPart;
+    }
+  }
+  var nextNum = maxSeq + 1;
+  var seqStr = String(nextNum);
+  while (seqStr.length < 5) seqStr = "0" + seqStr;
+  var newInv = prefix + seqStr;
+  ord.invoiceNumber = newInv;
+  ord.id = "ATL-ORD-" + newInv;
+  ord.barcode = "ATL-BAR-" + newInv;
+  return true;
 }
 
 function createJsonResponse(obj) {

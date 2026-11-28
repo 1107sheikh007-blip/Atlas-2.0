@@ -68,6 +68,8 @@ export interface SyncPayload {
     | 'UPDATE_ORDER'
     | 'UPDATE_ORDER_PAYMENT'
     | 'DELETE_ORDER'
+    | 'REQUEST_DELETE_ORDER'
+    | 'REJECT_DELETE_ORDER'
     | 'ADD_EXPENSE'
     | 'SYNC_EXPENSE'
     | 'DELETE_EXPENSE'
@@ -96,6 +98,9 @@ export interface SyncPayload {
     | 'PURGE_DUPLICATES'
     | 'CLEAR_ALL_DATA_EXCEPT_TESTS';
   centerCode?: string;
+  isUpdate?: boolean;
+  reason?: string;
+  requestedBy?: string;
   orderId?: string;
   invoiceNumber?: string;
   barcode?: string;
@@ -148,6 +153,7 @@ export interface SyncPayload {
 
 export interface SyncResult {
   success: boolean;
+  verified?: boolean;
   message: string;
   timestamp: string;
   data?: any;
@@ -158,9 +164,30 @@ export interface SyncResult {
  * Uses 'text/plain;charset=utf-8' (a CORS-safelisted request-header) to prevent browser preflight errors,
  * with automatic fallback to no-cors mode for seamless delivery across all browsers and devices.
  */
+const forwardSyncResult = (
+  res: SyncResult,
+  successMessage: string,
+  failureMessage: string
+): SyncResult => ({
+  success: res.success,
+  verified: res.verified,
+  message: res.success ? (res.message || successMessage) : (res.message || failureMessage),
+  timestamp: res.timestamp || new Date().toISOString(),
+  data: res.data
+});
+
 export const postToGoogleAppsScript = async (payload: SyncPayload): Promise<SyncResult> => {
   const url = getGoogleSheetsUrl();
   const body = JSON.stringify(payload);
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      success: false,
+      verified: false,
+      message: 'Device is offline. Queued for Google Sheets synchronization.',
+      timestamp: new Date().toISOString()
+    };
+  }
 
   // 1. Try standard CORS fetch with text/plain (CORS-safelisted header, avoids OPTIONS preflight)
   try {
@@ -170,24 +197,43 @@ export const postToGoogleAppsScript = async (payload: SyncPayload): Promise<Sync
       body
     });
     if (res.ok) {
+      const rawText = await res.text();
       try {
-        const json = await res.json();
+        const json = JSON.parse(rawText);
+        const ok = Boolean(json && (json.status === 'SUCCESS' || (!json.status && json.error === undefined)));
         return {
-          success: json.status === 'SUCCESS' || !json.status,
-          message: json.message || 'Synchronized successfully with Google Sheets',
+          success: ok,
+          verified: ok,
+          message: json?.message || (ok ? 'Synchronized successfully with Google Sheets' : 'Google Sheets backend returned an error'),
           timestamp: new Date().toISOString(),
           data: json
         };
       } catch {
+        // Apps Script returns HTTP 200 HTML when it crashes or hits quota — never treat HTML as success
         return {
-          success: true,
-          message: 'Synchronized with Google Sheets',
+          success: false,
+          verified: false,
+          message: 'Invalid/HTML error response received from Google Sheets backend',
           timestamp: new Date().toISOString()
         };
       }
     }
-  } catch {
-    // 2. If browser CORS redirect policy triggers error on read, fallback to mode: 'no-cors' with text/plain
+    return {
+      success: false,
+      verified: false,
+      message: `Google Sheets responded with HTTP ${res.status}`,
+      timestamp: new Date().toISOString()
+    };
+  } catch (networkOrCorsErr: any) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return {
+        success: false,
+        verified: false,
+        message: 'Network disconnected during Google Sheets sync',
+        timestamp: new Date().toISOString()
+      };
+    }
+    // 2. If browser CORS redirect policy triggers error on read while online, fallback to mode: 'no-cors'
     try {
       await fetch(url, {
         method: 'POST',
@@ -197,33 +243,29 @@ export const postToGoogleAppsScript = async (payload: SyncPayload): Promise<Sync
       });
       return {
         success: true,
-        message: 'Payload dispatched to Google Sheets',
+        verified: false,
+        message: 'Payload dispatched to Google Sheets (unverified CORS fallback)',
         timestamp: new Date().toISOString()
       };
     } catch (fallbackErr: any) {
       return {
         success: false,
-        message: fallbackErr?.message || 'Failed to dispatch to Google Sheets',
+        verified: false,
+        message: fallbackErr?.message || networkOrCorsErr?.message || 'Failed to dispatch to Google Sheets',
         timestamp: new Date().toISOString()
       };
     }
   }
-
-  return {
-    success: true,
-    message: 'Synchronized with Google Sheets',
-    timestamp: new Date().toISOString()
-  };
 };
 
 export const testGoogleAppsScriptConnection = async (): Promise<SyncResult> => {
   try {
     const res = await postToGoogleAppsScript({ action: 'TEST_CONNECTION' });
-    return {
-      success: true,
-      message: res.message || 'Connected to Google Spreadsheet! Webhook responded successfully.',
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      'Connected to Google Spreadsheet! Webhook responded successfully.',
+      'Failed to connect to Google Apps Script Web App.'
+    );
   } catch (error: any) {
     return {
       success: false,
@@ -236,13 +278,11 @@ export const testGoogleAppsScriptConnection = async (): Promise<SyncResult> => {
 export const initializeGoogleSheetsTables = async (): Promise<SyncResult> => {
   try {
     const res = await postToGoogleAppsScript({ action: 'INITIALIZE_SHEETS' });
-    return {
-      success: true,
-      message:
-        res.message ||
-        'Initialized Master_Test_Catalog, Orders, Expenses, Referrals, Appointments, Staff & Doctor Roster sheets in Google Sheets!',
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      'Initialized Master_Test_Catalog, Orders, Expenses, Referrals, Appointments, Staff & Doctor Roster sheets in Google Sheets!',
+      'Failed to initialize sheets.'
+    );
   } catch (error: any) {
     return {
       success: false,
@@ -274,7 +314,8 @@ export const ensureCombinedPatientName = (patient?: Patient | null): Patient | u
 
 export const syncOrderToGoogleSheets = async (
   order: DiagnosticOrder,
-  centerCode: string
+  centerCode: string,
+  isUpdate: boolean = false
 ): Promise<SyncResult> => {
   try {
     const orderToSync = { ...order };
@@ -296,15 +337,14 @@ export const syncOrderToGoogleSheets = async (
     const res = await postToGoogleAppsScript({
       action: 'CREATE_ORDER',
       centerCode,
-      order: orderToSync
+      order: orderToSync,
+      isUpdate: isUpdate || Boolean((order as any).isUpdate)
     });
-    return {
-      success: true,
-      message:
-        res.message ||
-        `Order #${order.invoiceNumber} recorded into Google Sheet [Orders_${centerCode}]`,
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      `Order #${order.invoiceNumber} recorded into Google Sheet [Orders_${centerCode}]`,
+      `Failed to sync Order #${order.invoiceNumber} to Google Sheets`
+    );
   } catch (err: any) {
     return {
       success: false,
@@ -322,13 +362,11 @@ export const syncExpenseToGoogleSheets = async (
       action: 'ADD_EXPENSE',
       expense
     });
-    return {
-      success: true,
-      message:
-        res.message ||
-        `Expense voucher #${expense.receiptNo || expense.id} (${expense.paymentMode}) synced to Google Sheets`,
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      `Expense voucher #${expense.receiptNo || expense.id} (${expense.paymentMode}) synced to Google Sheets`,
+      `Failed to sync expense #${expense.receiptNo || expense.id}`
+    );
   } catch (err: any) {
     return {
       success: false,
@@ -346,11 +384,11 @@ export const syncReferringDoctorToGoogleSheets = async (
       action: 'SYNC_REFERRAL',
       doctor
     });
-    return {
-      success: true,
-      message: res.message || `Doctor ${doctor.name} synced to Referring_Doctors_Master`,
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      `Doctor ${doctor.name} synced to Referring_Doctors_Master`,
+      `Failed to sync doctor ${doctor.name}`
+    );
   } catch (err: any) {
     return {
       success: false,
@@ -368,12 +406,11 @@ export const syncAppointmentToGoogleSheets = async (
       action: 'SCHEDULE_APPOINTMENT',
       appointment
     });
-    return {
-      success: true,
-      message:
-        res.message || `Appointment #${appointment.id} synced to Appointments_Master`,
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      `Appointment #${appointment.id} synced to Appointments_Master`,
+      `Failed to sync appointment #${appointment.id}`
+    );
   } catch (err: any) {
     return {
       success: false,
@@ -392,12 +429,11 @@ export const syncPatientToGoogleSheets = async (
       action: 'SYNC_PATIENT',
       patient: patientToSync
     });
-    return {
-      success: true,
-      message:
-        res.message || `Patient ${patientToSync.name} (${patientToSync.id}) synced to Patients_Master`,
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      `Patient ${patientToSync.name} (${patientToSync.id}) synced to Patients_Master`,
+      `Failed to sync patient ${patientToSync.name}`
+    );
   } catch (err: any) {
     return {
       success: false,
@@ -415,12 +451,11 @@ export const syncStaffToGoogleSheets = async (
       action: 'SYNC_STAFF',
       staff
     });
-    return {
-      success: true,
-      message:
-        res.message || `Staff member ${staff.name} synced to Staff_Employees_Master`,
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      `Staff member ${staff.name} synced to Staff_Employees_Master`,
+      `Failed to sync staff ${staff.name}`
+    );
   } catch (err: any) {
     return {
       success: false,
@@ -438,12 +473,11 @@ export const syncDoctorRosterToGoogleSheets = async (
       action: 'SYNC_DOCTOR_ROSTER',
       rosterDoctor: doctor
     });
-    return {
-      success: true,
-      message:
-        res.message || `Doctor ${doctor.name} synced to Doctor_Roster_Master`,
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      `Doctor ${doctor.name} synced to Doctor_Roster_Master`,
+      `Failed to sync doctor roster ${doctor.name}`
+    );
   } catch (err: any) {
     return {
       success: false,
@@ -461,13 +495,11 @@ export const syncFullTestCatalogToGoogleSheets = async (
       action: 'SYNC_TEST_CATALOG',
       tests
     });
-    return {
-      success: true,
-      message:
-        res.message ||
-        `Successfully synchronized ${tests.length} tests and price lists to Google Sheet [Master_Test_Catalog]`,
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      `Successfully synchronized ${tests.length} tests and price lists to Google Sheet [Master_Test_Catalog]`,
+      'Failed to push test catalog to Google Sheets'
+    );
   } catch (err: any) {
     return {
       success: false,
@@ -487,11 +519,11 @@ export const syncStaffAttendanceToGoogleSheets = async (
       action: 'SYNC_STAFF_ATTENDANCE',
       attendanceLog: log
     });
-    return {
-      success: true,
-      message: res.message || 'Staff attendance session synced to Google Sheets',
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      'Staff attendance session synced to Google Sheets',
+      'Failed to push staff attendance to Google Sheets'
+    );
   } catch (err: any) {
     return {
       success: false,
@@ -509,11 +541,7 @@ export const syncActivityLogToGoogleSheets = async (
       action: 'SYNC_ACTIVITY',
       activity
     });
-    return {
-      success: true,
-      message: res.message || `Activity logged to Google Sheets`,
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(res, 'Activity logged to Google Sheets', 'Failed to log activity to Google Sheets');
   } catch (err: any) {
     return {
       success: false,
@@ -531,12 +559,11 @@ export const updateTestPriceInGoogleSheets = async (
       action: 'UPDATE_TEST_PRICE',
       test
     });
-    return {
-      success: true,
-      message:
-        res.message || `Updated test "${test.name}" price (₹${test.price}) in Google Sheets`,
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      `Updated test "${test.name}" price (₹${test.price}) in Google Sheets`,
+      `Failed to update test "${test.name}" price`
+    );
   } catch (err: any) {
     return {
       success: false,
@@ -594,6 +621,18 @@ export interface FetchDataResult {
   appointments?: PatientAppointment[];
   staff?: StaffEmployee[];
   doctorRoster?: DoctorRosterItem[];
+  deletedOrderIds?: string[];
+  deletedPatientIds?: string[];
+  deletedExpenseIds?: string[];
+  deletedAppointmentIds?: string[];
+  pendingDeleteOrders?: Array<{
+    id?: string;
+    invoiceNumber?: string;
+    barcode?: string;
+    reason?: string;
+    requestedBy?: string;
+    requestedAt?: string;
+  }>;
   count?: number;
   message: string;
 }
@@ -607,8 +646,9 @@ export const fetchOrdersAndDataFromGoogleSheets = async (): Promise<FetchDataRes
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 45000);
 
-    const response = await fetch(`${url}?action=GET_ALL_DATA`, {
+    const response = await fetch(`${url}?action=GET_ALL_DATA&_t=${Date.now()}`, {
       method: 'GET',
+      cache: 'no-store',
       signal: controller.signal
     });
     clearTimeout(timeoutId);
@@ -628,6 +668,11 @@ export const fetchOrdersAndDataFromGoogleSheets = async (): Promise<FetchDataRes
         appointments: Array.isArray(data.appointments) ? data.appointments : [],
         staff: Array.isArray(data.staff) ? data.staff : [],
         doctorRoster: Array.isArray(data.doctorRoster) ? data.doctorRoster : [],
+        deletedOrderIds: Array.isArray(data.deletedOrderIds) ? data.deletedOrderIds : [],
+        deletedPatientIds: Array.isArray(data.deletedPatientIds) ? data.deletedPatientIds : [],
+        deletedExpenseIds: Array.isArray(data.deletedExpenseIds) ? data.deletedExpenseIds : [],
+        deletedAppointmentIds: Array.isArray(data.deletedAppointmentIds) ? data.deletedAppointmentIds : [],
+        pendingDeleteOrders: Array.isArray(data.pendingDeleteOrders) ? data.pendingDeleteOrders : [],
         count: data.count || (data.orders ? data.orders.length : 0),
         message:
           data.message ||
@@ -660,11 +705,11 @@ export const deleteDoctorRosterFromGoogleSheets = async (
       name,
       phone
     });
-    return {
-      success: true,
-      message: res.message || `Doctor ${name || doctorId} deleted from Google Sheets Doctor Roster`,
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      `Doctor ${name || doctorId} deleted from Google Sheets Doctor Roster`,
+      `Failed to delete doctor ${name || doctorId}`
+    );
   } catch (err: any) {
     return {
       success: false,
@@ -686,11 +731,11 @@ export const deleteAppointmentFromGoogleSheets = async (
       phone: patientPhone,
       name: patientName
     });
-    return {
-      success: true,
-      message: res.message || `Appointment #${appointmentId} deleted from Google Sheets`,
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      `Appointment #${appointmentId} deleted from Google Sheets`,
+      `Failed to delete appointment #${appointmentId}`
+    );
   } catch (err: any) {
     return {
       success: false,
@@ -714,11 +759,11 @@ export const deleteStaffFromGoogleSheets = async (
       phone,
       email
     });
-    return {
-      success: true,
-      message: res.message || `Staff member ${username || staffId} deleted from Google Sheets`,
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      `Staff member ${username || staffId} deleted from Google Sheets`,
+      `Failed to delete staff ${username || staffId}`
+    );
   } catch (err: any) {
     return {
       success: false,
@@ -742,15 +787,71 @@ export const deleteOrderFromGoogleSheets = async (
       centerCode,
       barcode
     });
-    return {
-      success: true,
-      message: res.message || `Order #${invoiceNumber || orderId} deleted from Google Sheets`,
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      `Order #${invoiceNumber || orderId} deleted from Google Sheets`,
+      `Failed to delete Order #${invoiceNumber || orderId}`
+    );
   } catch (err: any) {
     return {
       success: false,
       message: `Failed to delete order: ${err.message}`,
+      timestamp: new Date().toISOString()
+    };
+  }
+};
+
+export const requestDeleteOrderInGoogleSheets = async (
+  orderId: string,
+  invoiceNumber?: string,
+  barcode?: string,
+  reason?: string,
+  requestedBy?: string
+): Promise<SyncResult> => {
+  try {
+    const res = await postToGoogleAppsScript({
+      action: 'REQUEST_DELETE_ORDER',
+      orderId,
+      invoiceNumber,
+      barcode,
+      reason,
+      requestedBy
+    });
+    return forwardSyncResult(
+      res,
+      `Deletion request for Order #${invoiceNumber || orderId} recorded`,
+      `Failed to record deletion request for Order #${invoiceNumber || orderId}`
+    );
+  } catch (err: any) {
+    return {
+      success: false,
+      message: `Failed to request order deletion: ${err.message}`,
+      timestamp: new Date().toISOString()
+    };
+  }
+};
+
+export const rejectDeleteOrderInGoogleSheets = async (
+  orderId: string,
+  invoiceNumber?: string,
+  barcode?: string
+): Promise<SyncResult> => {
+  try {
+    const res = await postToGoogleAppsScript({
+      action: 'REJECT_DELETE_ORDER',
+      orderId,
+      invoiceNumber,
+      barcode
+    });
+    return forwardSyncResult(
+      res,
+      `Deletion request cleared for Order #${invoiceNumber || orderId}`,
+      `Failed to reject order deletion`
+    );
+  } catch (err: any) {
+    return {
+      success: false,
+      message: `Failed to clear pending delete: ${err.message}`,
       timestamp: new Date().toISOString()
     };
   }
@@ -770,11 +871,11 @@ export const deletePatientFromGoogleSheets = async (
       phone,
       name
     });
-    return {
-      success: true,
-      message: res.message || `Patient #${uhid || patientId} deleted from Google Sheets`,
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      `Patient #${uhid || patientId} deleted from Google Sheets`,
+      `Failed to delete Patient #${uhid || patientId}`
+    );
   } catch (err: any) {
     return {
       success: false,
@@ -794,11 +895,11 @@ export const deleteExpenseFromGoogleSheets = async (
       expenseId,
       receiptNo
     });
-    return {
-      success: true,
-      message: res.message || `Expense #${receiptNo || expenseId} deleted from Google Sheets`,
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      `Expense #${receiptNo || expenseId} deleted from Google Sheets`,
+      `Failed to delete Expense #${receiptNo || expenseId}`
+    );
   } catch (err: any) {
     return {
       success: false,
@@ -820,11 +921,11 @@ export const deleteReferringDoctorFromGoogleSheets = async (
       name,
       phone
     });
-    return {
-      success: true,
-      message: res.message || `Referring doctor ${name || doctorId} deleted from Google Sheets`,
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      `Referring doctor ${name || doctorId} deleted from Google Sheets`,
+      `Failed to delete referring doctor ${name || doctorId}`
+    );
   } catch (err: any) {
     return {
       success: false,
@@ -846,11 +947,11 @@ export const deleteTestFromGoogleSheets = async (
       name,
       code
     });
-    return {
-      success: true,
-      message: res.message || `Test ${name || testId} deleted from Google Sheets Master Catalog`,
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      `Test ${name || testId} deleted from Google Sheets Master Catalog`,
+      `Failed to delete test ${name || testId}`
+    );
   } catch (err: any) {
     return {
       success: false,
@@ -868,11 +969,11 @@ export const deleteAttendanceFromGoogleSheets = async (
       action: 'DELETE_ATTENDANCE',
       logId
     });
-    return {
-      success: true,
-      message: res.message || `Attendance record #${logId} deleted from Google Sheets`,
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      `Attendance record #${logId} deleted from Google Sheets`,
+      `Failed to delete attendance #${logId}`
+    );
   } catch (err: any) {
     return {
       success: false,
@@ -935,13 +1036,11 @@ export const syncFullBackupToGoogleSheets = async (
 
     const res = await postToGoogleAppsScript(payload);
 
-    return {
-      success: true,
-      message:
-        res.message ||
-        `Full Multi-Device Backup synced to Google Sheets (${orders.length} orders, ${patients?.length || 0} patients, ${staffList?.length || 0} staff, ${doctorRoster?.length || 0} roster doctors)`,
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      `Full Multi-Device Backup synced to Google Sheets (${orders.length} orders, ${patients?.length || 0} patients, ${staffList?.length || 0} staff, ${doctorRoster?.length || 0} roster doctors)`,
+      'Full backup sync to Google Sheets failed'
+    );
   } catch (err: any) {
     return {
       success: false,
@@ -956,11 +1055,11 @@ export const repairOrderColumnsInGoogleSheets = async (): Promise<SyncResult> =>
     const res = await postToGoogleAppsScript({
       action: 'REPAIR_ORDER_COLUMNS'
     });
-    return {
-      success: true,
-      message: res.message || 'Successfully repaired shifted columns across all Google Sheets.',
-      timestamp: new Date().toISOString()
-    };
+    return forwardSyncResult(
+      res,
+      'Successfully repaired shifted columns across all Google Sheets.',
+      'Failed to repair Google Sheets columns'
+    );
   } catch (err: any) {
     return {
       success: false,
@@ -975,12 +1074,11 @@ export const purgeDuplicateOrdersInGoogleSheets = async (): Promise<SyncResult> 
     const res = await postToGoogleAppsScript({
       action: 'PURGE_DUPLICATE_ORDERS'
     });
-    return {
-      success: true,
-      message: res.message || 'Successfully purged duplicate order rows directly from Google Sheets.',
-      timestamp: new Date().toISOString(),
-      data: res
-    };
+    return forwardSyncResult(
+      res,
+      'Successfully purged duplicate order rows directly from Google Sheets.',
+      'Failed to purge duplicate orders in Google Sheets'
+    );
   } catch (err: any) {
     return {
       success: false,

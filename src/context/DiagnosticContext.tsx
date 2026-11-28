@@ -44,6 +44,8 @@ import {
 } from '../data/initialData';
 import {
   syncOrderToGoogleSheets,
+  requestDeleteOrderInGoogleSheets,
+  rejectDeleteOrderInGoogleSheets,
   syncExpenseToGoogleSheets,
   syncReferringDoctorToGoogleSheets,
   syncAppointmentToGoogleSheets,
@@ -1321,6 +1323,99 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return unsyncedOrd + unsyncedPat + unsyncedExp + unsyncedApt;
   }, [allOrders, patients, allExpenses, allAppointments]);
 
+  // --- Cross-Device Persistent Deletion Retry Queue ---
+  type PendingDeleteTask =
+    | { key: string; kind: 'ORDER_DELETE'; orderId: string; invoiceNumber?: string; centerCode?: string; barcode?: string }
+    | { key: string; kind: 'ORDER_REQUEST_DELETE'; orderId: string; invoiceNumber?: string; barcode?: string; reason?: string; requestedBy?: string }
+    | { key: string; kind: 'ORDER_REJECT_DELETE'; orderId: string; invoiceNumber?: string; barcode?: string }
+    | { key: string; kind: 'PATIENT_DELETE'; patientId: string; uhid?: string; phone?: string; name?: string }
+    | { key: string; kind: 'EXPENSE_DELETE'; expenseId: string; receiptNo?: string }
+    | { key: string; kind: 'APPOINTMENT_DELETE'; appointmentId: string; patientPhone?: string; patientName?: string }
+    | { key: string; kind: 'DOCTOR_DELETE'; doctorId: string; name?: string; phone?: string };
+
+  const loadPendingDeletes = (): PendingDeleteTask[] => {
+    try {
+      const raw = localStorage.getItem(`${STORAGE_PREFIX}PENDING_DELETES`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const savePendingDeletes = (tasks: PendingDeleteTask[]) => {
+    try {
+      localStorage.setItem(`${STORAGE_PREFIX}PENDING_DELETES`, JSON.stringify(tasks));
+    } catch (e) {
+      console.warn('Failed to persist pending deletes:', e);
+    }
+  };
+
+  const enqueuePendingDelete = (task: PendingDeleteTask) => {
+    const existing = loadPendingDeletes().filter(t => {
+      if (t.key === task.key) return false;
+      // Permanent delete supersedes any pending soft-delete or reject task for the same order
+      if (task.kind === 'ORDER_DELETE' && t.key.endsWith(task.key.replace(/^ORDER_DELETE:/, ':'))) {
+        return false;
+      }
+      return true;
+    });
+    existing.push(task);
+    savePendingDeletes(existing);
+  };
+
+  const removePendingDelete = (key: string) => {
+    const existing = loadPendingDeletes();
+    const filtered = existing.filter(t => t.key !== key);
+    if (filtered.length !== existing.length) {
+      savePendingDeletes(filtered);
+    }
+  };
+
+  const executePendingDeleteTask = async (task: PendingDeleteTask): Promise<boolean> => {
+    try {
+      let res;
+      if (task.kind === 'ORDER_DELETE') {
+        res = await deleteOrderFromGoogleSheets(task.orderId, task.invoiceNumber, task.centerCode, task.barcode);
+      } else if (task.kind === 'ORDER_REQUEST_DELETE') {
+        res = await requestDeleteOrderInGoogleSheets(task.orderId, task.invoiceNumber, task.barcode, task.reason, task.requestedBy);
+      } else if (task.kind === 'ORDER_REJECT_DELETE') {
+        res = await rejectDeleteOrderInGoogleSheets(task.orderId, task.invoiceNumber, task.barcode);
+      } else if (task.kind === 'PATIENT_DELETE') {
+        res = await deletePatientFromGoogleSheets(task.patientId, task.uhid, task.phone, task.name);
+      } else if (task.kind === 'EXPENSE_DELETE') {
+        res = await deleteExpenseFromGoogleSheets(task.expenseId, task.receiptNo);
+      } else if (task.kind === 'APPOINTMENT_DELETE') {
+        res = await deleteAppointmentFromGoogleSheets(task.appointmentId, task.patientPhone, task.patientName);
+      } else if (task.kind === 'DOCTOR_DELETE') {
+        res = await deleteReferringDoctorFromGoogleSheets(task.doctorId, task.name, task.phone);
+      }
+      if (res?.success) {
+        removePendingDelete(task.key);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  };
+
+  const flushPendingDeletes = async (): Promise<{ flushed: number; remaining: number }> => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { flushed: 0, remaining: loadPendingDeletes().length };
+    }
+    const queue = loadPendingDeletes();
+    if (queue.length === 0) return { flushed: 0, remaining: 0 };
+    let flushed = 0;
+    for (const task of queue) {
+      const ok = await executePendingDeleteTask(task);
+      if (ok) flushed++;
+    }
+    return { flushed, remaining: loadPendingDeletes().length };
+  };
+
+  const isPullInFlightRef = React.useRef<Promise<{ success: boolean; count: number; message: string }> | null>(null);
+
   const syncOfflineQueue = async (): Promise<{ syncedCount: number; failedCount: number }> => {
     if (!navigator.onLine) {
       return { syncedCount: 0, failedCount: 0 };
@@ -1328,14 +1423,47 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     let syncedCount = 0;
     let failedCount = 0;
 
-    // 1. Sync pending orders directly to Google Sheets
-    const pendingOrders = allOrders.filter(o => !o.syncedToGoogleSheets && !o.isDeleted && !o.deletionPendingApproval);
+    // 0. Flush any pending deletions / soft-delete requests FIRST so pulled snapshots never resurrect deleted rows
+    const delFlush = await flushPendingDeletes();
+    syncedCount += delFlush.flushed;
+    failedCount += delFlush.remaining;
+
+    // 1. Sync pending orders directly to Google Sheets (including soft-deleted orders awaiting approval so other devices see them)
+    const pendingOrders = allOrders.filter(o => !o.syncedToGoogleSheets && !(o.isDeleted && !o.deletionPendingApproval));
     for (const ord of pendingOrders) {
       try {
-        const res = await syncOrderToGoogleSheets(ord, ord.centerCode || selectedCenter.code);
+        const payloadOrder = ord.isDeleted ? ord : { ...ord, isUpdate: Boolean((ord as any).updatedAt) };
+        const res = await syncOrderToGoogleSheets(payloadOrder as DiagnosticOrder, ord.centerCode || selectedCenter.code);
         if (res.success) {
           syncedCount++;
-          setAllOrders(prev => prev.map(o => o.id === ord.id ? { ...o, syncedToGoogleSheets: true } : o));
+          const assignedInv = res.data?.assignedInvoiceNumber;
+          const assignedId = res.data?.assignedOrderId;
+          const assignedBar = res.data?.assignedBarcode;
+          const invChanged = assignedInv && assignedInv !== ord.invoiceNumber;
+
+          setAllOrders(prev => {
+            const mapped = prev.map(o => {
+              if (o.id !== ord.id) return o;
+              const updatedOrd: DiagnosticOrder = invChanged
+                ? {
+                    ...o,
+                    invoiceNumber: assignedInv,
+                    id: assignedId || `ATL-ORD-${assignedInv}`,
+                    barcode: assignedBar || `ATL-BAR-${assignedInv}`,
+                    syncedToGoogleSheets: true
+                  }
+                : { ...o, syncedToGoogleSheets: true };
+              return updatedOrd;
+            });
+            try {
+              localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(mapped));
+            } catch {}
+            return mapped;
+          });
+
+          if (invChanged && assignedId) {
+            setReports(prev => prev.map(r => (r.orderId === ord.id ? { ...r, orderId: assignedId } : r)));
+          }
         } else {
           failedCount++;
         }
@@ -1464,109 +1592,264 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setCloudSyncStatus('OFFLINE');
       return { success: false, count: 0, message: 'Device is offline' };
     }
-    try {
-      const sheetRes = await fetchOrdersAndDataFromGoogleSheets();
-      let totalNewOrUpdated = 0;
+    if (isPullInFlightRef.current && !forceNotify) {
+      return isPullInFlightRef.current;
+    }
 
-      const liveDelOrders = getLiveDeletedOrderIds();
-      const liveDelPatients = getLiveDeletedPatientIds();
-      const liveDelExpenses = getLiveDeletedExpenseIds();
-      const liveDelAppointments = getLiveDeletedAppointmentIds();
-      const liveDelStaff = getLiveDeletedStaffIds();
-      const liveDelRoster = getLiveDeletedDoctorRosterIds();
-      const liveDelReferrers = getLiveDeletedReferrerIds();
+    const execPull = async (): Promise<{ success: boolean; count: number; message: string }> => {
+      try {
+        // Always flush queued deletions before fetching cloud snapshot
+        await flushPendingDeletes();
 
-      if (sheetRes.success) {
-        // 1. ORDERS
-        if (sheetRes.orders !== undefined) {
-          const availablePatients = (sheetRes.patients && sheetRes.patients.length > 0) ? sheetRes.patients : patients;
-          const preSanitized = sanitizeOrdersCollection(sheetRes.orders || [], availablePatients);
-          const cleanSheetOrders = preSanitized
-            .filter((o: any) => {
-              const inv = String(o.invoiceNumber || '').trim().toLowerCase();
-              const id = String(o.id || '').trim().toLowerCase();
-              return !inv.startsWith('inv-fb-') && !id.includes('inv-fb-') && inv !== 'invoice no' && inv !== 'invoice_no';
-            })
-            .filter((o: DiagnosticOrder) => {
-              return !isOrderBlacklisted(o.id, o.invoiceNumber, o.barcode, liveDelOrders);
+        const sheetRes = await fetchOrdersAndDataFromGoogleSheets();
+        let totalNewOrUpdated = 0;
+
+        // Merge cloud-level Deleted_Tombstones with local tombstones so deletions never resurrect across devices
+        const liveDelOrders = getLiveDeletedOrderIds();
+        if (Array.isArray(sheetRes.deletedOrderIds) && sheetRes.deletedOrderIds.length > 0) {
+          const addedCloudIds: string[] = [];
+          sheetRes.deletedOrderIds.forEach(rawId => {
+            const raw = String(rawId || '').trim().toLowerCase();
+            if (raw && !liveDelOrders.has(raw)) {
+              liveDelOrders.add(raw);
+              addedCloudIds.push(raw);
+              const clean = raw.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
+              if (clean) {
+                liveDelOrders.add(clean);
+                liveDelOrders.add(`atl-ord-${clean}`);
+                liveDelOrders.add(`atl-bar-${clean}`);
+              }
+            }
+          });
+          if (addedCloudIds.length > 0) {
+            try {
+              const cur = JSON.parse(localStorage.getItem(`${STORAGE_PREFIX}DELETED_ORDER_IDS`) || '[]');
+              const merged = Array.from(new Set([...(Array.isArray(cur) ? cur : []), ...sheetRes.deletedOrderIds]));
+              localStorage.setItem(`${STORAGE_PREFIX}DELETED_ORDER_IDS`, JSON.stringify(merged));
+            } catch {}
+          }
+        }
+
+        const liveDelPatients = getLiveDeletedPatientIds();
+        if (Array.isArray(sheetRes.deletedPatientIds)) {
+          sheetRes.deletedPatientIds.forEach(id => {
+            const clean = String(id || '').trim().toLowerCase();
+            if (clean) liveDelPatients.add(clean);
+          });
+        }
+        const liveDelExpenses = getLiveDeletedExpenseIds();
+        if (Array.isArray(sheetRes.deletedExpenseIds)) {
+          sheetRes.deletedExpenseIds.forEach(id => {
+            const clean = String(id || '').trim().toLowerCase();
+            if (clean) liveDelExpenses.add(clean);
+          });
+        }
+        const liveDelAppointments = getLiveDeletedAppointmentIds();
+        if (Array.isArray(sheetRes.deletedAppointmentIds)) {
+          sheetRes.deletedAppointmentIds.forEach(id => {
+            const clean = String(id || '').trim().toLowerCase();
+            if (clean) liveDelAppointments.add(clean);
+          });
+        }
+        const liveDelStaff = getLiveDeletedStaffIds();
+        const liveDelRoster = getLiveDeletedDoctorRosterIds();
+        const liveDelReferrers = getLiveDeletedReferrerIds();
+
+        // Also include any in-flight local pending deletes so they cannot flash back in while retrying
+        const pendingTasks = loadPendingDeletes();
+        const pendingRejectKeys = new Set<string>();
+        pendingTasks.forEach(t => {
+          if (t.kind === 'ORDER_DELETE') {
+            [t.orderId, t.invoiceNumber, t.barcode].filter(Boolean).forEach(k => {
+              const s = String(k).trim().toLowerCase();
+              liveDelOrders.add(s);
+              const clean = s.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
+              if (clean) {
+                liveDelOrders.add(clean);
+                liveDelOrders.add(`atl-ord-${clean}`);
+                liveDelOrders.add(`atl-bar-${clean}`);
+              }
+            });
+          } else if (t.kind === 'ORDER_REJECT_DELETE') {
+            [t.orderId, t.invoiceNumber, t.barcode].filter(Boolean).forEach(k => {
+              pendingRejectKeys.add(String(k).trim().toLowerCase());
+            });
+          } else if (t.kind === 'PATIENT_DELETE') {
+            liveDelPatients.add(String(t.patientId).trim().toLowerCase());
+          } else if (t.kind === 'EXPENSE_DELETE') {
+            liveDelExpenses.add(String(t.expenseId).trim().toLowerCase());
+          } else if (t.kind === 'APPOINTMENT_DELETE') {
+            liveDelAppointments.add(String(t.appointmentId).trim().toLowerCase());
+          }
+        });
+
+        const pendingSheetOrderMap = new Map<string, { reason?: string; requestedBy?: string; requestedAt?: string }>();
+        (sheetRes.pendingDeleteOrders || []).forEach(po => {
+          [po.id, po.invoiceNumber, po.barcode].filter(Boolean).forEach(k => {
+            const raw = String(k).trim().toLowerCase();
+            pendingSheetOrderMap.set(raw, po);
+            const clean = raw.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
+            if (clean) pendingSheetOrderMap.set(clean, po);
+          });
+        });
+
+        if (sheetRes.success) {
+          // 1. ORDERS
+          if (sheetRes.orders !== undefined) {
+            const availablePatients = (sheetRes.patients && sheetRes.patients.length > 0) ? sheetRes.patients : patients;
+            const rawWithSoftDeleteFlags = (sheetRes.orders || []).map((rawOrd: any) => {
+              const rId = String(rawOrd.id || '').trim().toLowerCase();
+              const rInv = String(rawOrd.invoiceNumber || '').trim().toLowerCase();
+              const rClean = rInv.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
+              const isLocallyRejected = pendingRejectKeys.has(rId) || pendingRejectKeys.has(rInv) || pendingRejectKeys.has(rClean);
+              const pendingMeta = !isLocallyRejected ? (pendingSheetOrderMap.get(rId) || pendingSheetOrderMap.get(rInv) || pendingSheetOrderMap.get(rClean)) : undefined;
+              if (pendingMeta || (rawOrd.isDeleted && rawOrd.deletionPendingApproval && !isLocallyRejected)) {
+                return {
+                  ...rawOrd,
+                  isDeleted: true,
+                  deletionPendingApproval: true,
+                  deletionReason: rawOrd.deletionReason || pendingMeta?.reason || 'Removed by staff at reception',
+                  deletedBy: rawOrd.deletedBy || pendingMeta?.requestedBy || 'Reception',
+                  deletedAt: rawOrd.deletedAt || pendingMeta?.requestedAt || ''
+                };
+              }
+              return rawOrd;
             });
 
-          setAllOrders(prev => {
-            // First sanitize and re-sequence raw sheet orders so duplicate .00001 placeholders receive proper sequence
-            const sanitizedSheetOrders = sanitizeOrdersCollection(cleanSheetOrders, availablePatients);
-            const sheetMap = new Map<string, DiagnosticOrder>();
+            const preSanitized = sanitizeOrdersCollection(rawWithSoftDeleteFlags, availablePatients);
+            // Re-attach soft-deletion metadata post-sanitization in case sanitizeOrderRecord trimmed custom fields
+            const cleanSheetOrders = preSanitized
+              .map((o: any, idx: number) => {
+                const orig = rawWithSoftDeleteFlags.find(
+                  (r: any) =>
+                    (r.invoiceNumber && o.invoiceNumber && String(r.invoiceNumber).trim().toLowerCase() === String(o.invoiceNumber).trim().toLowerCase()) ||
+                    (r.id && o.id && String(r.id).trim().toLowerCase() === String(o.id).trim().toLowerCase())
+                ) || rawWithSoftDeleteFlags[idx];
+                if (orig?.isDeleted && orig?.deletionPendingApproval) {
+                  return {
+                    ...o,
+                    isDeleted: true,
+                    deletionPendingApproval: true,
+                    deletionReason: orig.deletionReason,
+                    deletedBy: orig.deletedBy,
+                    deletedAt: orig.deletedAt
+                  };
+                }
+                return o;
+              })
+              .filter((o: any) => {
+                const inv = String(o.invoiceNumber || '').trim().toLowerCase();
+                const id = String(o.id || '').trim().toLowerCase();
+                return !inv.startsWith('inv-fb-') && !id.includes('inv-fb-') && inv !== 'invoice no' && inv !== 'invoice_no';
+              })
+              .filter((o: DiagnosticOrder) => {
+                return !isOrderBlacklisted(o.id, o.invoiceNumber, o.barcode, liveDelOrders);
+              });
 
-            sanitizedSheetOrders.forEach(so => {
-              const soId = String(so.id || '').trim().toLowerCase();
-              const soInv = String(so.invoiceNumber || '').trim().toLowerCase();
-              const dirtyEntry =
-                dirtyOrderUpdatesRef.current.get(soId) ||
-                dirtyOrderUpdatesRef.current.get(soInv);
-              const mapKey = (so.invoiceNumber || so.id || '').trim().toUpperCase();
-
-              if (dirtyEntry && dirtyEntry.order) {
-                const sheetPaid = Number(so.paidAmount) || 0;
-                const dirtyPaid = Number(dirtyEntry.order.paidAmount) || 0;
-                const sheetDue = Number(so.dueAmount) || 0;
-                const dirtyDue = Number(dirtyEntry.order.dueAmount) || 0;
-                const sheetMode = String(so.paymentMode || '').trim().toLowerCase();
-                const dirtyMode = String(dirtyEntry.order.paymentMode || '').trim().toLowerCase();
-
-                const hasSheetCaughtUp = (
-                  sheetPaid === dirtyPaid &&
-                  sheetDue === dirtyDue &&
-                  (sheetMode === dirtyMode || (sheetMode && dirtyMode && sheetMode.includes(dirtyMode)))
+            setAllOrders(prev => {
+              const sanitizedSheetOrders = sanitizeOrdersCollection(cleanSheetOrders, availablePatients).map((so: DiagnosticOrder) => {
+                const matched = cleanSheetOrders.find(
+                  (c: any) => String(c.id || '').toLowerCase() === String(so.id || '').toLowerCase() || String(c.invoiceNumber || '').toLowerCase() === String(so.invoiceNumber || '').toLowerCase()
                 );
+                if (matched?.isDeleted && matched?.deletionPendingApproval) {
+                  return {
+                    ...so,
+                    isDeleted: true,
+                    deletionPendingApproval: true,
+                    deletionReason: matched.deletionReason,
+                    deletedBy: matched.deletedBy,
+                    deletedAt: matched.deletedAt
+                  };
+                }
+                return so;
+              });
+              const sheetMap = new Map<string, DiagnosticOrder>();
 
-                if (hasSheetCaughtUp) {
-                  // Sheet has confirmed the write! Clear dirty entry
-                  dirtyOrderUpdatesRef.current.delete(soId);
-                  dirtyOrderUpdatesRef.current.delete(soInv);
-                  savePersistentOrderEdits(dirtyOrderUpdatesRef.current);
-                  sheetMap.set(mapKey, { ...so, syncedToGoogleSheets: true });
+              sanitizedSheetOrders.forEach(so => {
+                const soId = String(so.id || '').trim().toLowerCase();
+                const soInv = String(so.invoiceNumber || '').trim().toLowerCase();
+                const dirtyEntry =
+                  dirtyOrderUpdatesRef.current.get(soId) ||
+                  dirtyOrderUpdatesRef.current.get(soInv);
+                const mapKey = (so.invoiceNumber || so.id || '').trim().toUpperCase();
+
+                if (dirtyEntry && dirtyEntry.order) {
+                  const dOrd = dirtyEntry.order;
+                  const sheetPaid = Number(so.paidAmount) || 0;
+                  const dirtyPaid = Number(dOrd.paidAmount) || 0;
+                  const sheetDue = Number(so.dueAmount) || 0;
+                  const dirtyDue = Number(dOrd.dueAmount) || 0;
+                  const sheetMode = String(so.paymentMode || '').trim().toLowerCase();
+                  const dirtyMode = String(dOrd.paymentMode || '').trim().toLowerCase();
+                  const samePatName = String(so.patient?.name || '').trim().toLowerCase() === String(dOrd.patient?.name || '').trim().toLowerCase();
+                  const sameDoc = String(so.referringDoctorName || '').trim().toLowerCase() === String(dOrd.referringDoctorName || '').trim().toLowerCase();
+                  const sameStatus = String(so.status || '').trim().toUpperCase() === String(dOrd.status || '').trim().toUpperCase();
+                  const sameTotal = (Number(so.totalAmount) || 0) === (Number(dOrd.totalAmount) || 0);
+                  const sameDisc = (Number(so.discountAmount) || 0) === (Number(dOrd.discountAmount) || 0);
+                  const sameTests = (Array.isArray(so.tests) ? so.tests.length : 0) === (Array.isArray(dOrd.tests) ? dOrd.tests.length : 0);
+                  const sameDel = Boolean(so.isDeleted) === Boolean(dOrd.isDeleted) && Boolean(so.deletionPendingApproval) === Boolean(dOrd.deletionPendingApproval);
+
+                  const hasSheetCaughtUp = (
+                    sheetPaid === dirtyPaid &&
+                    sheetDue === dirtyDue &&
+                    (sheetMode === dirtyMode || (sheetMode && dirtyMode && sheetMode.includes(dirtyMode))) &&
+                    samePatName &&
+                    sameDoc &&
+                    sameStatus &&
+                    sameTotal &&
+                    sameDisc &&
+                    sameTests &&
+                    sameDel
+                  );
+
+                  if (hasSheetCaughtUp) {
+                    dirtyOrderUpdatesRef.current.delete(soId);
+                    dirtyOrderUpdatesRef.current.delete(soInv);
+                    savePersistentOrderEdits(dirtyOrderUpdatesRef.current);
+                    sheetMap.set(mapKey, { ...so, syncedToGoogleSheets: true });
+                  } else {
+                    // Sheet is still stale! Strictly KEEP the user's edit / pending delete state
+                    sheetMap.set(mapKey, { ...so, ...dOrd, syncedToGoogleSheets: false });
+                    if (Date.now() - dirtyEntry.timestamp > 8000) {
+                      dirtyEntry.timestamp = Date.now();
+                      savePersistentOrderEdits(dirtyOrderUpdatesRef.current);
+                      if (dOrd.isDeleted && dOrd.deletionPendingApproval) {
+                        requestDeleteOrderInGoogleSheets(dOrd.id, dOrd.invoiceNumber, dOrd.barcode, dOrd.deletionReason, dOrd.deletedByStaffName || (dOrd as any).deletedBy).catch(() => {});
+                      } else {
+                        syncOrderToGoogleSheets({ ...dOrd, isUpdate: true } as DiagnosticOrder, dOrd.centerCode || selectedCenter.code).catch(() => {});
+                      }
+                    }
+                  }
                 } else {
-                  // Sheet is still stale! Strictly KEEP the user's edit
-                  sheetMap.set(mapKey, { ...so, ...dirtyEntry.order, syncedToGoogleSheets: false });
-                  // If write has been pending > 4s, re-dispatch sync to Google Sheets
-                  if (Date.now() - dirtyEntry.timestamp > 4000) {
-                    syncOrderToGoogleSheets(dirtyEntry.order, dirtyEntry.order.centerCode || selectedCenter.code).catch(() => {});
+                  sheetMap.set(mapKey, { ...so, syncedToGoogleSheets: true });
+                }
+              });
+
+              // Preserve ALL local orders that are dirty or not yet confirmed in Google Sheets (never expire unsynced backdated/offline orders!)
+              prev.forEach(po => {
+                const poId = String(po.id || '').trim().toLowerCase();
+                const poInv = String(po.invoiceNumber || '').trim().toLowerCase();
+                const poKey = (po.invoiceNumber || po.id || '').trim().toUpperCase();
+
+                if (isOrderBlacklisted(po.id, po.invoiceNumber, po.barcode, liveDelOrders)) {
+                  return;
+                }
+
+                const dirtyEntry = dirtyOrderUpdatesRef.current.get(poId) || dirtyOrderUpdatesRef.current.get(poInv);
+                if (dirtyEntry && dirtyEntry.order) {
+                  sheetMap.set(poKey, dirtyEntry.order);
+                } else if (!sheetMap.has(poKey)) {
+                  // Preserve ALL unsynced local orders regardless of age/backdate until confirmed synced
+                  if (!po.syncedToGoogleSheets) {
+                    sheetMap.set(poKey, po);
+                  }
+                } else {
+                  const existing = sheetMap.get(poKey);
+                  if (existing && !existing.syncedToGoogleSheets) {
+                    sheetMap.set(poKey, { ...existing, ...po });
                   }
                 }
-              } else {
-                sheetMap.set(mapKey, { ...so, syncedToGoogleSheets: true });
-              }
-            });
-
-            // Preserve local orders that are dirty, un-synced, or pending sheet write
-            // AND ensure newly created genuine local orders are NEVER dropped during background sync!
-            prev.forEach(po => {
-              const poId = String(po.id || '').trim().toLowerCase();
-              const poInv = String(po.invoiceNumber || '').trim().toLowerCase();
-              const poKey = (po.invoiceNumber || po.id || '').trim().toUpperCase();
-
-              // Skip explicitly deleted or tombstoned orders
-              if (isOrderBlacklisted(po.id, po.invoiceNumber, po.barcode, liveDelOrders)) {
-                return;
-              }
-
-              const dirtyEntry = dirtyOrderUpdatesRef.current.get(poId) || dirtyOrderUpdatesRef.current.get(poInv);
-              if (dirtyEntry && dirtyEntry.order) {
-                sheetMap.set(poKey, dirtyEntry.order);
-              } else if (!sheetMap.has(poKey)) {
-                // Only preserve genuine local orders that have NOT yet synced to Google Sheets
-                // and were created recently (within last 15 minutes).
-                // Do NOT preserve old orders that were already synced, as their absence from sheets means they were DELETED!
-                const isRecentlyCreated = po.createdAt ? (Date.now() - new Date(po.createdAt).getTime() < 15 * 60 * 1000) : false;
-                if (!po.syncedToGoogleSheets && isRecentlyCreated) {
-                  sheetMap.set(poKey, po);
-                }
-              } else {
-                const existing = sheetMap.get(poKey);
-                if (existing && !existing.syncedToGoogleSheets) {
-                  sheetMap.set(poKey, { ...existing, ...po });
-                }
-              }
-            });
+              });
 
             const combined = Array.from(sheetMap.values());
             const cleaned = sanitizeOrdersCollection(combined, availablePatients);
@@ -1664,31 +1947,45 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             console.warn(e);
           }
         }
+        } else {
+          setCloudSyncStatus('OFFLINE');
+          return {
+            success: false,
+            count: 0,
+            message: sheetRes.message || 'Failed to fetch from Google Sheets'
+          };
+        }
+
+        setLastCloudSyncTime(new Date().toISOString());
+        setCloudSyncStatus('SYNCED');
+
+        if (forceNotify || totalNewOrUpdated > 0) {
+          logActivity(
+            'SYNC_PERFORMED',
+            `Pulled records from Google Sheets (${totalNewOrUpdated} new/updated entries)`
+          );
+        }
+
+        return {
+          success: true,
+          count: totalNewOrUpdated,
+          message: `Successfully pulled ${totalNewOrUpdated} records from Google Sheets!`
+        };
+      } catch (err: any) {
+        setCloudSyncStatus('OFFLINE');
+        return {
+          success: false,
+          count: 0,
+          message: `Failed to pull from Google Sheets: ${err.message || 'Network error'}`
+        };
+      } finally {
+        isPullInFlightRef.current = null;
       }
+    };
 
-      setLastCloudSyncTime(new Date().toISOString());
-      setCloudSyncStatus('SYNCED');
-
-      if (forceNotify || totalNewOrUpdated > 0) {
-        logActivity(
-          'SYNC_PERFORMED',
-          `Pulled records from Google Sheets (${totalNewOrUpdated} new/updated entries)`
-        );
-      }
-
-      return {
-        success: true,
-        count: totalNewOrUpdated,
-        message: `Successfully pulled ${totalNewOrUpdated} records from Google Sheets!`
-      };
-    } catch (err: any) {
-      setCloudSyncStatus('OFFLINE');
-      return {
-        success: false,
-        count: 0,
-        message: `Failed to pull from Google Sheets: ${err.message || 'Network error'}`
-      };
-    }
+    const promise = execPull();
+    isPullInFlightRef.current = promise;
+    return promise;
   };
 
   // Automated debounced backup to Google Sheets disabled to prevent overwriting Google Sheets with stale browser cache and avoid lock contention
@@ -1791,35 +2088,32 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   // Multi-Device, Browser Storage & Google Sheets Continuous 5-Second Synchronization Engine
   useEffect(() => {
-    // 1. Initial pull on startup from both Google Sheets and Cloud Hub
+    // 1. Initial pull on startup from Google Sheets
     pullOrdersFromGoogleSheets(false).catch(() => {});
-    syncWithGlobalCloud(false).catch(() => {});
 
     // 2. Auto-pull when window gains focus or switching back to the tab
     const handleFocus = () => {
       if (navigator.onLine) {
         pullOrdersFromGoogleSheets(false).catch(() => {});
-        syncWithGlobalCloud(false).catch(() => {});
       }
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible' && navigator.onLine) {
         pullOrdersFromGoogleSheets(false).catch(() => {});
-        syncWithGlobalCloud(false).catch(() => {});
       }
     };
 
     window.addEventListener('focus', handleFocus);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    // 3. Automated 20-second continuous synchronization loop
+    // 3. Automated 10-second continuous synchronization loop (sync outbound queue/deletes BEFORE pulling cloud state)
     let isSyncActive = false;
     const intervalId = setInterval(async () => {
       if (navigator.onLine && !isSyncActive) {
         isSyncActive = true;
         try {
-          await pullOrdersFromGoogleSheets(false);
           await syncOfflineQueue();
+          await pullOrdersFromGoogleSheets(false);
         } catch (e) {
           console.warn('Auto sync tick error:', e);
         } finally {
@@ -2366,17 +2660,23 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       approveDeleteOrder(orderId);
       return;
     }
+    let pendingMod: DiagnosticOrder | null = null;
     setAllOrders(prev => {
       const updated = prev.map(o => {
         if (o.id === orderId || o.invoiceNumber === orderId) {
-          return {
+          pendingMod = {
             ...o,
             isDeleted: true,
             deletionPendingApproval: true,
             deletedByStaffName: currentUser?.name || 'Reception Staff',
             deletionReason: reason || 'Staff deletion request from reception',
-            deletionRequestedAt: new Date().toLocaleString()
+            deletionRequestedAt: new Date().toLocaleString(),
+            syncedToGoogleSheets: false
           };
+          (pendingMod as any).deletedBy = currentUser?.name || 'Reception Staff';
+          (pendingMod as any).deletedAt = new Date().toISOString();
+          markOrderDirty(pendingMod);
+          return pendingMod;
         }
         return o;
       });
@@ -2386,8 +2686,22 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       pushCurrentStateToCloud({ orders: updated });
       return updated;
     });
-    logActivity('DELETION_REQUESTED', `Staff requested deletion of Order #${orderId}: ${reason || 'Staff removal from reception'}`, {
-      orderId,
+    const matched = pendingMod || allOrders.find(o => o.id === orderId || o.invoiceNumber === orderId);
+    const effectiveOrderId = matched?.id || (orderId.startsWith('ATL-ORD-') ? orderId : `ATL-ORD-${orderId}`);
+    const effectiveInvoice = matched?.invoiceNumber || orderId.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
+    const reqTask: PendingDeleteTask = {
+      key: `ORDER_REQUEST_DELETE:${effectiveOrderId.toLowerCase()}`,
+      kind: 'ORDER_REQUEST_DELETE',
+      orderId: effectiveOrderId,
+      invoiceNumber: effectiveInvoice,
+      barcode: matched?.barcode,
+      reason: reason || 'Staff deletion request from reception',
+      requestedBy: currentUser?.name || 'Reception Staff'
+    };
+    enqueuePendingDelete(reqTask);
+    executePendingDeleteTask(reqTask).catch(() => {});
+    logActivity('DELETION_REQUESTED', `Staff requested deletion of Order #${effectiveInvoice || orderId}: ${reason || 'Staff removal from reception'}`, {
+      orderId: effectiveOrderId,
       requestedBy: currentUser?.name || 'Reception Staff',
       requestedRole: currentUser?.role || 'RECEPTIONIST'
     });
@@ -2461,25 +2775,60 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     const effectiveInvoice = targetOrder?.invoiceNumber || orderId.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
     const effectiveOrderId = targetOrder?.id || (orderId.startsWith('ATL-ORD-') ? orderId : `ATL-ORD-${orderId}`);
-    deleteOrderFromGoogleSheets(effectiveOrderId, effectiveInvoice, targetOrder?.centerCode, targetOrder?.barcode).catch(() => {});
+    const delTask: PendingDeleteTask = {
+      key: `ORDER_DELETE:${effectiveOrderId.toLowerCase()}`,
+      kind: 'ORDER_DELETE',
+      orderId: effectiveOrderId,
+      invoiceNumber: effectiveInvoice,
+      centerCode: targetOrder?.centerCode,
+      barcode: targetOrder?.barcode
+    };
+    enqueuePendingDelete(delTask);
+    executePendingDeleteTask(delTask).catch(() => {});
     logActivity('DELETION_APPROVED', `Admin permanently deleted Order #${effectiveInvoice || orderId}`);
   };
 
   const rejectDeleteOrder = (orderId: string) => {
-    setAllOrders(prev => prev.map(o => {
-      if (o.id === orderId) {
-        return {
-          ...o,
-          isDeleted: false,
-          deletionPendingApproval: false,
-          deletedByStaffName: undefined,
-          deletionReason: undefined,
-          deletionRequestedAt: undefined
-        };
-      }
-      return o;
-    }));
-    logActivity('DELETION_REJECTED', `Admin rejected deletion and restored Order #${orderId} to active queue`);
+    let restoredOrd: DiagnosticOrder | null = null;
+    setAllOrders(prev => {
+      const updated = prev.map(o => {
+        if (o.id === orderId || o.invoiceNumber === orderId) {
+          restoredOrd = {
+            ...o,
+            isDeleted: false,
+            deletionPendingApproval: false,
+            deletedByStaffName: undefined,
+            deletionReason: undefined,
+            deletionRequestedAt: undefined,
+            syncedToGoogleSheets: false
+          };
+          markOrderDirty(restoredOrd);
+          return restoredOrd;
+        }
+        return o;
+      });
+      try {
+        localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(updated));
+      } catch (e) {}
+      return updated;
+    });
+    const matched = restoredOrd || allOrders.find(o => o.id === orderId || o.invoiceNumber === orderId);
+    const effectiveOrderId = matched?.id || (orderId.startsWith('ATL-ORD-') ? orderId : `ATL-ORD-${orderId}`);
+    const effectiveInvoice = matched?.invoiceNumber || orderId.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
+    removePendingDelete(`ORDER_REQUEST_DELETE:${effectiveOrderId.toLowerCase()}`);
+    const rejTask: PendingDeleteTask = {
+      key: `ORDER_REJECT_DELETE:${effectiveOrderId.toLowerCase()}`,
+      kind: 'ORDER_REJECT_DELETE',
+      orderId: effectiveOrderId,
+      invoiceNumber: effectiveInvoice,
+      barcode: matched?.barcode
+    };
+    enqueuePendingDelete(rejTask);
+    executePendingDeleteTask(rejTask).catch(() => {});
+    if (matched) {
+      syncOrderToGoogleSheets({ ...matched, isDeleted: false, deletionPendingApproval: false, isUpdate: true } as DiagnosticOrder, matched.centerCode || selectedCenter.code).catch(() => {});
+    }
+    logActivity('DELETION_REJECTED', `Admin rejected deletion and restored Order #${effectiveInvoice || orderId} to active queue`);
   };
 
   const requestDeletePatient = (patientId: string, reason?: string) => {
@@ -2567,7 +2916,16 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     });
 
     const uhidValue = (targetPatient as any)?.uhid || targetPatient?.id || patientId;
-    deletePatientFromGoogleSheets(patientId, uhidValue, targetPatient?.phone, targetPatient?.name).catch(() => {});
+    const patDelTask: PendingDeleteTask = {
+      key: `PATIENT_DELETE:${String(patientId).trim().toLowerCase()}`,
+      kind: 'PATIENT_DELETE',
+      patientId,
+      uhid: uhidValue,
+      phone: targetPatient?.phone,
+      name: targetPatient?.name
+    };
+    enqueuePendingDelete(patDelTask);
+    executePendingDeleteTask(patDelTask).catch(() => {});
     triggerDebouncedFullBackupToSheets(500);
     logActivity('DELETION_APPROVED', `Admin approved permanent deletion of Patient UHID ${uhidValue}`);
   };
@@ -2640,7 +2998,14 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return updated;
     });
 
-    deleteExpenseFromGoogleSheets(expenseId, targetExpense?.receiptNo).catch(() => {});
+    const expDelTask: PendingDeleteTask = {
+      key: `EXPENSE_DELETE:${String(expenseId).trim().toLowerCase()}`,
+      kind: 'EXPENSE_DELETE',
+      expenseId,
+      receiptNo: targetExpense?.receiptNo
+    };
+    enqueuePendingDelete(expDelTask);
+    executePendingDeleteTask(expDelTask).catch(() => {});
     triggerDebouncedFullBackupToSheets(500);
     logActivity('DELETION_APPROVED', `Admin approved permanent deletion of Expense #${targetExpense?.receiptNo || expenseId}`);
   };
@@ -3010,7 +3375,15 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return next;
     });
 
-    deleteReferringDoctorFromGoogleSheets(id, match?.name, match?.phone).catch(() => {});
+    const docDelTask: PendingDeleteTask = {
+      key: `DOCTOR_DELETE:${String(id).trim().toLowerCase()}`,
+      kind: 'DOCTOR_DELETE',
+      doctorId: id,
+      name: match?.name,
+      phone: match?.phone
+    };
+    enqueuePendingDelete(docDelTask);
+    executePendingDeleteTask(docDelTask).catch(() => {});
     triggerDebouncedFullBackupToSheets(500);
   };
 
@@ -3504,7 +3877,15 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return next;
     });
 
-    deleteAppointmentFromGoogleSheets(appointmentId, targetApt?.patientPhone, targetApt?.patientName).catch(() => {});
+    const aptDelTask: PendingDeleteTask = {
+      key: `APPOINTMENT_DELETE:${String(appointmentId).trim().toLowerCase()}`,
+      kind: 'APPOINTMENT_DELETE',
+      appointmentId,
+      patientPhone: targetApt?.patientPhone,
+      patientName: targetApt?.patientName
+    };
+    enqueuePendingDelete(aptDelTask);
+    executePendingDeleteTask(aptDelTask).catch(() => {});
     triggerDebouncedFullBackupToSheets(500);
     logActivity('DELETION_APPROVED', `Admin approved permanent deletion of Appointment #${appointmentId} (${targetApt?.patientName || 'Patient'})`);
   };
@@ -3883,10 +4264,42 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return [updatedPatient, ...prev];
     });
 
-    // Live Sync to Google Sheets
+    // Live Sync to Google Sheets (handles multi-device invoice collision reassignment if returned)
     syncOrderToGoogleSheets(newOrder, selectedCenter.code).then(res => {
       if (res.success) {
-        setAllOrders(prev => prev.map(o => (o.id === newOrder.id ? { ...o, syncedToGoogleSheets: true } : o)));
+        const assignedInv = res.data?.assignedInvoiceNumber;
+        const assignedId = res.data?.assignedOrderId;
+        const assignedBar = res.data?.assignedBarcode;
+        const invChanged = assignedInv && assignedInv !== newOrder.invoiceNumber;
+
+        setAllOrders(prev => {
+          const updated = prev.map(o => {
+            if (o.id !== newOrder.id) return o;
+            const resolvedOrd: DiagnosticOrder = invChanged
+              ? {
+                  ...o,
+                  invoiceNumber: assignedInv,
+                  id: assignedId || `ATL-ORD-${assignedInv}`,
+                  barcode: assignedBar || `ATL-BAR-${assignedInv}`,
+                  syncedToGoogleSheets: true
+                }
+              : { ...o, syncedToGoogleSheets: true };
+            if (invChanged) {
+              dirtyOrderUpdatesRef.current.delete(String(o.id).toLowerCase());
+              dirtyOrderUpdatesRef.current.delete(String(o.invoiceNumber).toLowerCase());
+              markOrderDirty(resolvedOrd);
+            }
+            return resolvedOrd;
+          });
+          try {
+            localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(updated));
+          } catch {}
+          return updated;
+        });
+
+        if (invChanged && assignedId) {
+          setReports(prev => prev.map(r => (r.orderId === newOrder.id ? { ...r, orderId: assignedId } : r)));
+        }
       }
     });
     triggerDebouncedFullBackupToSheets(1000);
@@ -3937,7 +4350,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           { orderId, refundAmount: numAmount, refundReason, refundMode, refundedBy: currentUser?.name }
         );
 
-        syncOrderToGoogleSheets(updated, selectedCenter.code);
+        syncOrderToGoogleSheets(updated, selectedCenter.code, true);
         triggerDebouncedFullBackupToSheets(1000);
         return updated;
       }
@@ -3975,7 +4388,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     });
     logActivity('SAMPLE_COLLECTED', `Sample collected for Order #${orderId} by ${collector}`, { orderId, collector });
     if (updatedOrder) {
-      syncOrderToGoogleSheets(updatedOrder, (updatedOrder as DiagnosticOrder).centerCode || selectedCenter.code).then(res => {
+      syncOrderToGoogleSheets(updatedOrder, (updatedOrder as DiagnosticOrder).centerCode || selectedCenter.code, true).then(res => {
         if (res.success) {
           setAllOrders(prev => {
             const next = prev.map(o => (o.id === updatedOrder?.id ? { ...o, syncedToGoogleSheets: true } : o));
@@ -4092,7 +4505,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         `Admin edited Bill #${updatedOrderRecord.invoiceNumber} for ${updatedOrderRecord.patient.name} (Total: ₹${updatedOrderRecord.totalAmount}, Tests: ${updatedOrderRecord.tests.map(t => t.name).join(', ')})`,
         { orderId, invoiceNumber: updatedOrderRecord.invoiceNumber, updates }
       );
-      syncOrderToGoogleSheets(updatedOrderRecord, updatedOrderRecord.centerCode || selectedCenter.code).then(res => {
+      syncOrderToGoogleSheets(updatedOrderRecord, updatedOrderRecord.centerCode || selectedCenter.code, true).then(res => {
         if (res.success) {
           setAllOrders(prev => {
             const next = prev.map(o => (o.id === updatedOrderRecord?.id ? { ...o, syncedToGoogleSheets: true } : o));
@@ -4150,7 +4563,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     });
 
     if (updatedOrder) {
-      syncOrderToGoogleSheets(updatedOrder, (updatedOrder as DiagnosticOrder).centerCode || selectedCenter.code).then(res => {
+      syncOrderToGoogleSheets(updatedOrder, (updatedOrder as DiagnosticOrder).centerCode || selectedCenter.code, true).then(res => {
         if (res.success) {
           setAllOrders(prev => {
             const next = prev.map(o => (o.id === updatedOrder?.id ? { ...o, syncedToGoogleSheets: true } : o));
@@ -4197,7 +4610,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     logActivity('PAYMENT_RECEIVED', `Received ₹${additionalAmount} payment (${paymentMode}) for Bill #${updatedOrder?.invoiceNumber || orderId}`, { orderId, additionalAmount, paymentMode });
 
     if (updatedOrder) {
-      syncOrderToGoogleSheets(updatedOrder, (updatedOrder as DiagnosticOrder).centerCode || selectedCenter.code).then(res => {
+      syncOrderToGoogleSheets(updatedOrder, (updatedOrder as DiagnosticOrder).centerCode || selectedCenter.code, true).then(res => {
         if (res.success) {
           setAllOrders(prev => {
             const next = prev.map(o => (o.id === updatedOrder?.id ? { ...o, syncedToGoogleSheets: true } : o));
