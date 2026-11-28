@@ -147,25 +147,25 @@ export const printElement = (
             page-break-inside: auto !important;
           }
           .report-content-body p {
-            margin-top: 10px !important;
-            margin-bottom: 14px !important;
-            line-height: 1.6 !important;
+            margin-top: 6px;
+            margin-bottom: 8px;
+            line-height: 1.5;
             page-break-inside: avoid !important;
           }
           .report-content-body ul {
-            margin-top: 8px !important;
-            margin-bottom: 14px !important;
-            padding-left: 20px !important;
+            margin-top: 6px;
+            margin-bottom: 8px;
+            padding-left: 20px;
             page-break-inside: auto !important;
           }
           .report-content-body li {
-            margin-bottom: 8px !important;
-            line-height: 1.6 !important;
+            margin-bottom: 4px;
+            line-height: 1.5;
             page-break-inside: avoid !important;
           }
           .report-content-body table {
-            margin-top: 12px !important;
-            margin-bottom: 16px !important;
+            margin-top: 8px;
+            margin-bottom: 10px;
             width: 100% !important;
             border-collapse: collapse !important;
             border: 1px solid #000000 !important;
@@ -176,7 +176,7 @@ export const printElement = (
           }
           .report-content-body th,
           .report-content-body td {
-            padding: 6px 10px !important;
+            padding: 5px 8px;
             border: 1px solid #000000 !important;
           }
           .report-content-body th {
@@ -185,14 +185,16 @@ export const printElement = (
           }
           .report-content-body h3,
           .report-content-body h4 {
-            margin-top: 14px !important;
-            margin-bottom: 8px !important;
+            margin-top: 10px;
+            margin-bottom: 6px;
             page-break-inside: avoid !important;
             page-break-after: avoid !important;
           }
           .report-impression-box,
+          .doctor-signoff-block,
           .report-signature-block {
             page-break-inside: avoid !important;
+            break-inside: avoid !important;
           }
           table {
             border-collapse: collapse !important;

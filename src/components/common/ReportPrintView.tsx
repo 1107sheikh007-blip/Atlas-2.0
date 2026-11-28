@@ -28,22 +28,35 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
     return (saved === 'PLAIN' || saved === 'LETTERHEAD') ? saved : 'LETTERHEAD';
   });
 
-  // Top margin clearance for pre-printed letterhead in mm (Default: 52mm)
+  // Top margin clearance for pre-printed letterhead in mm (Default: 48mm)
   const [topMarginMm, setTopMarginMm] = useState<number>(() => {
     const saved = localStorage.getItem('atlas_letterhead_top_margin');
     const parsed = Number(saved);
-    return !isNaN(parsed) && parsed >= 40 && parsed <= 70 ? parsed : 52;
+    return !isNaN(parsed) && parsed >= 40 && parsed <= 70 ? parsed : 48;
   });
 
-  // Bottom margin clearance for pre-printed footer in mm (Default: 28mm)
-  const bottomMarginMm = 28;
+  // 1-Page Fit mode (Auto compact spacing and font scaling so report fits on 1 page)
+  const [isOnePageFit, setIsOnePageFit] = useState<boolean>(() => {
+    const saved = localStorage.getItem('atlas_report_one_page_fit');
+    return saved !== null ? saved === 'true' : true;
+  });
 
-  // Report Text Font Size in px (Default: 20px)
+  // Report Text Font Size in px
   const [reportFontSize, setReportFontSize] = useState<number>(() => {
+    if (report.fontSize && report.fontSize >= 10 && report.fontSize <= 32) {
+      return report.fontSize;
+    }
     const saved = localStorage.getItem('atlas_report_font_size');
     const parsed = Number(saved);
-    // Default to 20px. Upgrade previous default of 14px to 20px.
-    return !isNaN(parsed) && parsed !== 14 && parsed >= 12 && parsed <= 32 ? parsed : 20;
+    if (!isNaN(parsed) && parsed >= 10 && parsed <= 32) {
+      return parsed;
+    }
+    const editorSaved = localStorage.getItem('atlas_editor_font_size');
+    const editorParsed = Number(editorSaved);
+    if (!isNaN(editorParsed) && editorParsed >= 10 && editorParsed <= 32) {
+      return editorParsed;
+    }
+    return 15;
   });
 
   useEffect(() => {
@@ -55,7 +68,12 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
   }, [topMarginMm]);
 
   useEffect(() => {
+    localStorage.setItem('atlas_report_one_page_fit', String(isOnePageFit));
+  }, [isOnePageFit]);
+
+  useEffect(() => {
     localStorage.setItem('atlas_report_font_size', String(reportFontSize));
+    localStorage.setItem('atlas_editor_font_size', String(reportFontSize));
   }, [reportFontSize]);
 
   const handlePrint = () => {
@@ -63,13 +81,13 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
       printElement('printable-report', {
         title: '', // Empty title prevents Chromium/Edge from printing document title at page top
         pageSize: 'A4 portrait',
-        pageMargin: `${topMarginMm}mm 14mm ${bottomMarginMm}mm 14mm`
+        pageMargin: `${topMarginMm}mm 12mm ${isOnePageFit ? 22 : 28}mm 12mm`
       });
     } else {
       printElement('printable-report', {
         title: '',
         pageSize: 'A4 portrait',
-        pageMargin: '12mm 14mm 14mm 14mm'
+        pageMargin: isOnePageFit ? '10mm 12mm 12mm 12mm' : '12mm 14mm 14mm 14mm'
       });
     }
   };
@@ -258,28 +276,49 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
                   </button>
                 </div>
                 <div className="flex gap-1">
-                  {[48, 52, 55].map(mm => (
+                  {[45, 48, 52].map(mm => (
                     <button
                       key={mm}
                       type="button"
                       onClick={() => setTopMarginMm(mm)}
                       className={`text-[10px] px-1.5 py-0.5 rounded font-bold transition-colors cursor-pointer ${
-                        topMarginMm === mm ? 'bg-sky-100 text-sky-800 border border-sky-300' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+                        topMarginMm === mm ? 'bg-sky-100 text-sky-800 border border-sky-300 font-black' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
                       }`}
                     >
-                      {mm === 52 ? '52mm (Standard)' : `${mm}mm`}
+                      {mm === 48 ? '48mm (Std)' : `${mm}mm`}
                     </button>
                   ))}
                 </div>
               </div>
             )}
 
+            {/* 1-Page Fit Mode Toggle */}
+            <button
+              type="button"
+              onClick={() => {
+                const next = !isOnePageFit;
+                setIsOnePageFit(next);
+                if (next && reportFontSize > 16) {
+                  setReportFontSize(15);
+                }
+              }}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                isOnePageFit
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300 shadow-2xs font-black'
+                  : 'bg-white hover:bg-slate-50 text-slate-600 border-slate-300'
+              }`}
+              title="Auto compact spacing and font scaling so the complete report and doctor sign-off fit on 1 page"
+            >
+              <Check className={`w-3.5 h-3.5 ${isOnePageFit ? 'text-emerald-600' : 'text-slate-400'}`} />
+              <span>1-Page Fit</span>
+            </button>
+
             {/* Font Size Adjuster */}
             <div className="flex items-center gap-1.5 bg-slate-100 px-2 py-0.5 rounded-lg border border-slate-200">
               <span className="text-xs text-slate-500 font-bold">Text Size:</span>
               <button
                 type="button"
-                onClick={() => setReportFontSize(prev => Math.max(12, prev - 1))}
+                onClick={() => setReportFontSize(prev => Math.max(10, prev - 1))}
                 className="px-1.5 py-0.5 hover:bg-white rounded text-xs font-black text-slate-700 cursor-pointer"
                 title="Decrease font size"
               >
@@ -295,7 +334,7 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
                 +
               </button>
               <div className="flex gap-1 ml-1">
-                {[16, 18, 20, 24].map(px => (
+                {[12, 14, 16, 18, 20, 24].map(px => (
                   <button
                     key={px}
                     type="button"
@@ -304,7 +343,7 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
                       reportFontSize === px ? 'bg-sky-100 text-sky-800 border border-sky-300 font-black' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
                     }`}
                   >
-                    {px === 20 ? '20px (Default)' : `${px}px`}
+                    {px}px
                   </button>
                 ))}
               </div>
@@ -330,41 +369,60 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
           >
             {/* Paragraph spacing style */}
             <style dangerouslySetInnerHTML={{ __html: `
+              .report-content-body,
+              .report-content-body * {
+                font-size: inherit;
+              }
               .report-content-body p {
-                margin-top: 10px !important;
-                margin-bottom: 14px !important;
-                line-height: 1.6 !important;
+                margin-top: ${isOnePageFit ? '4px' : '8px'} !important;
+                margin-bottom: ${isOnePageFit ? '6px' : '12px'} !important;
+                line-height: ${isOnePageFit ? '1.42' : '1.58'} !important;
+              }
+              .report-content-body ul {
+                margin-top: ${isOnePageFit ? '4px' : '8px'} !important;
+                margin-bottom: ${isOnePageFit ? '6px' : '12px'} !important;
+                padding-left: 20px !important;
+              }
+              .report-content-body li {
+                margin-bottom: ${isOnePageFit ? '3px' : '6px'} !important;
+                line-height: ${isOnePageFit ? '1.42' : '1.58'} !important;
               }
               .report-content-body table {
-                margin-top: 12px !important;
-                margin-bottom: 16px !important;
+                margin-top: ${isOnePageFit ? '6px' : '10px'} !important;
+                margin-bottom: ${isOnePageFit ? '8px' : '14px'} !important;
                 width: 100% !important;
                 border-collapse: collapse !important;
                 border: 1px solid #000000 !important;
               }
-              .report-content-body ul {
-                margin-top: 8px !important;
-                margin-bottom: 14px !important;
-                padding-left: 20px !important;
-              }
-              .report-content-body li {
-                margin-bottom: 8px !important;
-                line-height: 1.6 !important;
-              }
               .report-content-body th,
               .report-content-body td {
-                padding: 6px 10px !important;
+                padding: ${isOnePageFit ? '4px 8px' : '6px 10px'} !important;
                 border: 1px solid #000000 !important;
               }
               .report-content-body th {
                 background-color: #f1f5f9 !important;
                 font-weight: 700 !important;
               }
-              .report-content-body h3,
-              .report-content-body h4 {
-                margin-top: 14px !important;
-                margin-bottom: 8px !important;
+              .report-content-body h3 {
+                margin-top: ${isOnePageFit ? '8px' : '12px'} !important;
+                margin-bottom: ${isOnePageFit ? '4px' : '6px'} !important;
                 font-weight: 800 !important;
+                font-size: 1.15em !important;
+              }
+              .report-content-body h4 {
+                margin-top: ${isOnePageFit ? '6px' : '10px'} !important;
+                margin-bottom: ${isOnePageFit ? '4px' : '6px'} !important;
+                font-weight: 800 !important;
+                font-size: 1.05em !important;
+              }
+              .doctor-signoff-block,
+              .report-signature-block {
+                page-break-inside: avoid !important;
+                break-inside: avoid !important;
+              }
+              .report-impression-box {
+                page-break-inside: avoid !important;
+                break-inside: avoid !important;
               }
             ` }} />
             {/* 1. Header Area */}
@@ -419,8 +477,8 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
             )}
 
             {/* 2. Patient & Test Demographics (High Contrast, Crisp Professional LIS Box) */}
-            <div className="border-t-2 border-b-2 border-black py-2.5 my-1.5 text-[11px] leading-snug text-black">
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-2">
+            <div className={`border-t-2 border-b-2 border-black leading-snug text-black ${isOnePageFit ? 'py-1.5 my-1 text-[10.5px]' : 'py-2.5 my-1.5 text-[11px]'}`}>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-1.5">
                 <div>
                   <span className="font-bold text-black">Patient Name: </span>
                   <span className="font-black text-black uppercase text-xs">{report.patientName}</span>
@@ -453,7 +511,7 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
             </div>
 
             {/* 3. Investigation Header Title */}
-            <div className="text-center my-3 pb-1 border-b-2 border-black">
+            <div className={`text-center pb-1 border-b-2 border-black ${isOnePageFit ? 'my-1.5' : 'my-3'}`}>
               <span className="text-[10px] font-black uppercase tracking-widest text-black block">
                 DIAGNOSTIC INVESTIGATION
               </span>
@@ -464,15 +522,18 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
 
             {/* 4. Findings HTML Body */}
             <div 
-              className="report-content-body leading-relaxed text-black my-2 prose prose-neutral max-w-none flex-1"
+              className="report-content-body leading-relaxed text-black my-1.5 prose prose-neutral max-w-none flex-1"
               style={{ fontSize: `${reportFontSize}px` }}
               dangerouslySetInnerHTML={{ __html: report.findingsHtml }}
             />
 
             {/* 5. Impression */}
             {report.impression && (
-              <div className="mt-4" style={{ fontSize: `${Math.max(15, Math.round(reportFontSize * 0.95))}px` }}>
-                <span className="font-black text-black uppercase tracking-wide block mb-1">IMPRESSION:</span>
+              <div 
+                className={`report-impression-box ${isOnePageFit ? 'mt-2.5' : 'mt-4'}`}
+                style={{ fontSize: `${Math.max(12, Math.round(reportFontSize * 0.95))}px`, breakInside: 'avoid', pageBreakInside: 'avoid' }}
+              >
+                <span className="font-black text-black uppercase tracking-wide block mb-0.5">IMPRESSION:</span>
                 <p className="text-black font-bold leading-relaxed whitespace-pre-line pl-2 border-l-2 border-black">
                   {report.impression}
                 </p>
@@ -481,8 +542,11 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
 
             {/* 6. Clinical Advice / Recommendations */}
             {report.recommendations && (
-              <div className="mt-3" style={{ fontSize: `${Math.max(14, Math.round(reportFontSize * 0.9))}px` }}>
-                <span className="font-black text-black uppercase tracking-wide block mb-1">CLINICAL ADVICE / RECOMMENDATIONS:</span>
+              <div 
+                className={`report-impression-box ${isOnePageFit ? 'mt-2' : 'mt-3'}`}
+                style={{ fontSize: `${Math.max(12, Math.round(reportFontSize * 0.9))}px`, breakInside: 'avoid', pageBreakInside: 'avoid' }}
+              >
+                <span className="font-black text-black uppercase tracking-wide block mb-0.5">CLINICAL ADVICE / RECOMMENDATIONS:</span>
                 <p className="text-black font-medium leading-relaxed whitespace-pre-line pl-2">
                   {report.recommendations}
                 </p>
@@ -490,23 +554,26 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
             )}
 
             {/* 7. End of Report Divider */}
-            <div className="my-5 text-center text-[10px] text-black font-bold font-mono tracking-widest">
+            <div className={`text-center text-[10px] text-black font-bold font-mono tracking-widest ${isOnePageFit ? 'my-2.5' : 'my-5'}`}>
               --- END OF REPORT ---
             </div>
 
             {/* 8. Doctor Sign-off Area */}
-            <div className="mt-2 pt-2 flex justify-end">
+            <div 
+              className="doctor-signoff-block report-signature-block mt-2 pt-1 flex justify-end"
+              style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}
+            >
               <div className="text-right w-64">
-                <div className="h-14 border-b-2 border-black mb-2 ml-auto flex items-end justify-center pb-1">
+                <div className="h-12 border-b-2 border-black mb-1.5 ml-auto flex items-end justify-center pb-1">
                   {report.doctorSignatureUrl ? (
-                    <img src={report.doctorSignatureUrl} alt="Signature" className="max-h-12 object-contain" />
+                    <img src={report.doctorSignatureUrl} alt="Signature" className="max-h-11 object-contain" />
                   ) : (
                     <span className="text-[10px] text-black italic font-bold">Doctor's Signature</span>
                   )}
                 </div>
-                <p className="font-black text-black text-xs">{report.doctorName}</p>
-                <p className="text-[11px] text-black font-bold">{report.doctorSpecialty}</p>
-                <p className="text-[10px] text-black font-mono font-bold">Reg No: {report.doctorRegistrationNo}</p>
+                <p className="font-black text-black text-xs leading-tight">{report.doctorName}</p>
+                <p className="text-[11px] text-black font-bold leading-tight mt-0.5">{report.doctorSpecialty}</p>
+                <p className="text-[10px] text-black font-mono font-bold leading-tight mt-0.5">Reg No: {report.doctorRegistrationNo}</p>
               </div>
             </div>
 

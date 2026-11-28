@@ -32,7 +32,8 @@ import {
   FlaskConical,
   Droplets,
   X,
-  Type
+  Type,
+  ChevronDown
 } from 'lucide-react';
 import { useDiagnostic } from '../../context/DiagnosticContext';
 import { CLINICAL_TEMPLATES, findTemplateForTest } from '../../data/templates';
@@ -109,15 +110,30 @@ export const DoctorWorkstation: React.FC = () => {
   const [selectedDoctorSpecialty, setSelectedDoctorSpecialty] = useState<string>(AVAILABLE_DOCTORS[0].qualification);
   const [selectedDoctorRegNo, setSelectedDoctorRegNo] = useState<string>(AVAILABLE_DOCTORS[0].regNo);
   const [editorFontSize, setEditorFontSize] = useState<number>(() => {
-    const s = localStorage.getItem('atlas_editor_font_size');
+    const s = localStorage.getItem('atlas_editor_font_size') || localStorage.getItem('atlas_report_font_size');
     const n = s ? Number(s) : NaN;
-    // Default to 20px. Upgrade previous default of 14px to 20px.
-    return (!isNaN(n) && n !== 14 && n >= 12 && n <= 32) ? n : 20;
+    return (!isNaN(n) && n >= 10 && n <= 32) ? n : 16;
   });
 
   const editorRef = useRef<HTMLDivElement>(null);
   const loadedReportKeyRef = useRef<string>('');
   const editorContentRef = useRef<string>('');
+  const lastRangeRef = useRef<Range | null>(null);
+
+  const saveSelection = useCallback(() => {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && editorRef.current?.contains(sel.anchorNode)) {
+      lastRangeRef.current = sel.getRangeAt(0).cloneRange();
+    }
+  }, []);
+
+  const restoreSelection = useCallback(() => {
+    const sel = window.getSelection();
+    if (sel && lastRangeRef.current && editorRef.current) {
+      sel.removeAllRanges();
+      sel.addRange(lastRangeRef.current);
+    }
+  }, []);
 
   const setEditorRef = useCallback((node: HTMLDivElement | null) => {
     editorRef.current = node;
@@ -139,6 +155,7 @@ export const DoctorWorkstation: React.FC = () => {
 
   useEffect(() => {
     localStorage.setItem('atlas_editor_font_size', String(editorFontSize));
+    localStorage.setItem('atlas_report_font_size', String(editorFontSize));
   }, [editorFontSize]);
 
   const activeOrder = orders.find(o => o.id === selectedOrderId);
@@ -185,6 +202,9 @@ export const DoctorWorkstation: React.FC = () => {
     if (existingRep && !forceReset) {
       setEditorContent(existingRep.findingsHtml);
       editorContentRef.current = existingRep.findingsHtml;
+      if (existingRep.fontSize) {
+        setEditorFontSize(existingRep.fontSize);
+      }
       setImpression(existingRep.impression);
       setRecommendations(existingRep.recommendations || 'Clinical correlation suggested.');
       setSelectedDoctorName(existingRep.doctorName);
@@ -204,6 +224,9 @@ export const DoctorWorkstation: React.FC = () => {
         if (draft.findingsHtml) {
           setEditorContent(draft.findingsHtml);
           editorContentRef.current = draft.findingsHtml;
+          if (draft.fontSize) {
+            setEditorFontSize(draft.fontSize);
+          }
           setImpression(draft.impression || '');
           setRecommendations(draft.recommendations || 'Clinical correlation suggested.');
           if (editorRef.current) {
@@ -254,17 +277,20 @@ export const DoctorWorkstation: React.FC = () => {
 
   const handleEditorInput = (html: string) => {
     editorContentRef.current = html;
+    saveSelection();
     if (selectedOrderId && selectedTestId) {
       localStorage.setItem(`atlas_draft_${selectedOrderId}_${selectedTestId}`, JSON.stringify({
         findingsHtml: html,
         impression,
         recommendations,
+        fontSize: editorFontSize,
         timestamp: Date.now()
       }));
     }
   };
 
   const handleEditorBlur = () => {
+    saveSelection();
     if (editorRef.current) {
       const html = editorRef.current.innerHTML;
       editorContentRef.current = html;
@@ -274,6 +300,7 @@ export const DoctorWorkstation: React.FC = () => {
           findingsHtml: html,
           impression,
           recommendations,
+          fontSize: editorFontSize,
           timestamp: Date.now()
         }));
       }
@@ -363,7 +390,8 @@ export const DoctorWorkstation: React.FC = () => {
       doctorRegistrationNo: docStaff?.registrationNo || selectedDoctorRegNo,
       doctorSignatureUrl: docStaff?.signatureUrl,
       doctorSealUrl: docStaff?.sealUrl,
-      status: 'DRAFT'
+      status: 'DRAFT',
+      fontSize: editorFontSize
     });
     localStorage.removeItem(`atlas_draft_${selectedOrderId}_${selectedTestId}`);
     showToast('Report draft saved successfully');
@@ -385,7 +413,8 @@ export const DoctorWorkstation: React.FC = () => {
       doctorRegistrationNo: docStaff?.registrationNo || selectedDoctorRegNo,
       doctorSignatureUrl: docStaff?.signatureUrl,
       doctorSealUrl: docStaff?.sealUrl,
-      status: 'AUTHORIZED'
+      status: 'AUTHORIZED',
+      fontSize: editorFontSize
     });
 
     authorizeReport(rep.id, {
@@ -400,6 +429,7 @@ export const DoctorWorkstation: React.FC = () => {
 
     setPreviewReport({
       ...rep,
+      fontSize: editorFontSize,
       doctorSignatureUrl: docStaff?.signatureUrl,
       doctorSealUrl: docStaff?.sealUrl,
       status: 'AUTHORIZED',
@@ -415,19 +445,22 @@ export const DoctorWorkstation: React.FC = () => {
   };
 
   const execFormat = (command: string, value: string = '') => {
-    if (editorRef.current) {
-      editorRef.current.focus();
+    const sel = window.getSelection();
+    const isInside = sel && sel.rangeCount > 0 && editorRef.current?.contains(sel.anchorNode);
+    if (!isInside && lastRangeRef.current) {
+      restoreSelection();
     }
     document.execCommand(command, false, value);
+    saveSelection();
     if (editorRef.current) {
       const html = editorRef.current.innerHTML;
-      setEditorContent(html);
       editorContentRef.current = html;
       if (selectedOrderId && selectedTestId) {
         localStorage.setItem(`atlas_draft_${selectedOrderId}_${selectedTestId}`, JSON.stringify({
           findingsHtml: html,
           impression,
           recommendations,
+          fontSize: editorFontSize,
           timestamp: Date.now()
         }));
       }
@@ -435,21 +468,23 @@ export const DoctorWorkstation: React.FC = () => {
   };
 
   const insertHtmlAtCursor = (html: string) => {
-    if (editorRef.current) {
-      editorRef.current.focus();
-    }
     const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0) {
+    const isInside = sel && sel.rangeCount > 0 && editorRef.current?.contains(sel.anchorNode);
+    if (!isInside && lastRangeRef.current) {
+      restoreSelection();
+    }
+    const currentSel = window.getSelection();
+    if (!currentSel || currentSel.rangeCount === 0 || !editorRef.current?.contains(currentSel.anchorNode)) {
       if (editorRef.current) {
         editorRef.current.innerHTML += html;
         const newHtml = editorRef.current.innerHTML;
-        setEditorContent(newHtml);
         editorContentRef.current = newHtml;
         if (selectedOrderId && selectedTestId) {
           localStorage.setItem(`atlas_draft_${selectedOrderId}_${selectedTestId}`, JSON.stringify({
             findingsHtml: newHtml,
             impression,
             recommendations,
+            fontSize: editorFontSize,
             timestamp: Date.now()
           }));
         }
@@ -457,15 +492,16 @@ export const DoctorWorkstation: React.FC = () => {
       return;
     }
     document.execCommand('insertHTML', false, html);
+    saveSelection();
     if (editorRef.current) {
       const newHtml = editorRef.current.innerHTML;
-      setEditorContent(newHtml);
       editorContentRef.current = newHtml;
       if (selectedOrderId && selectedTestId) {
         localStorage.setItem(`atlas_draft_${selectedOrderId}_${selectedTestId}`, JSON.stringify({
           findingsHtml: newHtml,
           impression,
           recommendations,
+          fontSize: editorFontSize,
           timestamp: Date.now()
         }));
       }
@@ -1093,25 +1129,29 @@ export const DoctorWorkstation: React.FC = () => {
               {/* Rich Text Editor Toolbar */}
               <div className="space-y-1">
                 <style dangerouslySetInnerHTML={{ __html: `
+                  .report-editor-area,
+                  .report-editor-area * {
+                    font-size: inherit;
+                  }
                   .report-editor-area p {
-                    margin-top: 10px !important;
-                    margin-bottom: 14px !important;
+                    margin-top: 8px !important;
+                    margin-bottom: 12px !important;
                     line-height: 1.6 !important;
                   }
                   .report-editor-area table {
-                    margin-top: 12px !important;
-                    margin-bottom: 16px !important;
+                    margin-top: 10px !important;
+                    margin-bottom: 14px !important;
                     width: 100% !important;
                     border-collapse: collapse !important;
                     border: 1px solid #000000 !important;
                   }
                   .report-editor-area ul {
                     margin-top: 8px !important;
-                    margin-bottom: 14px !important;
+                    margin-bottom: 12px !important;
                     padding-left: 20px !important;
                   }
                   .report-editor-area li {
-                    margin-bottom: 8px !important;
+                    margin-bottom: 6px !important;
                     line-height: 1.6 !important;
                   }
                   .report-editor-area th,
@@ -1123,52 +1163,58 @@ export const DoctorWorkstation: React.FC = () => {
                     background-color: #f1f5f9 !important;
                     font-weight: 700 !important;
                   }
-                  .report-editor-area h3,
-                  .report-editor-area h4 {
-                    margin-top: 14px !important;
-                    margin-bottom: 8px !important;
+                  .report-editor-area h3 {
+                    margin-top: 12px !important;
+                    margin-bottom: 6px !important;
                     font-weight: 800 !important;
+                    font-size: 1.15em !important;
+                  }
+                  .report-editor-area h4 {
+                    margin-top: 10px !important;
+                    margin-bottom: 6px !important;
+                    font-weight: 800 !important;
+                    font-size: 1.05em !important;
                   }
                 ` }} />
 
                 <div className="flex flex-wrap items-center gap-1 p-2 bg-slate-100 rounded-t-2xl border border-slate-300 text-slate-700 text-xs select-none">
                   <button
                     type="button"
-                    onMouseDown={e => e.preventDefault()}
+                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
                     onClick={() => execFormat('bold')}
                     className="p-1.5 hover:bg-white hover:text-sky-700 rounded transition-colors cursor-pointer"
                     title="Bold"
                   >
-                    <Bold className="w-4 h-4" />
+                    <Bold className="w-4 h-4 pointer-events-none" />
                   </button>
                   <button
                     type="button"
-                    onMouseDown={e => e.preventDefault()}
+                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
                     onClick={() => execFormat('italic')}
                     className="p-1.5 hover:bg-white hover:text-sky-700 rounded transition-colors cursor-pointer"
                     title="Italic"
                   >
-                    <Italic className="w-4 h-4" />
+                    <Italic className="w-4 h-4 pointer-events-none" />
                   </button>
                   <button
                     type="button"
-                    onMouseDown={e => e.preventDefault()}
+                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
                     onClick={() => execFormat('underline')}
                     className="p-1.5 hover:bg-white hover:text-sky-700 rounded transition-colors cursor-pointer"
                     title="Underline"
                   >
-                    <Underline className="w-4 h-4" />
+                    <Underline className="w-4 h-4 pointer-events-none" />
                   </button>
 
                   <div className="h-4 w-px bg-slate-300 mx-1" />
 
                   {/* Font Size Control */}
                   <div className="flex items-center gap-1 bg-white px-2 py-0.5 rounded-lg border border-slate-300">
-                    <Type className="w-3.5 h-3.5 text-slate-400" />
+                    <Type className="w-3.5 h-3.5 text-slate-400 pointer-events-none" />
                     <button
                       type="button"
-                      onMouseDown={e => e.preventDefault()}
-                      onClick={() => setEditorFontSize(prev => Math.max(12, prev - 1))}
+                      onMouseDown={e => { e.preventDefault(); saveSelection(); }}
+                      onClick={() => setEditorFontSize(prev => Math.max(10, prev - 1))}
                       className="px-1.5 py-0.5 hover:bg-slate-100 rounded text-xs font-black text-slate-700 cursor-pointer"
                       title="Decrease font size"
                     >
@@ -1177,7 +1223,7 @@ export const DoctorWorkstation: React.FC = () => {
                     <span className="text-xs font-bold text-sky-700 min-w-[28px] text-center font-mono">{editorFontSize}px</span>
                     <button
                       type="button"
-                      onMouseDown={e => e.preventDefault()}
+                      onMouseDown={e => { e.preventDefault(); saveSelection(); }}
                       onClick={() => setEditorFontSize(prev => Math.min(28, prev + 1))}
                       className="px-1.5 py-0.5 hover:bg-slate-100 rounded text-xs font-black text-slate-700 cursor-pointer"
                       title="Increase font size"
@@ -1188,17 +1234,17 @@ export const DoctorWorkstation: React.FC = () => {
 
                   {/* Font Size Presets */}
                   <div className="flex items-center gap-1">
-                    {[16, 18, 20, 24].map(px => (
+                    {[12, 14, 16, 18, 20, 24].map(px => (
                       <button
                         key={px}
                         type="button"
-                        onMouseDown={e => e.preventDefault()}
+                        onMouseDown={e => { e.preventDefault(); saveSelection(); }}
                         onClick={() => setEditorFontSize(px)}
                         className={`text-[10px] px-1.5 py-0.5 rounded font-bold transition-colors cursor-pointer ${
                           editorFontSize === px ? 'bg-sky-100 text-sky-800 border border-sky-300 font-black' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
                         }`}
                       >
-                        {px === 20 ? '20px (Default)' : `${px}px`}
+                        {px === 16 ? '16px (Std)' : `${px}px`}
                       </button>
                     ))}
                   </div>
@@ -1207,30 +1253,30 @@ export const DoctorWorkstation: React.FC = () => {
 
                   <button
                     type="button"
-                    onMouseDown={e => e.preventDefault()}
+                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
                     onClick={() => execFormat('formatBlock', '<h3>')}
                     className="p-1.5 hover:bg-white hover:text-sky-700 rounded font-bold cursor-pointer"
                     title="Heading"
                   >
-                    <Heading2 className="w-4 h-4" />
+                    <Heading2 className="w-4 h-4 pointer-events-none" />
                   </button>
                   <button
                     type="button"
-                    onMouseDown={e => e.preventDefault()}
+                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
                     onClick={() => execFormat('insertUnorderedList')}
                     className="p-1.5 hover:bg-white hover:text-sky-700 rounded cursor-pointer"
                     title="Bullet List"
                   >
-                    <List className="w-4 h-4" />
+                    <List className="w-4 h-4 pointer-events-none" />
                   </button>
                   <button
                     type="button"
-                    onMouseDown={e => e.preventDefault()}
+                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
                     onClick={() => execFormat('insertOrderedList')}
                     className="p-1.5 hover:bg-white hover:text-sky-700 rounded cursor-pointer"
                     title="Numbered List"
                   >
-                    <ListOrdered className="w-4 h-4" />
+                    <ListOrdered className="w-4 h-4 pointer-events-none" />
                   </button>
 
                   <div className="h-4 w-px bg-slate-300 mx-1" />
@@ -1239,15 +1285,16 @@ export const DoctorWorkstation: React.FC = () => {
                   <div className="relative">
                     <button
                       type="button"
-                      onMouseDown={e => e.preventDefault()}
+                      onMouseDown={e => { e.preventDefault(); saveSelection(); }}
                       onClick={() => setIsTableMenuOpen(!isTableMenuOpen)}
                       className={`flex items-center gap-1.5 px-2 py-1 rounded font-bold cursor-pointer transition-colors ${
                         isTableMenuOpen ? 'bg-sky-100 text-sky-800 border border-sky-300 shadow-inner' : 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-300'
                       }`}
                       title="Insert Table or Add/Delete Rows"
                     >
-                      <TableIcon className="w-3.5 h-3.5 text-sky-600" />
-                      <span className="text-[11px]">Table</span>
+                      <TableIcon className="w-3.5 h-3.5 text-sky-600 pointer-events-none" />
+                      <span className="text-[11px] pointer-events-none">Table</span>
+                      <ChevronDown className="w-3 h-3 text-slate-400 pointer-events-none" />
                     </button>
 
                     {isTableMenuOpen && (
@@ -1324,27 +1371,27 @@ export const DoctorWorkstation: React.FC = () => {
                   {/* Highlights */}
                   <button
                     type="button"
-                    onMouseDown={e => e.preventDefault()}
+                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
                     onClick={() => execFormat('hiliteColor', '#fef08a')}
                     className="flex items-center gap-1 px-2 py-0.5 bg-yellow-100 text-yellow-900 border border-yellow-300 rounded text-[11px] font-bold cursor-pointer"
                   >
-                    <Highlighter className="w-3.5 h-3.5 text-yellow-600" /> Yellow
+                    <Highlighter className="w-3.5 h-3.5 text-yellow-600 pointer-events-none" /> Yellow
                   </button>
                   <button
                     type="button"
-                    onMouseDown={e => e.preventDefault()}
+                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
                     onClick={() => execFormat('hiliteColor', '#bbf7d0')}
                     className="flex items-center gap-1 px-2 py-0.5 bg-emerald-100 text-emerald-900 border border-emerald-300 rounded text-[11px] font-bold cursor-pointer"
                   >
-                    <Highlighter className="w-3.5 h-3.5 text-emerald-600" /> Green
+                    <Highlighter className="w-3.5 h-3.5 text-emerald-600 pointer-events-none" /> Green
                   </button>
                   <button
                     type="button"
-                    onMouseDown={e => e.preventDefault()}
+                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
                     onClick={() => execFormat('hiliteColor', '#fed7aa')}
                     className="flex items-center gap-1 px-2 py-0.5 bg-orange-100 text-orange-900 border border-orange-300 rounded text-[11px] font-bold cursor-pointer"
                   >
-                    <Highlighter className="w-3.5 h-3.5 text-orange-600" /> Warning
+                    <Highlighter className="w-3.5 h-3.5 text-orange-600 pointer-events-none" /> Warning
                   </button>
 
                   <div className="h-4 w-px bg-slate-300 mx-1" />
@@ -1352,7 +1399,7 @@ export const DoctorWorkstation: React.FC = () => {
                   {/* Colors */}
                   <button
                     type="button"
-                    onMouseDown={e => e.preventDefault()}
+                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
                     onClick={() => execFormat('foreColor', '#0284c7')}
                     className="px-2 py-0.5 text-sky-600 hover:bg-white rounded font-bold text-[11px] cursor-pointer"
                   >
@@ -1360,7 +1407,7 @@ export const DoctorWorkstation: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onMouseDown={e => e.preventDefault()}
+                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
                     onClick={() => execFormat('foreColor', '#dc2626')}
                     className="px-2 py-0.5 text-rose-600 hover:bg-white rounded font-bold text-[11px] cursor-pointer"
                   >
@@ -1368,12 +1415,12 @@ export const DoctorWorkstation: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onMouseDown={e => e.preventDefault()}
+                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
                     onClick={() => execFormat('removeFormat')}
                     className="p-1.5 hover:bg-white rounded ml-auto text-slate-400 cursor-pointer"
                     title="Clear"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
+                    <RotateCcw className="w-3.5 h-3.5 pointer-events-none" />
                   </button>
                 </div>
 
@@ -1384,6 +1431,10 @@ export const DoctorWorkstation: React.FC = () => {
                   suppressContentEditableWarning
                   onInput={e => handleEditorInput(e.currentTarget.innerHTML)}
                   onBlur={handleEditorBlur}
+                  onKeyUp={saveSelection}
+                  onMouseUp={saveSelection}
+                  onSelect={saveSelection}
+                  onClick={saveSelection}
                   style={{ fontSize: `${editorFontSize}px` }}
                   className="report-editor-area w-full min-h-[320px] max-h-[500px] overflow-y-auto p-5 bg-white text-slate-900 rounded-b-2xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-sky-500 font-sans leading-relaxed shadow-inner"
                 />
@@ -1516,7 +1567,7 @@ export const DoctorWorkstation: React.FC = () => {
                     onClick={() => {
                       const rep = reports.find(r => r.orderId === selectedOrderId && r.testId === selectedTestId);
                       const docStaff = staff.find(s => s.name === selectedDoctorName || s.role === 'Radiologist' || s.role === 'Pathologist');
-                      if (rep) setPreviewReport(rep);
+                      if (rep) setPreviewReport({ ...rep, fontSize: rep.fontSize || editorFontSize });
                       else {
                         setPreviewReport({
                           id: `PREVIEW-${Date.now().toString().slice(-4)}`,
@@ -1537,7 +1588,8 @@ export const DoctorWorkstation: React.FC = () => {
                           doctorSignatureUrl: docStaff?.signatureUrl,
                           doctorSealUrl: docStaff?.sealUrl,
                           status: 'DRAFT',
-                          attachments: []
+                          attachments: [],
+                          fontSize: editorFontSize
                         });
                       }
                     }}

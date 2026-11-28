@@ -4242,7 +4242,8 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       status: reportData.status || 'DRAFT',
       authorizedAt: reportData.status === 'AUTHORIZED' ? new Date().toISOString() : undefined,
       attachments: reportData.attachments || [],
-      analyzerGenerated: reportData.analyzerGenerated || false
+      analyzerGenerated: reportData.analyzerGenerated || false,
+      fontSize: reportData.fontSize
     };
 
     if (existingIndex >= 0) {
