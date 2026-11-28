@@ -138,6 +138,8 @@ export const printElement = (
             max-height: none !important;
             overflow: visible !important;
             page-break-inside: auto !important;
+            font-family: 'Times New Roman', Georgia, Times, serif !important;
+            color: #000000 !important;
           }
           .report-content-body {
             display: block !important;
@@ -145,27 +147,37 @@ export const printElement = (
             max-height: none !important;
             overflow: visible !important;
             page-break-inside: auto !important;
+            font-family: 'Times New Roman', Georgia, Times, serif !important;
+            color: #000000 !important;
           }
           .report-content-body p {
-            margin-top: 6px;
-            margin-bottom: 8px;
-            line-height: 1.5;
+            margin-top: 0;
+            margin-bottom: 1.5px;
+            line-height: 1.2;
             page-break-inside: avoid !important;
           }
-          .report-content-body ul {
-            margin-top: 6px;
-            margin-bottom: 8px;
+          .report-content-body p:empty,
+          .report-content-body p:has(> br:only-child) {
+            height: 7px;
+            min-height: 7px;
+            line-height: 7px;
+            margin: 0;
+          }
+          .report-content-body ul,
+          .report-content-body ol {
+            margin-top: 2px;
+            margin-bottom: 4px;
             padding-left: 20px;
             page-break-inside: auto !important;
           }
           .report-content-body li {
-            margin-bottom: 4px;
-            line-height: 1.5;
+            margin-bottom: 1.5px;
+            line-height: 1.2;
             page-break-inside: avoid !important;
           }
           .report-content-body table {
-            margin-top: 8px;
-            margin-bottom: 10px;
+            margin-top: 4px;
+            margin-bottom: 6px;
             width: 100% !important;
             border-collapse: collapse !important;
             border: 1px solid #000000 !important;
@@ -176,17 +188,31 @@ export const printElement = (
           }
           .report-content-body th,
           .report-content-body td {
-            padding: 5px 8px;
+            padding: 3px 6px;
             border: 1px solid #000000 !important;
+            vertical-align: top !important;
+          }
+          .report-content-body th p,
+          .report-content-body td p {
+            margin: 0 !important;
+            line-height: 1.15 !important;
           }
           .report-content-body th {
-            background-color: #f1f5f9 !important;
+            background-color: #f8fafc !important;
             font-weight: 700 !important;
           }
+          .report-content-body table[data-borderless="true"],
+          .report-content-body table[data-borderless="true"] th,
+          .report-content-body table[data-borderless="true"] td {
+            border: none !important;
+            background-color: transparent !important;
+            padding: 1px 8px 1px 0 !important;
+          }
+          .report-content-body h2,
           .report-content-body h3,
           .report-content-body h4 {
-            margin-top: 10px;
-            margin-bottom: 6px;
+            margin-top: 5px;
+            margin-bottom: 4px;
             page-break-inside: avoid !important;
             page-break-after: avoid !important;
           }

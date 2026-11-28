@@ -11,16 +11,6 @@ import {
   Search,
   AlertCircle,
   Eye,
-  Bold,
-  Italic,
-  Underline,
-  Heading1,
-  Heading2,
-  List,
-  ListOrdered,
-  Highlighter,
-  Palette,
-  Table as TableIcon,
   RotateCcw,
   Save,
   ShieldCheck,
@@ -31,9 +21,7 @@ import {
   Scissors,
   FlaskConical,
   Droplets,
-  X,
-  Type,
-  ChevronDown
+  X
 } from 'lucide-react';
 import { useDiagnostic } from '../../context/DiagnosticContext';
 import { CLINICAL_TEMPLATES, findTemplateForTest } from '../../data/templates';
@@ -41,6 +29,7 @@ import { DiagnosticOrder, DiagnosticReport, DiagnosticTestItem } from '../../typ
 import { ReportPrintView } from '../common/ReportPrintView';
 import { PdfCropTranscribeModal } from '../common/PdfCropTranscribeModal';
 import { DateRangeFilter, DatePresetType, isDateInSelectedRange } from '../common/DateRangeFilter';
+import { WordStyleReportEditor } from './WordStyleReportEditor';
 
 export interface AvailableDoctorItem {
   id: string;
@@ -105,42 +94,23 @@ export const DoctorWorkstation: React.FC = () => {
   // Editor states
   const [editorContent, setEditorContent] = useState<string>('');
   const [impression, setImpression] = useState<string>('');
-  const [recommendations, setRecommendations] = useState<string>('Clinical correlation suggested.');
+  const [recommendations, setRecommendations] = useState<string>('');
   const [selectedDoctorName, setSelectedDoctorName] = useState<string>(AVAILABLE_DOCTORS[0].name);
   const [selectedDoctorSpecialty, setSelectedDoctorSpecialty] = useState<string>(AVAILABLE_DOCTORS[0].qualification);
   const [selectedDoctorRegNo, setSelectedDoctorRegNo] = useState<string>(AVAILABLE_DOCTORS[0].regNo);
   const [editorFontSize, setEditorFontSize] = useState<number>(() => {
     const s = localStorage.getItem('atlas_editor_font_size') || localStorage.getItem('atlas_report_font_size');
     const n = s ? Number(s) : NaN;
-    return (!isNaN(n) && n >= 10 && n <= 32) ? n : 16;
+    return (!isNaN(n) && n >= 10 && n <= 32) ? n : 15;
+  });
+  const [editorLineHeight, setEditorLineHeight] = useState<number>(() => {
+    const s = localStorage.getItem('atlas_editor_line_height');
+    const n = s ? Number(s) : NaN;
+    return (!isNaN(n) && n >= 1.0 && n <= 2.0) ? n : 1.2;
   });
 
-  const editorRef = useRef<HTMLDivElement>(null);
   const loadedReportKeyRef = useRef<string>('');
   const editorContentRef = useRef<string>('');
-  const lastRangeRef = useRef<Range | null>(null);
-
-  const saveSelection = useCallback(() => {
-    const sel = window.getSelection();
-    if (sel && sel.rangeCount > 0 && editorRef.current?.contains(sel.anchorNode)) {
-      lastRangeRef.current = sel.getRangeAt(0).cloneRange();
-    }
-  }, []);
-
-  const restoreSelection = useCallback(() => {
-    const sel = window.getSelection();
-    if (sel && lastRangeRef.current && editorRef.current) {
-      sel.removeAllRanges();
-      sel.addRange(lastRangeRef.current);
-    }
-  }, []);
-
-  const setEditorRef = useCallback((node: HTMLDivElement | null) => {
-    editorRef.current = node;
-    if (node && editorContentRef.current && (!node.innerHTML || node.innerHTML === '<br>')) {
-      node.innerHTML = editorContentRef.current;
-    }
-  }, []);
 
   const [previewReport, setPreviewReport] = useState<DiagnosticReport | null>(null);
   const [isSimulatingAnalyzer, setIsSimulatingAnalyzer] = useState(false);
@@ -151,12 +121,15 @@ export const DoctorWorkstation: React.FC = () => {
   const [templateSearchQuery, setTemplateSearchQuery] = useState('');
   const [templateCategoryFilter, setTemplateCategoryFilter] = useState<'ALL' | 'Pathology' | 'Radiology' | 'Cardiology'>('ALL');
   const [isTemplatePickerOpen, setIsTemplatePickerOpen] = useState(false);
-  const [isTableMenuOpen, setIsTableMenuOpen] = useState(false);
 
   useEffect(() => {
     localStorage.setItem('atlas_editor_font_size', String(editorFontSize));
     localStorage.setItem('atlas_report_font_size', String(editorFontSize));
   }, [editorFontSize]);
+
+  useEffect(() => {
+    localStorage.setItem('atlas_editor_line_height', String(editorLineHeight));
+  }, [editorLineHeight]);
 
   const activeOrder = orders.find(o => o.id === selectedOrderId);
 
@@ -205,14 +178,14 @@ export const DoctorWorkstation: React.FC = () => {
       if (existingRep.fontSize) {
         setEditorFontSize(existingRep.fontSize);
       }
+      if (existingRep.lineHeight) {
+        setEditorLineHeight(existingRep.lineHeight);
+      }
       setImpression(existingRep.impression);
-      setRecommendations(existingRep.recommendations || 'Clinical correlation suggested.');
+      setRecommendations(existingRep.recommendations || '');
       setSelectedDoctorName(existingRep.doctorName);
       setSelectedDoctorSpecialty(existingRep.doctorSpecialty);
       setSelectedDoctorRegNo(existingRep.doctorRegistrationNo);
-      if (editorRef.current) {
-        editorRef.current.innerHTML = existingRep.findingsHtml;
-      }
       return;
     }
 
@@ -227,11 +200,11 @@ export const DoctorWorkstation: React.FC = () => {
           if (draft.fontSize) {
             setEditorFontSize(draft.fontSize);
           }
-          setImpression(draft.impression || '');
-          setRecommendations(draft.recommendations || 'Clinical correlation suggested.');
-          if (editorRef.current) {
-            editorRef.current.innerHTML = draft.findingsHtml;
+          if (draft.lineHeight) {
+            setEditorLineHeight(draft.lineHeight);
           }
+          setImpression(draft.impression || '');
+          setRecommendations(draft.recommendations || '');
           return;
         }
       } catch (e) {}
@@ -255,9 +228,6 @@ export const DoctorWorkstation: React.FC = () => {
     editorContentRef.current = matchedTpl.htmlContent;
     setImpression(matchedTpl.defaultImpression);
     setRecommendations(matchedTpl.defaultRecommendations);
-    if (editorRef.current) {
-      editorRef.current.innerHTML = matchedTpl.htmlContent;
-    }
   }, [orders, reports, tests, isLabTech]);
 
   useEffect(() => {
@@ -266,46 +236,33 @@ export const DoctorWorkstation: React.FC = () => {
     }
   }, [selectedOrderId, selectedTestId, loadOrderAndTestReport]);
 
-  // Synchronize editor innerHTML whenever order or test switches
-  useEffect(() => {
-    if (editorRef.current && editorContentRef.current) {
-      if (editorRef.current.innerHTML !== editorContentRef.current) {
-        editorRef.current.innerHTML = editorContentRef.current;
-      }
-    }
-  }, [selectedOrderId, selectedTestId]);
-
-  const handleEditorInput = (html: string) => {
+  const handleEditorChange = useCallback((html: string) => {
     editorContentRef.current = html;
-    saveSelection();
+    setEditorContent(html);
     if (selectedOrderId && selectedTestId) {
       localStorage.setItem(`atlas_draft_${selectedOrderId}_${selectedTestId}`, JSON.stringify({
         findingsHtml: html,
         impression,
         recommendations,
         fontSize: editorFontSize,
+        lineHeight: editorLineHeight,
         timestamp: Date.now()
       }));
     }
-  };
+  }, [selectedOrderId, selectedTestId, impression, recommendations, editorFontSize, editorLineHeight]);
 
-  const handleEditorBlur = () => {
-    saveSelection();
-    if (editorRef.current) {
-      const html = editorRef.current.innerHTML;
-      editorContentRef.current = html;
-      setEditorContent(html);
-      if (selectedOrderId && selectedTestId) {
-        localStorage.setItem(`atlas_draft_${selectedOrderId}_${selectedTestId}`, JSON.stringify({
-          findingsHtml: html,
-          impression,
-          recommendations,
-          fontSize: editorFontSize,
-          timestamp: Date.now()
-        }));
-      }
-    }
-  };
+  // Persist font size / line height / impression / recommendations changes into active draft
+  useEffect(() => {
+    if (!selectedOrderId || !selectedTestId || !editorContentRef.current) return;
+    localStorage.setItem(`atlas_draft_${selectedOrderId}_${selectedTestId}`, JSON.stringify({
+      findingsHtml: editorContentRef.current,
+      impression,
+      recommendations,
+      fontSize: editorFontSize,
+      lineHeight: editorLineHeight,
+      timestamp: Date.now()
+    }));
+  }, [editorFontSize, editorLineHeight, impression, recommendations, selectedOrderId, selectedTestId]);
 
   const handleApplyTemplate = (templateId: string) => {
     const tpl = CLINICAL_TEMPLATES.find(t => t.id === templateId);
@@ -314,14 +271,13 @@ export const DoctorWorkstation: React.FC = () => {
       editorContentRef.current = tpl.htmlContent;
       setImpression(tpl.defaultImpression);
       setRecommendations(tpl.defaultRecommendations);
-      if (editorRef.current) {
-        editorRef.current.innerHTML = tpl.htmlContent;
-      }
       if (selectedOrderId && selectedTestId) {
         localStorage.setItem(`atlas_draft_${selectedOrderId}_${selectedTestId}`, JSON.stringify({
           findingsHtml: tpl.htmlContent,
           impression: tpl.defaultImpression,
           recommendations: tpl.defaultRecommendations,
+          fontSize: editorFontSize,
+          lineHeight: editorLineHeight,
           timestamp: Date.now()
         }));
       }
@@ -370,7 +326,11 @@ export const DoctorWorkstation: React.FC = () => {
         </div>
       `;
 
-      setEditorContent(prev => analyzerTableHtml + prev);
+      setEditorContent(prev => {
+        const next = analyzerTableHtml + prev;
+        editorContentRef.current = next;
+        return next;
+      });
       showToast('Machine data successfully ingested from Lab Analyzer!');
     }, 700);
   };
@@ -378,7 +338,7 @@ export const DoctorWorkstation: React.FC = () => {
   const handleSaveDraft = () => {
     if (!selectedOrderId || !selectedTestId) return;
     const docStaff = staff.find(s => s.name === selectedDoctorName || s.role === 'Radiologist' || s.role === 'Pathologist');
-    const content = editorRef.current ? editorRef.current.innerHTML : editorContent;
+    const content = editorContentRef.current || editorContent;
     saveReportDraft({
       orderId: selectedOrderId,
       testId: selectedTestId,
@@ -391,7 +351,8 @@ export const DoctorWorkstation: React.FC = () => {
       doctorSignatureUrl: docStaff?.signatureUrl,
       doctorSealUrl: docStaff?.sealUrl,
       status: 'DRAFT',
-      fontSize: editorFontSize
+      fontSize: editorFontSize,
+      lineHeight: editorLineHeight
     });
     localStorage.removeItem(`atlas_draft_${selectedOrderId}_${selectedTestId}`);
     showToast('Report draft saved successfully');
@@ -400,7 +361,7 @@ export const DoctorWorkstation: React.FC = () => {
   const handleAuthorizeAndSign = () => {
     if (!selectedOrderId || !selectedTestId) return;
     const docStaff = staff.find(s => s.name === selectedDoctorName || s.role === 'Radiologist' || s.role === 'Pathologist');
-    const content = editorRef.current ? editorRef.current.innerHTML : editorContent;
+    const content = editorContentRef.current || editorContent;
 
     const rep = saveReportDraft({
       orderId: selectedOrderId,
@@ -414,7 +375,8 @@ export const DoctorWorkstation: React.FC = () => {
       doctorSignatureUrl: docStaff?.signatureUrl,
       doctorSealUrl: docStaff?.sealUrl,
       status: 'AUTHORIZED',
-      fontSize: editorFontSize
+      fontSize: editorFontSize,
+      lineHeight: editorLineHeight
     });
 
     authorizeReport(rep.id, {
@@ -430,6 +392,7 @@ export const DoctorWorkstation: React.FC = () => {
     setPreviewReport({
       ...rep,
       fontSize: editorFontSize,
+      lineHeight: editorLineHeight,
       doctorSignatureUrl: docStaff?.signatureUrl,
       doctorSealUrl: docStaff?.sealUrl,
       status: 'AUTHORIZED',
@@ -442,241 +405,6 @@ export const DoctorWorkstation: React.FC = () => {
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
-  };
-
-  const execFormat = (command: string, value: string = '') => {
-    const sel = window.getSelection();
-    const isInside = sel && sel.rangeCount > 0 && editorRef.current?.contains(sel.anchorNode);
-    if (!isInside && lastRangeRef.current) {
-      restoreSelection();
-    }
-    document.execCommand(command, false, value);
-    saveSelection();
-    if (editorRef.current) {
-      const html = editorRef.current.innerHTML;
-      editorContentRef.current = html;
-      if (selectedOrderId && selectedTestId) {
-        localStorage.setItem(`atlas_draft_${selectedOrderId}_${selectedTestId}`, JSON.stringify({
-          findingsHtml: html,
-          impression,
-          recommendations,
-          fontSize: editorFontSize,
-          timestamp: Date.now()
-        }));
-      }
-    }
-  };
-
-  const insertHtmlAtCursor = (html: string) => {
-    const sel = window.getSelection();
-    const isInside = sel && sel.rangeCount > 0 && editorRef.current?.contains(sel.anchorNode);
-    if (!isInside && lastRangeRef.current) {
-      restoreSelection();
-    }
-    const currentSel = window.getSelection();
-    if (!currentSel || currentSel.rangeCount === 0 || !editorRef.current?.contains(currentSel.anchorNode)) {
-      if (editorRef.current) {
-        editorRef.current.innerHTML += html;
-        const newHtml = editorRef.current.innerHTML;
-        editorContentRef.current = newHtml;
-        if (selectedOrderId && selectedTestId) {
-          localStorage.setItem(`atlas_draft_${selectedOrderId}_${selectedTestId}`, JSON.stringify({
-            findingsHtml: newHtml,
-            impression,
-            recommendations,
-            fontSize: editorFontSize,
-            timestamp: Date.now()
-          }));
-        }
-      }
-      return;
-    }
-    document.execCommand('insertHTML', false, html);
-    saveSelection();
-    if (editorRef.current) {
-      const newHtml = editorRef.current.innerHTML;
-      editorContentRef.current = newHtml;
-      if (selectedOrderId && selectedTestId) {
-        localStorage.setItem(`atlas_draft_${selectedOrderId}_${selectedTestId}`, JSON.stringify({
-          findingsHtml: newHtml,
-          impression,
-          recommendations,
-          fontSize: editorFontSize,
-          timestamp: Date.now()
-        }));
-      }
-    }
-  };
-
-  const insertGrowthTable = () => {
-    const html = `
-      <p><strong>The fetal growth parameters are as follows :</strong></p>
-      <table style="width: 100%; border-collapse: collapse; margin-top: 8px; margin-bottom: 12px; border: 1px solid #000;">
-        <tbody>
-          <tr>
-            <td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold; width: 25%;">BPD</td>
-            <td style="border: 1px solid #000; padding: 6px 12px; width: 25%;">&nbsp; cm</td>
-            <td style="border: 1px solid #000; padding: 6px 12px; width: 25%;">&nbsp; wks</td>
-            <td style="border: 1px solid #000; padding: 6px 12px; width: 25%;">&nbsp; days</td>
-          </tr>
-          <tr>
-            <td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold;">HC</td>
-            <td style="border: 1px solid #000; padding: 6px 12px;">&nbsp; cm</td>
-            <td style="border: 1px solid #000; padding: 6px 12px;">&nbsp; wks</td>
-            <td style="border: 1px solid #000; padding: 6px 12px;">&nbsp; days</td>
-          </tr>
-          <tr>
-            <td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold;">AC</td>
-            <td style="border: 1px solid #000; padding: 6px 12px;">&nbsp; cm</td>
-            <td style="border: 1px solid #000; padding: 6px 12px;">&nbsp; wks</td>
-            <td style="border: 1px solid #000; padding: 6px 12px;">&nbsp; days</td>
-          </tr>
-          <tr>
-            <td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold;">FL</td>
-            <td style="border: 1px solid #000; padding: 6px 12px;">&nbsp; cm</td>
-            <td style="border: 1px solid #000; padding: 6px 12px;">&nbsp; wks</td>
-            <td style="border: 1px solid #000; padding: 6px 12px;">&nbsp; days</td>
-          </tr>
-        </tbody>
-      </table>
-      <p><strong>MGA :</strong> &nbsp;&nbsp;&nbsp; wks &nbsp;&nbsp; day.<br/><strong>Estimated fetal weight is</strong> &nbsp;&nbsp;&nbsp; gm&plusmn; 10% gms.<br/><strong>EDD BY USG:-</strong> </p>
-    `;
-    insertHtmlAtCursor(html);
-    setIsTableMenuOpen(false);
-  };
-
-  const insertGenericTable = (cols = 4, rows = 3) => {
-    let headerRow = '<tr style="background-color: #f1f5f9; border-bottom: 1px solid #000;">';
-    for (let c = 0; c < cols; c++) {
-      headerRow += `<th style="border: 1px solid #000; padding: 6px 10px; text-align: left; font-weight: bold;">Column ${c + 1}</th>`;
-    }
-    headerRow += '</tr>';
-
-    let bodyRows = '';
-    for (let r = 0; r < rows; r++) {
-      bodyRows += '<tr>';
-      for (let c = 0; c < cols; c++) {
-        bodyRows += '<td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td>';
-      }
-      bodyRows += '</tr>';
-    }
-
-    const html = `<table style="width: 100%; border-collapse: collapse; margin-top: 8px; margin-bottom: 12px; border: 1px solid #000;"><thead>${headerRow}</thead><tbody>${bodyRows}</tbody></table><p></p>`;
-    insertHtmlAtCursor(html);
-    setIsTableMenuOpen(false);
-  };
-
-  const insertDopplerTable = () => {
-    const html = `
-      <p><strong>Vascular Doppler Evaluation:</strong></p>
-      <table style="width: 100%; border-collapse: collapse; margin-top: 8px; margin-bottom: 12px; border: 1px solid #000;">
-        <thead>
-          <tr style="background-color: #f1f5f9; border-bottom: 1px solid #000;">
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: left; font-weight: bold;">Vessel</th>
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: center; font-weight: bold;">PI</th>
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: center; font-weight: bold;">RI</th>
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: center; font-weight: bold;">Remarks</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Umbilical Artery</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.80</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.50</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">Normal</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Middle Cerebral Artery</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">1.61</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.79</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">Normal</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Uterine Artery (Rt)</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.77</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.52</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">Normal</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Uterine Artery (Lt)</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.62</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.44</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">Normal</td></tr>
-        </tbody>
-      </table>
-      <p></p>
-    `;
-    insertHtmlAtCursor(html);
-    setIsTableMenuOpen(false);
-  };
-
-  const addTableRow = () => {
-    if (editorRef.current) {
-      editorRef.current.focus();
-    }
-    const sel = window.getSelection();
-    if (!sel || !sel.anchorNode) {
-      showToast('Click inside a table cell first to add a row.');
-      return;
-    }
-    let node: Node | null = sel.anchorNode;
-    let tr: HTMLTableRowElement | null = null;
-    let table: HTMLTableElement | null = null;
-    while (node && node !== editorRef.current) {
-      if (node.nodeName === 'TR') tr = node as HTMLTableRowElement;
-      if (node.nodeName === 'TABLE') table = node as HTMLTableElement;
-      node = node.parentNode;
-    }
-    if (table) {
-      const colCount = tr ? tr.cells.length : (table.rows[0]?.cells.length || 4);
-      const newTr = document.createElement('tr');
-      for (let i = 0; i < colCount; i++) {
-        const td = document.createElement('td');
-        td.style.border = '1px solid #000';
-        td.style.padding = '6px 10px';
-        td.innerHTML = '&nbsp;';
-        newTr.appendChild(td);
-      }
-      if (tr && tr.parentNode) {
-        tr.parentNode.insertBefore(newTr, tr.nextSibling);
-      } else {
-        const tbody = table.querySelector('tbody');
-        if (tbody) tbody.appendChild(newTr);
-        else table.appendChild(newTr);
-      }
-      if (editorRef.current) {
-        const newHtml = editorRef.current.innerHTML;
-        setEditorContent(newHtml);
-        editorContentRef.current = newHtml;
-        if (selectedOrderId && selectedTestId) {
-          localStorage.setItem(`atlas_draft_${selectedOrderId}_${selectedTestId}`, JSON.stringify({
-            findingsHtml: newHtml,
-            impression,
-            recommendations,
-            timestamp: Date.now()
-          }));
-        }
-      }
-      showToast('Row added below.');
-    } else {
-      showToast('Click inside a table first to add a row.');
-    }
-    setIsTableMenuOpen(false);
-  };
-
-  const deleteTableRow = () => {
-    const sel = window.getSelection();
-    if (!sel || !sel.anchorNode) {
-      showToast('Click inside a table row first to delete it.');
-      return;
-    }
-    let node: Node | null = sel.anchorNode;
-    while (node && node !== editorRef.current) {
-      if (node.nodeName === 'TR') {
-        const tr = node as HTMLTableRowElement;
-        const table = tr.closest('table');
-        tr.remove();
-        if (table && table.rows.length === 0) table.remove();
-        if (editorRef.current) {
-          const newHtml = editorRef.current.innerHTML;
-          setEditorContent(newHtml);
-          editorContentRef.current = newHtml;
-          if (selectedOrderId && selectedTestId) {
-            localStorage.setItem(`atlas_draft_${selectedOrderId}_${selectedTestId}`, JSON.stringify({
-              findingsHtml: newHtml,
-              impression,
-              recommendations,
-              timestamp: Date.now()
-            }));
-          }
-        }
-        showToast('Row deleted.');
-        break;
-      }
-      node = node.parentNode;
-    }
-    setIsTableMenuOpen(false);
   };
 
   const filteredOrders = orders.filter(ord => {
@@ -1126,317 +854,35 @@ export const DoctorWorkstation: React.FC = () => {
                 )}
               </div>
 
-              {/* Rich Text Editor Toolbar */}
-              <div className="space-y-1">
-                <style dangerouslySetInnerHTML={{ __html: `
-                  .report-editor-area,
-                  .report-editor-area * {
-                    font-size: inherit;
-                  }
-                  .report-editor-area p {
-                    margin-top: 8px !important;
-                    margin-bottom: 12px !important;
-                    line-height: 1.6 !important;
-                  }
-                  .report-editor-area table {
-                    margin-top: 10px !important;
-                    margin-bottom: 14px !important;
-                    width: 100% !important;
-                    border-collapse: collapse !important;
-                    border: 1px solid #000000 !important;
-                  }
-                  .report-editor-area ul {
-                    margin-top: 8px !important;
-                    margin-bottom: 12px !important;
-                    padding-left: 20px !important;
-                  }
-                  .report-editor-area li {
-                    margin-bottom: 6px !important;
-                    line-height: 1.6 !important;
-                  }
-                  .report-editor-area th,
-                  .report-editor-area td {
-                    padding: 6px 10px !important;
-                    border: 1px solid #000000 !important;
-                  }
-                  .report-editor-area th {
-                    background-color: #f1f5f9 !important;
-                    font-weight: 700 !important;
-                  }
-                  .report-editor-area h3 {
-                    margin-top: 12px !important;
-                    margin-bottom: 6px !important;
-                    font-weight: 800 !important;
-                    font-size: 1.15em !important;
-                  }
-                  .report-editor-area h4 {
-                    margin-top: 10px !important;
-                    margin-bottom: 6px !important;
-                    font-weight: 800 !important;
-                    font-size: 1.05em !important;
-                  }
-                ` }} />
-
-                <div className="flex flex-wrap items-center gap-1 p-2 bg-slate-100 rounded-t-2xl border border-slate-300 text-slate-700 text-xs select-none">
-                  <button
-                    type="button"
-                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
-                    onClick={() => execFormat('bold')}
-                    className="p-1.5 hover:bg-white hover:text-sky-700 rounded transition-colors cursor-pointer"
-                    title="Bold"
-                  >
-                    <Bold className="w-4 h-4 pointer-events-none" />
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
-                    onClick={() => execFormat('italic')}
-                    className="p-1.5 hover:bg-white hover:text-sky-700 rounded transition-colors cursor-pointer"
-                    title="Italic"
-                  >
-                    <Italic className="w-4 h-4 pointer-events-none" />
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
-                    onClick={() => execFormat('underline')}
-                    className="p-1.5 hover:bg-white hover:text-sky-700 rounded transition-colors cursor-pointer"
-                    title="Underline"
-                  >
-                    <Underline className="w-4 h-4 pointer-events-none" />
-                  </button>
-
-                  <div className="h-4 w-px bg-slate-300 mx-1" />
-
-                  {/* Font Size Control */}
-                  <div className="flex items-center gap-1 bg-white px-2 py-0.5 rounded-lg border border-slate-300">
-                    <Type className="w-3.5 h-3.5 text-slate-400 pointer-events-none" />
-                    <button
-                      type="button"
-                      onMouseDown={e => { e.preventDefault(); saveSelection(); }}
-                      onClick={() => setEditorFontSize(prev => Math.max(10, prev - 1))}
-                      className="px-1.5 py-0.5 hover:bg-slate-100 rounded text-xs font-black text-slate-700 cursor-pointer"
-                      title="Decrease font size"
-                    >
-                      -
-                    </button>
-                    <span className="text-xs font-bold text-sky-700 min-w-[28px] text-center font-mono">{editorFontSize}px</span>
-                    <button
-                      type="button"
-                      onMouseDown={e => { e.preventDefault(); saveSelection(); }}
-                      onClick={() => setEditorFontSize(prev => Math.min(28, prev + 1))}
-                      className="px-1.5 py-0.5 hover:bg-slate-100 rounded text-xs font-black text-slate-700 cursor-pointer"
-                      title="Increase font size"
-                    >
-                      +
-                    </button>
-                  </div>
-
-                  {/* Font Size Presets */}
-                  <div className="flex items-center gap-1">
-                    {[12, 14, 16, 18, 20, 24].map(px => (
-                      <button
-                        key={px}
-                        type="button"
-                        onMouseDown={e => { e.preventDefault(); saveSelection(); }}
-                        onClick={() => setEditorFontSize(px)}
-                        className={`text-[10px] px-1.5 py-0.5 rounded font-bold transition-colors cursor-pointer ${
-                          editorFontSize === px ? 'bg-sky-100 text-sky-800 border border-sky-300 font-black' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
-                        }`}
-                      >
-                        {px === 16 ? '16px (Std)' : `${px}px`}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="h-4 w-px bg-slate-300 mx-1" />
-
-                  <button
-                    type="button"
-                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
-                    onClick={() => execFormat('formatBlock', '<h3>')}
-                    className="p-1.5 hover:bg-white hover:text-sky-700 rounded font-bold cursor-pointer"
-                    title="Heading"
-                  >
-                    <Heading2 className="w-4 h-4 pointer-events-none" />
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
-                    onClick={() => execFormat('insertUnorderedList')}
-                    className="p-1.5 hover:bg-white hover:text-sky-700 rounded cursor-pointer"
-                    title="Bullet List"
-                  >
-                    <List className="w-4 h-4 pointer-events-none" />
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
-                    onClick={() => execFormat('insertOrderedList')}
-                    className="p-1.5 hover:bg-white hover:text-sky-700 rounded cursor-pointer"
-                    title="Numbered List"
-                  >
-                    <ListOrdered className="w-4 h-4 pointer-events-none" />
-                  </button>
-
-                  <div className="h-4 w-px bg-slate-300 mx-1" />
-
-                  {/* Table Insertion & Row Management Menu */}
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onMouseDown={e => { e.preventDefault(); saveSelection(); }}
-                      onClick={() => setIsTableMenuOpen(!isTableMenuOpen)}
-                      className={`flex items-center gap-1.5 px-2 py-1 rounded font-bold cursor-pointer transition-colors ${
-                        isTableMenuOpen ? 'bg-sky-100 text-sky-800 border border-sky-300 shadow-inner' : 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-300'
-                      }`}
-                      title="Insert Table or Add/Delete Rows"
-                    >
-                      <TableIcon className="w-3.5 h-3.5 text-sky-600 pointer-events-none" />
-                      <span className="text-[11px] pointer-events-none">Table</span>
-                      <ChevronDown className="w-3 h-3 text-slate-400 pointer-events-none" />
-                    </button>
-
-                    {isTableMenuOpen && (
-                      <div className="absolute left-0 top-full mt-1.5 w-64 bg-white border border-slate-300 rounded-2xl shadow-2xl z-40 p-2 space-y-1 text-slate-800 text-xs">
-                        <div className="px-2 py-0.5 text-[10px] font-black uppercase text-slate-400 tracking-wider">
-                          Insert Pre-Formatted Table
-                        </div>
-                        <button
-                          type="button"
-                          onMouseDown={e => e.preventDefault()}
-                          onClick={insertGrowthTable}
-                          className="w-full text-left px-2.5 py-1.5 hover:bg-sky-50 hover:text-sky-800 rounded-xl flex items-center justify-between font-bold cursor-pointer transition-colors"
-                        >
-                          <span>Fetal Growth (BPD / HC / AC / FL)</span>
-                          <span className="text-[10px] bg-sky-100 text-sky-700 font-mono px-1.5 py-0.5 rounded">4x4</span>
-                        </button>
-                        <button
-                          type="button"
-                          onMouseDown={e => e.preventDefault()}
-                          onClick={insertDopplerTable}
-                          className="w-full text-left px-2.5 py-1.5 hover:bg-sky-50 hover:text-sky-800 rounded-xl flex items-center justify-between font-bold cursor-pointer transition-colors"
-                        >
-                          <span>Vascular Doppler (PI / RI)</span>
-                          <span className="text-[10px] bg-purple-100 text-purple-700 font-mono px-1.5 py-0.5 rounded">4x4</span>
-                        </button>
-                        <button
-                          type="button"
-                          onMouseDown={e => e.preventDefault()}
-                          onClick={() => insertGenericTable(4, 3)}
-                          className="w-full text-left px-2.5 py-1.5 hover:bg-slate-100 rounded-xl flex items-center justify-between cursor-pointer transition-colors"
-                        >
-                          <span>Standard 4-Column Table</span>
-                          <span className="text-[10px] text-slate-400 font-mono">4x3</span>
-                        </button>
-                        <button
-                          type="button"
-                          onMouseDown={e => e.preventDefault()}
-                          onClick={() => insertGenericTable(3, 3)}
-                          className="w-full text-left px-2.5 py-1.5 hover:bg-slate-100 rounded-xl flex items-center justify-between cursor-pointer transition-colors"
-                        >
-                          <span>Standard 3-Column Table</span>
-                          <span className="text-[10px] text-slate-400 font-mono">3x3</span>
-                        </button>
-
-                        <div className="border-t border-slate-100 my-1 pt-1.5">
-                          <div className="px-2 py-0.5 text-[10px] font-black uppercase text-slate-400 tracking-wider">
-                            Table Row Controls
-                          </div>
-                          <div className="grid grid-cols-2 gap-1.5 px-1 pt-0.5">
-                            <button
-                              type="button"
-                              onMouseDown={e => e.preventDefault()}
-                              onClick={addTableRow}
-                              className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl font-bold text-center cursor-pointer text-[11px] transition-colors"
-                            >
-                              + Add Row
-                            </button>
-                            <button
-                              type="button"
-                              onMouseDown={e => e.preventDefault()}
-                              onClick={deleteTableRow}
-                              className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 rounded-xl font-bold text-center cursor-pointer text-[11px] transition-colors"
-                            >
-                              - Delete Row
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="h-4 w-px bg-slate-300 mx-1" />
-
-                  {/* Highlights */}
-                  <button
-                    type="button"
-                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
-                    onClick={() => execFormat('hiliteColor', '#fef08a')}
-                    className="flex items-center gap-1 px-2 py-0.5 bg-yellow-100 text-yellow-900 border border-yellow-300 rounded text-[11px] font-bold cursor-pointer"
-                  >
-                    <Highlighter className="w-3.5 h-3.5 text-yellow-600 pointer-events-none" /> Yellow
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
-                    onClick={() => execFormat('hiliteColor', '#bbf7d0')}
-                    className="flex items-center gap-1 px-2 py-0.5 bg-emerald-100 text-emerald-900 border border-emerald-300 rounded text-[11px] font-bold cursor-pointer"
-                  >
-                    <Highlighter className="w-3.5 h-3.5 text-emerald-600 pointer-events-none" /> Green
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
-                    onClick={() => execFormat('hiliteColor', '#fed7aa')}
-                    className="flex items-center gap-1 px-2 py-0.5 bg-orange-100 text-orange-900 border border-orange-300 rounded text-[11px] font-bold cursor-pointer"
-                  >
-                    <Highlighter className="w-3.5 h-3.5 text-orange-600 pointer-events-none" /> Warning
-                  </button>
-
-                  <div className="h-4 w-px bg-slate-300 mx-1" />
-
-                  {/* Colors */}
-                  <button
-                    type="button"
-                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
-                    onClick={() => execFormat('foreColor', '#0284c7')}
-                    className="px-2 py-0.5 text-sky-600 hover:bg-white rounded font-bold text-[11px] cursor-pointer"
-                  >
-                    Blue
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
-                    onClick={() => execFormat('foreColor', '#dc2626')}
-                    className="px-2 py-0.5 text-rose-600 hover:bg-white rounded font-bold text-[11px] cursor-pointer"
-                  >
-                    Red
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={e => { e.preventDefault(); saveSelection(); }}
-                    onClick={() => execFormat('removeFormat')}
-                    className="p-1.5 hover:bg-white rounded ml-auto text-slate-400 cursor-pointer"
-                    title="Clear"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5 pointer-events-none" />
-                  </button>
-                </div>
-
-                {/* ContentEditable Area */}
-                <div
-                  ref={setEditorRef}
-                  contentEditable
-                  suppressContentEditableWarning
-                  onInput={e => handleEditorInput(e.currentTarget.innerHTML)}
-                  onBlur={handleEditorBlur}
-                  onKeyUp={saveSelection}
-                  onMouseUp={saveSelection}
-                  onSelect={saveSelection}
-                  onClick={saveSelection}
-                  style={{ fontSize: `${editorFontSize}px` }}
-                  className="report-editor-area w-full min-h-[320px] max-h-[500px] overflow-y-auto p-5 bg-white text-slate-900 rounded-b-2xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-sky-500 font-sans leading-relaxed shadow-inner"
+              {/* Microsoft Word / Google Docs Style WYSIWYG Report Editor */}
+              <div className="border border-slate-300 rounded-2xl overflow-hidden shadow-xs flex flex-col min-h-[620px] max-h-[820px]">
+                <WordStyleReportEditor
+                  html={editorContent}
+                  onChange={handleEditorChange}
+                  documentFontSize={editorFontSize}
+                  onDocumentFontSizeChange={setEditorFontSize}
+                  documentLineHeight={editorLineHeight}
+                  onDocumentLineHeightChange={setEditorLineHeight}
+                  patientPreview={(() => {
+                    const dt = activeOrder?.createdAt ? new Date(activeOrder.createdAt) : new Date();
+                    const dd = String(dt.getDate()).padStart(2, '0');
+                    const mm = String(dt.getMonth() + 1).padStart(2, '0');
+                    const yyyy = dt.getFullYear();
+                    const gInit = (activeOrder.patient.gender || '').trim().toUpperCase().startsWith('F')
+                      ? 'F'
+                      : (activeOrder.patient.gender || '').trim().toUpperCase().startsWith('M')
+                        ? 'M'
+                        : activeOrder.patient.gender || '';
+                    return {
+                      patientName: activeOrder.patient.name,
+                      ageSex: `${activeOrder.patient.age} Y/${gInit}`,
+                      referredBy: activeOrder.referringDoctorName || 'Self',
+                      dateStr: `${dd}/${mm}/${yyyy}`,
+                      doctorName: selectedDoctorName,
+                      doctorQualification: selectedDoctorSpecialty,
+                      doctorRegNo: selectedDoctorRegNo ? `Reg. No. ${selectedDoctorRegNo}` : undefined,
+                    };
+                  })()}
                 />
               </div>
 
@@ -1567,9 +1013,9 @@ export const DoctorWorkstation: React.FC = () => {
                     onClick={() => {
                       const rep = reports.find(r => r.orderId === selectedOrderId && r.testId === selectedTestId);
                       const docStaff = staff.find(s => s.name === selectedDoctorName || s.role === 'Radiologist' || s.role === 'Pathologist');
-                      if (rep) setPreviewReport({ ...rep, fontSize: rep.fontSize || editorFontSize });
-                      else {
-                        setPreviewReport({
+                      const liveHtml = editorContentRef.current || editorContent;
+                      setPreviewReport({
+                        ...(rep || {
                           id: `PREVIEW-${Date.now().toString().slice(-4)}`,
                           orderId: selectedOrderId,
                           testId: selectedTestId,
@@ -1579,19 +1025,20 @@ export const DoctorWorkstation: React.FC = () => {
                           patientAge: activeOrder.patient.age,
                           patientGender: activeOrder.patient.gender,
                           category: activeTest?.category || 'Radiology',
-                          findingsHtml: editorRef.current ? editorRef.current.innerHTML : (editorContentRef.current || editorContent),
-                          impression,
-                          recommendations,
-                          doctorName: selectedDoctorName,
-                          doctorSpecialty: selectedDoctorSpecialty,
-                          doctorRegistrationNo: docStaff?.registrationNo || selectedDoctorRegNo,
-                          doctorSignatureUrl: docStaff?.signatureUrl,
-                          doctorSealUrl: docStaff?.sealUrl,
                           status: 'DRAFT',
                           attachments: [],
-                          fontSize: editorFontSize
-                        });
-                      }
+                        }),
+                        findingsHtml: liveHtml,
+                        impression,
+                        recommendations,
+                        doctorName: selectedDoctorName,
+                        doctorSpecialty: selectedDoctorSpecialty,
+                        doctorRegistrationNo: docStaff?.registrationNo || selectedDoctorRegNo,
+                        doctorSignatureUrl: docStaff?.signatureUrl,
+                        doctorSealUrl: docStaff?.sealUrl,
+                        fontSize: editorFontSize,
+                        lineHeight: editorLineHeight
+                      });
                     }}
                     className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-sky-50 hover:bg-sky-100 text-sky-800 font-bold rounded-xl text-xs transition-colors cursor-pointer"
                   >
@@ -1639,7 +1086,11 @@ export const DoctorWorkstation: React.FC = () => {
           patientName={activeOrder?.patient.name}
           testName={activeTest?.name}
           onInsertToReport={data => {
-            setEditorContent(prev => data.findingsHtml + (prev ? `<br/>${prev}` : ''));
+            setEditorContent(prev => {
+              const next = data.findingsHtml + (prev ? `<br/>${prev}` : '');
+              editorContentRef.current = next;
+              return next;
+            });
             if (data.impression) {
               setImpression(prev => prev ? `${data.impression}\n\n${prev}` : data.impression!);
             }

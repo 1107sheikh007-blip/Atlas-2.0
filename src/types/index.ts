@@ -286,6 +286,7 @@ export interface DiagnosticReport {
   }>;
   analyzerGenerated?: boolean;
   fontSize?: number;
+  lineHeight?: number;
   isDeleted?: boolean;
   deletionPendingApproval?: boolean;
   deletedByStaffName?: string;

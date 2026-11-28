@@ -132,37 +132,122 @@
   }
 }
 
-/* Rich Clinical Report Editor Styling */
+/* Microsoft Word / Google Docs Clinical Report Editor Styling */
 .ProseMirror {
   outline: none;
   min-height: 280px;
+  font-family: 'Times New Roman', Georgia, Times, serif;
+  color: #000000;
 }
-.ProseMirror p {
-  margin-bottom: 0.75rem;
-  line-height: 1.6;
+.ProseMirror p,
+.atlas-prosemirror-sheet p {
+  margin: 0 0 2px 0;
+  line-height: var(--atlas-doc-line-height, 1.2);
 }
-.ProseMirror h1, .ProseMirror h2, .ProseMirror h3, .ProseMirror h4 {
+.ProseMirror p:empty,
+.ProseMirror p:has(> br:only-child),
+.atlas-prosemirror-sheet p:empty,
+.atlas-prosemirror-sheet p:has(> br:only-child) {
+  height: 7px;
+  min-height: 7px;
+  line-height: 7px;
+  margin: 0;
+}
+.ProseMirror h1,
+.ProseMirror h2,
+.ProseMirror h3,
+.atlas-prosemirror-sheet h1,
+.atlas-prosemirror-sheet h2,
+.atlas-prosemirror-sheet h3 {
   font-weight: 700;
-  color: #0f172a;
-  margin-top: 1rem;
-  margin-bottom: 0.5rem;
+  color: #000000;
+  margin: 6px 0 6px 0;
+  font-size: 1.07em;
+  line-height: 1.25;
 }
-.ProseMirror table {
+.ProseMirror h4,
+.atlas-prosemirror-sheet h4 {
+  font-weight: 700;
+  color: #000000;
+  margin: 5px 0 3px 0;
+  font-size: 1em;
+}
+.ProseMirror ul,
+.ProseMirror ol,
+.atlas-prosemirror-sheet ul,
+.atlas-prosemirror-sheet ol {
+  margin: 2px 0 4px 0;
+  padding-left: 20px;
+}
+.ProseMirror ul,
+.atlas-prosemirror-sheet ul {
+  list-style-type: disc;
+}
+.ProseMirror ol,
+.atlas-prosemirror-sheet ol {
+  list-style-type: decimal;
+}
+.ProseMirror li,
+.atlas-prosemirror-sheet li {
+  margin-bottom: 1.5px;
+  line-height: var(--atlas-doc-line-height, 1.2);
+}
+.ProseMirror table,
+.atlas-prosemirror-sheet table {
   border-collapse: collapse;
-  margin: 1rem 0;
+  margin: 4px 0 6px 0;
   width: 100%;
-  table-layout: fixed;
+  font-size: 0.95em;
 }
-.ProseMirror td, .ProseMirror th {
-  border: 1px solid #cbd5e1;
-  padding: 8px 12px;
+.ProseMirror td,
+.ProseMirror th,
+.atlas-prosemirror-sheet td,
+.atlas-prosemirror-sheet th {
+  border: 1px solid #000000;
+  padding: 3px 6px;
   vertical-align: top;
+  position: relative;
 }
-.ProseMirror th {
-  background-color: #f0f9ff;
-  color: #0369a1;
+.ProseMirror td p,
+.ProseMirror th p,
+.atlas-prosemirror-sheet td p,
+.atlas-prosemirror-sheet th p {
+  margin: 0;
+  line-height: 1.15;
+}
+.ProseMirror th,
+.atlas-prosemirror-sheet th {
+  background-color: #f8fafc;
+  color: #000000;
   font-weight: 700;
-  text-align: left;
+}
+.ProseMirror table[data-borderless="true"] td,
+.ProseMirror table[data-borderless="true"] th,
+.atlas-prosemirror-sheet table[data-borderless="true"] td,
+.atlas-prosemirror-sheet table[data-borderless="true"] th {
+  border: 1px dashed #e2e8f0;
+  background-color: transparent;
+  padding: 1px 8px 1px 0;
+}
+.ProseMirror .selectedCell::after,
+.atlas-prosemirror-sheet .selectedCell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(14, 165, 233, 0.14);
+  pointer-events: none;
+}
+
+/* Keep A4 stationery canvas paper white & crisp black ink even in dark theme */
+html.dark #printable-report,
+html.dark .atlas-doc-page-body,
+html.dark .atlas-prosemirror-sheet {
+  background-color: #ffffff !important;
+  color: #000000 !important;
+}
+html.dark #printable-report *,
+html.dark .atlas-prosemirror-sheet * {
+  color: inherit;
 }
 
 /* ============================================================

@@ -281,330 +281,6 @@ export const CLINICAL_TEMPLATES: ClinicalTemplate[] = [
     `,
     defaultImpression: 'Hepatic enzymes and synthetic liver functions are within normal physiological range.',
     defaultRecommendations: 'Correlate clinically.'
-  }
-,
-  {
-    id: 'tpl-ap-obs-anomaly-scan',
-    name: 'OBSTETRIC ANOMALY SCAN (LEVEL II / TARGET SCAN)',
-    category: 'Radiology',
-    department: 'Obstetric Ultrasound',
-    htmlContent: `
-      <h3>OBSTETRIC ANOMALY SCAN</h3>
-      <p><strong>Clinical LMP:</strong> &nbsp;&nbsp;&nbsp;&nbsp; <strong>Avg. Gestation:</strong> &nbsp;&nbsp; Wks &nbsp;&nbsp; Days &nbsp;&nbsp;&nbsp;&nbsp; <strong>Clinical EDD:</strong></p>
-      <p>Single live intrauterine fetus seen with Changing presentation at the time of scanning.</p>
-      <p>Fetal cardiac activity is regular (FHR = … bpm). Fetal movements are normal.</p>
-      <p>Placenta is …… with grade “ ” maturity. Liquor is adequate.</p>
-      <p><strong>The fetal growth parameters are as follow :</strong></p>
-      <table style="width: 100%; border-collapse: collapse; margin-top: 8px; margin-bottom: 12px; border: 1px solid #000;">
-        <thead>
-          <tr style="background-color: #f1f5f9; border-bottom: 1px solid #000;">
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: left; font-weight: bold;">Parameters</th>
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: left; font-weight: bold;">Value (cm)</th>
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: left; font-weight: bold;">Weeks</th>
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: left; font-weight: bold;">Days</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Bi-parietal Diameter (BPD)</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Head Circumference (HC)</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Abdominal Circumference (AC)</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Femoral Length (FL)</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Tibial Length</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Humerus Length</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Ulnar Length</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Outer Orbital Distance (OOD)</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Transverse Cerebellar Distance (TCD)</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp;</td></tr>
-        </tbody>
-      </table>
-      <p><strong>Average gestation by USG:</strong> &nbsp;&nbsp;&nbsp; wks &nbsp;&nbsp; days &plusmn; 1 wk<br/>
-      <strong>EDD [USG]:</strong> &nbsp;&nbsp;&nbsp;&nbsp; <strong>Fetal weight:</strong> &nbsp;&nbsp;&nbsp; grams &plusmn; 10%</p>
-      <h4>FETAL MORPHOLOGY:</h4>
-      <ul>
-        <li><strong>FETAL CNS:</strong> Fetal skull bones are normal. Midline echo is seen. Cavum Septum pellucidum (CSP) is visualized. The atriums of the lateral ventricles are normal (&lt;10mm). Cisterna magna is normal (2-11mm).</li>
-        <li><strong>FETAL SPINE:</strong> Fetal spine appears grossly normal. Curvatures appear normal. Intact skin cover over the vertebrae is seen.</li>
-        <li><strong>FETAL FACE:</strong> Facial profile appears normal. Nasal bone seen. Visualized orbits, lips and mandible appear normal.</li>
-        <li><strong>FETAL THORAX:</strong> Cardiac four chambers visualized. Cardiac apex to the left. Outflow tracts (LVOT and RVOT) appear normal. Lungs echogenic and normal.</li>
-        <li><strong>FETAL ABDOMEN:</strong> Stomach bubble visualized on left. Both kidneys visualized and normal. Urinary bladder seen. Anterior abdominal wall intact.</li>
-        <li><strong>FETAL EXTREMITIES:</strong> All 4 limbs seen to visible extent. Length of long bones corresponds to GA.</li>
-        <li><strong>UMBILICAL CORD:</strong> Three vessels seen with normal insertion and vascularity.</li>
-      </ul>
-      <p style="font-size: 0.9em; margin-top: 14px; color: #333;">(It must be noted that detailed fetal anatomy may not always be visible due to technical difficulties related to fetal position, amniotic fluid volume, fetal movement and abdominal wall thickness. Therefore, all fetal anomalies may not necessarily be detected at every examination).</p>
-      <p style="font-size: 0.9em; font-weight: bold; color: #111;">I, Dr. SHRUTI KUCHARIYA declare that while conducting USG on MRS. I have neither detected nor disclosed the sex of her fetus to anybody in any manner.</p>
-    `,
-    defaultImpression: 'Single live intrauterine fetus of estimated gestational age corresponding to clinical dates. No gross congenital malformation detected at current scan.',
-    defaultRecommendations: 'Clinical correlation and follow-up.'
-  },
-  {
-    id: "tpl-color-doppler-lower-limb-venous-system-4",
-    name: "COLOR DOPPLER LOWER LIMB VENOUS SYSTEM (4)",
-    category: "Radiology",
-    department: "Color Doppler",
-    htmlContent: "<h3>COLOR SPECTRAL DOPPLER RIGHT  LOWER LIMB VENOUS SYSTEM</h3>\n<ul>\n  <li>B - Mode & colour doppler study of venous system of lower limb performed with high frequency (7 to 11 MHz) linear probe.</li>\n  <li>Right CFV, SFV, DFV, Popliteal, ATV, PTV, Peroneal were assessed.</li>\n  <li>All these vessels shows normal flow on color doppler and are normally compressible.</li>\n  <li>Right GSV appear normal in course and caliber. Right SFJ is competent.</li>\n  <li>Right SSV appears normal in course and caliber. Right SPJ is competent normal.</li>\n</ul>",
-    defaultImpression: "Normal right lower limb venous doppler study .",
-    defaultRecommendations: ".- clinical correlation and further evaluation suggested.. DR"
-  },
-  {
-    id: "tpl-echo-normal-formate-dr-arpit-sir",
-    name: "ECHO NORMAL FORMATE DR ARPIT SIR",
-    category: "Cardiology",
-    department: "2D Echocardiography",
-    htmlContent: "<h3>ECHOCARDIOGRAPHY REPORT</h3>\n<ul>\n</ul>",
-    defaultImpression: "Concentric Mild LVH Grade I LV Diastolic Dysfunction. NORMAL SIZED CARDIAC CHAMBER. NO LV RWMA AT REST. LVEF: 61 % NORMAL CARDIAC VALVES NO E/O PAH 2D ECHOCARDIOGRAPHY STUDY: Mitral valve normal, No evidence of mitral valve prolapse / SAM. Aortic valve has three cusps and are not thickened and closure line is central. The opening of aortic valve is not restricted. Movement of septum, anterior, posterior, inferior wall is normal. Global LVEF: 61 % Aorta and pulmonary arteries are normal Intertrial and interventricular septum are intact. Right ventricle systolic function is normal. MODE MEASUREMENTS : VALUES NORMAL RANGE Left atrium (ed) 2.1 2-4     cms Aorta  Root Diameter (ed) 2.2 2-4        cm LV Dimension Diastole Systole 4.4 3.0 3.5 \u2013 5.6 cms 2.4 cms LV Posterior Wall Diastole Systole 1.2 2.0 0.6 \u2013 1.2 cms 0.9-1.6 cms IVS                 Diastole Systole 1.3 1.7 0.6  - 1.2  cms 0.9 \u2013 1.6 cms Ejection Fraction 61  % 50 \u2013 80    %",
-    defaultRecommendations: "Clinical correlation and follow-up recommended."
-  },
-  {
-    id: "tpl-pseudo-gynecomastia",
-    name: "PSEUDO GYNECOMASTIA",
-    category: "Radiology",
-    department: "Sonography / USG",
-    htmlContent: "<h3>SONOGRAPHY \u2013 LOCAL REGION</h3>\n<ul>\n  <li>No focal lesion seen in bilateral anterior chest wall region.</li>\n  <li>Bilateral retroareolar region appears normal, however uniformly mildly thickened fatty plane noted likely pseudo gynecomastia.</li>\n  <li>No e/o any subareolar hypoechoic nodule, disc or fan shaped glandular tissue noted.</li>\n  <li>No e/o any fibrofatty or glandular proliferation noted.</li>\n  <li>No evidence of solid / cystic lesion noted.</li>\n  <li>No evidence of any collection/abscess noted.</li>\n  <li>No evidence of any inflammation & soft tissue thickening.</li>\n</ul>",
-    defaultImpression: "No significant abnormality detected on current sonographic examination.",
-    defaultRecommendations: "ice - Clinical correlation and further evaluation suggested."
-  },
-  {
-    id: "tpl-right-upper-limb-arterial-system",
-    name: "RIGHT UPPER LIMB ARTERIAL SYSTEM.",
-    category: "Radiology",
-    department: "Sonography / USG",
-    htmlContent: "<h3>B - MODE & COLOUR DOPPLER STUDY OF ARTERIAL SYSTEM OF RIGHT UPPER LIMB PERFORMED WITH HIGH FREQUENCY (7 TO 11 MHZ) LINEAR PROBE.</h3>\n<ul>\n  <li>Findings:-</li>\n  <li>Right subclavian, axillary, brachial, radial and ulnar artery shows normal colour flow, spectrum and velocity.</li>\n  <li>No evidence of thrombus noted.</li>\n</ul>",
-    defaultImpression: "Normal right\u00a0upper limb arterial doppler study.",
-    defaultRecommendations: "Clinical correlation and further evaluation. DR"
-  },
-  {
-    id: "tpl-transcranial",
-    name: "TRANSCRANIAL",
-    category: "Radiology",
-    department: "Sonography / USG",
-    htmlContent: "<h3>TRANSCRANIAL USG</h3>\n<ul>\n  <li>Cerebral hemispheres are symmetrical with normal echotexture.</li>\n  <li>No germinal matrix / intraventricular hemorrhage seen.</li>\n  <li>Ventricular system normal in size and configuration.</li>\n  <li>Periventricular white matter appears normal.</li>\n  <li>Midline structures are central.</li>\n  <li>Posterior fossa structures are normal.</li>\n  <li>No extra axial colletion.</li>\n</ul>",
-    defaultImpression: "No remarkable abnormalities.",
-    defaultRecommendations: "ice -\u00a0\u00a0\u00a0 Clinical correlation."
-  },
-  {
-    id: 'tpl-twing-obst-growth-scan',
-    name: 'TWIN OBSTETRIC GROWTH SCAN',
-    category: 'Radiology',
-    department: 'Obstetric Ultrasound',
-    htmlContent: `
-      <h3>TWIN OBSTETRIC SONOGRAPHY</h3>
-      <p><strong>LMP:</strong> 30/01/2026 &nbsp;&nbsp;&nbsp;&nbsp; <strong>GA BY LMP:</strong> 31 weeks 6 days &nbsp;&nbsp;&nbsp;&nbsp; <strong>EDD BY LMP:</strong> 06/11/2026</p>
-      <p>Gravid uterus reveals twin live fetuses (monochorionic diamniotic).</p>
-      <h4>FETUS – A (Towards Maternal Right)</h4>
-      <p>Presentation: Transverse lie. Fetal cardiac activity regular (FHR: 137 BPM). Spontaneous fetal movements seen.</p>
-      <table style="width: 100%; border-collapse: collapse; margin-top: 8px; margin-bottom: 12px; border: 1px solid #000;">
-        <tbody>
-          <tr><td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold; width: 25%;">BPD</td><td style="border: 1px solid #000; padding: 6px 12px; width: 25%;">7.9 cm</td><td style="border: 1px solid #000; padding: 6px 12px; width: 25%;">32 wks</td><td style="border: 1px solid #000; padding: 6px 12px; width: 25%;">0 days</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold;">HC</td><td style="border: 1px solid #000; padding: 6px 12px;">29.2 cm</td><td style="border: 1px solid #000; padding: 6px 12px;">32 wks</td><td style="border: 1px solid #000; padding: 6px 12px;">2 days</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold;">AC</td><td style="border: 1px solid #000; padding: 6px 12px;">27.1 cm</td><td style="border: 1px solid #000; padding: 6px 12px;">31 wks</td><td style="border: 1px solid #000; padding: 6px 12px;">2 days</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold;">FL</td><td style="border: 1px solid #000; padding: 6px 12px;">6.1 cm</td><td style="border: 1px solid #000; padding: 6px 12px;">31 wks</td><td style="border: 1px solid #000; padding: 6px 12px;">5 days</td></tr>
-        </tbody>
-      </table>
-      <p><strong>MGA Fetus A:</strong> 31 wks 6 day &nbsp;&nbsp;&nbsp;&nbsp; <strong>Estimated Fetal Weight:</strong> 1789 gm (±10%)</p>
-      <h4>FETUS – B (Towards Maternal Left)</h4>
-      <p>Presentation: Cephalic lie. Fetal cardiac activity regular (FHR: 136 BPM). Spontaneous fetal movements seen.</p>
-      <table style="width: 100%; border-collapse: collapse; margin-top: 8px; margin-bottom: 12px; border: 1px solid #000;">
-        <tbody>
-          <tr><td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold; width: 25%;">BPD</td><td style="border: 1px solid #000; padding: 6px 12px; width: 25%;">8.0 cm</td><td style="border: 1px solid #000; padding: 6px 12px; width: 25%;">32 wks</td><td style="border: 1px solid #000; padding: 6px 12px; width: 25%;">1 days</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold;">HC</td><td style="border: 1px solid #000; padding: 6px 12px;">28.9 cm</td><td style="border: 1px solid #000; padding: 6px 12px;">31 wks</td><td style="border: 1px solid #000; padding: 6px 12px;">6 days</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold;">AC</td><td style="border: 1px solid #000; padding: 6px 12px;">27.2 cm</td><td style="border: 1px solid #000; padding: 6px 12px;">31 wks</td><td style="border: 1px solid #000; padding: 6px 12px;">2 days</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold;">FL</td><td style="border: 1px solid #000; padding: 6px 12px;">6.1 cm</td><td style="border: 1px solid #000; padding: 6px 12px;">31 wks</td><td style="border: 1px solid #000; padding: 6px 12px;">5 days</td></tr>
-        </tbody>
-      </table>
-      <p><strong>MGA Fetus B:</strong> 31 wks 6 day &nbsp;&nbsp;&nbsp;&nbsp; <strong>Estimated Fetal Weight:</strong> 1796 gm (±10%)</p>
-      <p>Placenta is anterior more towards right, grade II maturity, well away from os. Internal os is closed. Liquor is adequate in both sacs.</p>
-      <p style="font-size: 0.9em; margin-top: 14px; color: #333;">(It must be noted that detailed fetal anatomy may not always be visible due to technical difficulties related to fetal position, amniotic fluid volume, fetal movement and abdominal wall thickness. Therefore, all fetal anomalies may not necessarily be detected at every examination).</p>
-      <p style="font-size: 0.9em; font-weight: bold; color: #111;">I, Dr. SHRUTI KUCHARIYA declare that while conducting USG on MRS. I have neither detected nor disclosed the sex of her fetus to anybody in any manner.</p>
-    `,
-    defaultImpression: 'Twin live monochorionic diamniotic intrauterine fetuses of average gestational age 31-32 weeks with adequate growth concordance.',
-    defaultRecommendations: 'Follow-up scan after 2-3 weeks for interval growth monitoring.'
-  },
-  {
-    id: 'tpl-twins-obst-doppler',
-    name: 'TWIN OBSTETRICS COLOR DOPPLER',
-    category: 'Radiology',
-    department: 'Obstetric Ultrasound',
-    htmlContent: `
-      <h3>TWIN OBSTETRICS COLOR DOPPLER</h3>
-      <p><strong>LMP:</strong> 10/12/2023 &nbsp;&nbsp;&nbsp;&nbsp; <strong>GA BY LMP:</strong> 35 weeks 5 days &nbsp;&nbsp;&nbsp;&nbsp; <strong>EDD BY LMP:</strong> 15/09/2024</p>
-      <p>Gravid uterus reveals twin live fetuses with Fetus A in cephalic presentation and Fetus B in transverse lie:</p>
-      <h4>FETUS – A (Maternal Left)</h4>
-      <table style="width: 100%; border-collapse: collapse; margin-top: 8px; margin-bottom: 12px; border: 1px solid #000;">
-        <tbody>
-          <tr><td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold; width: 25%;">BPD</td><td style="border: 1px solid #000; padding: 6px 12px; width: 25%;">8.9 cm</td><td style="border: 1px solid #000; padding: 6px 12px; width: 25%;">36 wks</td><td style="border: 1px solid #000; padding: 6px 12px; width: 25%;">0 days</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold;">HC</td><td style="border: 1px solid #000; padding: 6px 12px;">32.1 cm</td><td style="border: 1px solid #000; padding: 6px 12px;">36 wks</td><td style="border: 1px solid #000; padding: 6px 12px;">2 days</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold;">AC</td><td style="border: 1px solid #000; padding: 6px 12px;">30.3 cm</td><td style="border: 1px solid #000; padding: 6px 12px;">34 wks</td><td style="border: 1px solid #000; padding: 6px 12px;">2 days</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold;">FL</td><td style="border: 1px solid #000; padding: 6px 12px;">6.9 cm</td><td style="border: 1px solid #000; padding: 6px 12px;">35 wks</td><td style="border: 1px solid #000; padding: 6px 12px;">3 days</td></tr>
-        </tbody>
-      </table>
-      <p><strong>MGA Fetus A:</strong> 35 wks 4 day &nbsp;&nbsp;&nbsp;&nbsp; <strong>FHR:</strong> 154 BPM &nbsp;&nbsp;&nbsp;&nbsp; <strong>AFI:</strong> 6-7 cm &nbsp;&nbsp;&nbsp;&nbsp; <strong>EFW:</strong> 2390 gm (±10%)</p>
-      <h4>FETUS – B (Maternal Right)</h4>
-      <table style="width: 100%; border-collapse: collapse; margin-top: 8px; margin-bottom: 12px; border: 1px solid #000;">
-        <tbody>
-          <tr><td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold; width: 25%;">BPD</td><td style="border: 1px solid #000; padding: 6px 12px; width: 25%;">8.5 cm</td><td style="border: 1px solid #000; padding: 6px 12px; width: 25%;">34 wks</td><td style="border: 1px solid #000; padding: 6px 12px; width: 25%;">2 days</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold;">HC</td><td style="border: 1px solid #000; padding: 6px 12px;">31.4 cm</td><td style="border: 1px solid #000; padding: 6px 12px;">35 wks</td><td style="border: 1px solid #000; padding: 6px 12px;">0 days</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold;">AC</td><td style="border: 1px solid #000; padding: 6px 12px;">29.4 cm</td><td style="border: 1px solid #000; padding: 6px 12px;">33 wks</td><td style="border: 1px solid #000; padding: 6px 12px;">2 days</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold;">FL</td><td style="border: 1px solid #000; padding: 6px 12px;">6.6 cm</td><td style="border: 1px solid #000; padding: 6px 12px;">34 wks</td><td style="border: 1px solid #000; padding: 6px 12px;">0 days</td></tr>
-        </tbody>
-      </table>
-      <p><strong>MGA Fetus B:</strong> 34 wks 0 day &nbsp;&nbsp;&nbsp;&nbsp; <strong>FHR:</strong> 142 BPM &nbsp;&nbsp;&nbsp;&nbsp; <strong>AFI:</strong> 6-7 cm &nbsp;&nbsp;&nbsp;&nbsp; <strong>EFW:</strong> 2150 gm (±10%)</p>
-      <h4>TWIN COLOR DOPPLER INDICES</h4>
-      <table style="width: 100%; border-collapse: collapse; margin-top: 8px; margin-bottom: 12px; border: 1px solid #000;">
-        <thead>
-          <tr style="background-color: #f1f5f9; border-bottom: 1px solid #000;">
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: left; font-weight: bold;">Vessel / Parameter</th>
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: center; font-weight: bold;">Fetus A (PI / RI)</th>
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: center; font-weight: bold;">Fetus B (PI / RI)</th>
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: center; font-weight: bold;">Remarks</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Umbilical Artery</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.82 / 0.52</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.85 / 0.54</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">Normal forward diastolic flow</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Middle Cerebral Artery (MCA)</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">1.58 / 0.78</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">1.62 / 0.80</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">Normal resistance, no sparing</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Ductus Venosus / CPR</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">Positive a-wave / 1.9</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">Positive a-wave / 1.9</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">Normal hemodynamic status</td></tr>
-        </tbody>
-      </table>
-      <p style="font-size: 0.9em; margin-top: 14px; color: #333;">(It must be noted that detailed fetal anatomy may not always be visible due to technical difficulties related to fetal position, amniotic fluid volume, fetal movement and abdominal wall thickness. Therefore, all fetal anomalies may not necessarily be detected at every examination).</p>
-      <p style="font-size: 0.9em; font-weight: bold; color: #111;">I, Dr. SHRUTI KUCHARIYA declare that while conducting USG on MRS. I have neither detected nor disclosed the sex of her fetus to anybody in any manner.</p>
-    `,
-    defaultImpression: 'Twin live intrauterine fetuses of average gestational age 34-36 weeks with normal biophysical profile and normal Doppler waveform indices in both fetuses.',
-    defaultRecommendations: 'Close clinical monitoring and antenatal follow-up.'
-  },
-  {
-    id: 'tpl-usg-obst-growth-scan',
-    name: 'OBSTETRIC SONOGRAPHY (USG OBST GROWTH SCAN)',
-    category: 'Radiology',
-    department: 'Obstetric Ultrasound',
-    htmlContent: `
-      <h3>OBSTETRIC SONOGRAPHY</h3>
-      <p><strong>LMP –</strong> 27/05/2026 &nbsp;&nbsp;&nbsp;&nbsp; <strong>GA:-</strong> 25 wks 0 days &nbsp;&nbsp;&nbsp;&nbsp; <strong>EDD BY LMP –</strong> 03/03/2027</p>
-      <p>This examination shows a single live intra uterine fetus in breech presentation at the time of scanning.</p>
-      <p>The placenta is posterior in position, grade I maturation with completely covering the internal os of cervix s/o placenta previa at present scan.</p>
-      <p>Cervical length is normal.</p>
-      <p>Amount of liquor is adequate for gestational age.</p>
-      <p>Fetal cardiac activity is regular and normal. Spontaneous Fetal Movements are well appreciated.<br/>
-      <strong>FHR –</strong> 144 BPM.</p>
-      <p><strong>The fetal growth parameters are as follows :</strong></p>
-      <table style="width: 100%; border-collapse: collapse; margin-top: 8px; margin-bottom: 12px; border: 1px solid #000;">
-        <tbody>
-          <tr>
-            <td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold; width: 25%;">BPD</td>
-            <td style="border: 1px solid #000; padding: 6px 12px; width: 25%;">6.0 cm</td>
-            <td style="border: 1px solid #000; padding: 6px 12px; width: 25%;">24 wks</td>
-            <td style="border: 1px solid #000; padding: 6px 12px; width: 25%;">5 days</td>
-          </tr>
-          <tr>
-            <td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold;">HC</td>
-            <td style="border: 1px solid #000; padding: 6px 12px;">22.7 cm</td>
-            <td style="border: 1px solid #000; padding: 6px 12px;">24 wks</td>
-            <td style="border: 1px solid #000; padding: 6px 12px;">6 days</td>
-          </tr>
-          <tr>
-            <td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold;">AC</td>
-            <td style="border: 1px solid #000; padding: 6px 12px;">20.0 cm</td>
-            <td style="border: 1px solid #000; padding: 6px 12px;">24 wks</td>
-            <td style="border: 1px solid #000; padding: 6px 12px;">5 days</td>
-          </tr>
-          <tr>
-            <td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold;">FL</td>
-            <td style="border: 1px solid #000; padding: 6px 12px;">4.5 cm</td>
-            <td style="border: 1px solid #000; padding: 6px 12px;">25 wks</td>
-            <td style="border: 1px solid #000; padding: 6px 12px;">1 days</td>
-          </tr>
-        </tbody>
-      </table>
-      <p><strong>MGA :</strong> 24 wks 6 day.<br/>
-      <strong>Estimated fetal weight is</strong> 744 gm&plusmn; 109 gms .<br/>
-      <strong>EDD BY USG:-</strong> 04/03/2027</p>
-      <p><strong>Advice follow up.</strong><br/>
-      <strong>This is not anomaly scan.</strong></p>
-      <p style="font-size: 0.9em; margin-top: 14px; color: #333;">(It must be noted that detailed fetal anatomy may not always be visible due to technical difficulties related to fetal position, amniotic fluid volume, fetal movement and abdominal wall thickness. Therefore, all fetal anomalies may not necessarily be detected at every examination).</p>
-      <p style="font-size: 0.9em; font-weight: bold; color: #111;">I, Dr. SHRUTI KUCHARIYA declare that while conducting USG on MRS. I have neither detected nor disclosed the sex of her fetus to anybody in any manner.</p>
-    `,
-    defaultImpression: 'Single live intrauterine fetus of estimated gestational age of 24 wks 6 days ± 1 wks.',
-    defaultRecommendations: 'Advice follow up. This is not anomaly scan.'
-  },
-  {
-    id: "tpl-usg-breast-memography",
-    name: "USG BREAST (MEMOGRAPHY)",
-    category: "Radiology",
-    department: "Mammography",
-    htmlContent: "<h3>USG BILATERAL BREAST</h3>\n<ul>\n  <li>Bilateral breast parenchyma show normal fibrofatty and glandular tissue.</li>\n  <li>No focal lesion seen in bilateral breast.</li>\n  <li>Bilateral retroareolar region appears normal.</li>\n  <li>Both axillary regions are unremarkable.</li>\n</ul>",
-    defaultImpression: "No significant abnormality detected on current sonographic examination.",
-    defaultRecommendations: "\u2013 Kindly correlate clinically."
-  },
-  {
-    id: 'tpl-usg-carotid-doppler',
-    name: 'CAROTID COLOR DOPPLER STUDY',
-    category: 'Radiology',
-    department: 'Vascular Doppler',
-    htmlContent: `
-      <h3>CAROTID COLOR DOPPLER STUDY</h3>
-      <p>High-resolution real-time B-mode and colour spectral Doppler examination of bilateral carotid arterial system was performed:</p>
-      <table style="width: 100%; border-collapse: collapse; margin-top: 8px; margin-bottom: 12px; border: 1px solid #000;">
-        <thead>
-          <tr style="background-color: #f1f5f9; border-bottom: 1px solid #000;">
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: left; font-weight: bold;">Parameter</th>
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: center; font-weight: bold;">RIGHT CAROTID</th>
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: center; font-weight: bold;">LEFT CAROTID</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">CIMT (Intima-Media Thickness)</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.6 mm</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.6 mm</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">CCA-PSV (Common Carotid Artery)</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">75 cm/sec</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">78 cm/sec</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">ICA-PSV (Internal Carotid Artery)</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">68 cm/sec</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">72 cm/sec</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">ECA-PSV (External Carotid Artery)</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">85 cm/sec</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">82 cm/sec</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">ICA-EDV (End Diastolic Velocity)</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">25 cm/sec</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">26 cm/sec</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">ICA / CCA PSV Ratio</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.90</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.92</td></tr>
-        </tbody>
-      </table>
-      <p>Bilateral common carotid arteries, carotid bulbs, external and internal carotid arteries reveal normal caliber and course. No evidence of significant atherosclerotic plaque or hemodynamic stenosis seen. Bilateral vertebral arteries demonstrate normal antegrade flow with normal spectral waveforms.</p>
-    `,
-    defaultImpression: 'Normal bilateral carotid and vertebral Doppler study. No evidence of significant stenosis or hemodynamically significant plaque.',
-    defaultRecommendations: 'Clinical correlation suggested.'
-  },
-  {
-    id: "tpl-usg-color-doppler-lower-limb-venous-system",
-    name: "USG COLOR DOPPLER LOWER LIMB VENOUS SYSTEM",
-    category: "Radiology",
-    department: "Color Doppler",
-    htmlContent: "<h3>COLOR SPECTRAL DOPPLER BILATERAL LOWER LIMB VENOUS SYSTEM</h3>\n<ul>\n  <li>B - Mode & colour doppler study of venous system of lower limb performed with high frequency (7 to 11 MHz) linear probe.</li>\n  <li>Bilateral CFV, SFV, DFV, Popliteal, ATV, PTV, Peroneal were assessed.</li>\n  <li>All these vessels shows normal flow on color doppler and are normally compressible.</li>\n  <li>Bilateral GSV appear normal in course and caliber. Bilateral SFJ is competent.</li>\n  <li>Bilateral SSV appears normal in course and caliber. Bilateral SPJ is competent normal.</li>\n</ul>",
-    defaultImpression: "Normal Bilateral lower limb venous doppler study .",
-    defaultRecommendations: ".- clinical correlation and further evaluation suggested.. DR"
-  },
-  {
-    id: "tpl-usg-early-obs-crl",
-    name: "USG EARLY OBS (CRL)",
-    category: "Radiology",
-    department: "Obstetric Ultrasound",
-    htmlContent: "<h3>EARLY OBSTETRIC SONOGRAPHY</h3>\n<ul>\n  <li>LMP:09/09/2023GA BY LMP : 12 wks 1 days</li>\n  <li>Uterus is gravid , shows single  intra uterine gestational sac with a live fetus.</li>\n  <li>CRL measures \u2013  5.1 cm corresponding to   11wks6  days of gestational age.</li>\n  <li>Fetal pole is  seen .</li>\n  <li>Fetal cardiac activity is seen. FHR:- 164  BPM.</li>\n  <li>Internal os of cervix is closed & cervical length appears normal</li>\n  <li>EDD BY USG:17/06/2024</li>\n  <li>IMPRESSTION:-</li>\n  <li>Single live intrauterine fetus of estimated gestational age of 11 wks 6 days  \u00b1 1 wks.</li>\n</ul>",
-    defaultImpression: "No significant abnormality detected on current sonographic examination.",
-    defaultRecommendations: "ice:  Target scan between 18 to 21 wks. This is not anomaly scan I, Dr. declare that while conducting  USG on Mrs , I have neither detected nor disclosed the sex of her fetus to anybody in any manner"
-  },
-  {
-    id: "tpl-usg-early-obst-g-sac",
-    name: "USG EARLY OBST (G SAC )",
-    category: "Radiology",
-    department: "Obstetric Ultrasound",
-    htmlContent: "<h3>EARLY OBSTETRIC SONOGRAPHY</h3>\n<ul>\n  <li>LMP: 12/12/2024GA BY LMP : 9 wks 0 days</li>\n  <li>Uterus is gravid, shows single intra uterine gestational sac.</li>\n  <li>G sac \u2013 9.6 cm corresponding to  5 wks 4 days of gestational age.</li>\n  <li>Fetal pole is not seen at present.</li>\n  <li>Internal os of cervix is closed & cervical length appears normal</li>\n  <li>IMPRESSTION:-</li>\n  <li>Single intrauterine G sac of estimated gestational age of 5 wks  4 days  \u00b1 1 wks.</li>\n</ul>",
-    defaultImpression: "No significant abnormality detected on current sonographic examination.",
-    defaultRecommendations: "ice:  Follow up after 2 weeks. This is not anomaly scan I, Dr. declare that while conducting USG on Mrs., I have neither detected nor disclosed the sex of her fetus to anybody in any manner"
-  },
-  {
-    id: "tpl-usg-early-obst-iugr-fetal-death",
-    name: "USG EARLY OBST IUGR (FETAL DEATH)",
-    category: "Radiology",
-    department: "Obstetric Ultrasound",
-    htmlContent: "<h3>EARLY OBSTETRIC SONOGRAPHY</h3>\n<ul>\n  <li>LMP:/12/2024                   EDD by LMP - 12 wks 3 days</li>\n  <li>Uterus is gravid, shows single intra uterine gestational sac with a fetus.</li>\n  <li>CRL measures \u2013 0.9 cm corresponding to 7 wks 0 days of gestational age.</li>\n  <li>Fetal pole is seen.</li>\n  <li>Fetal cardiac activity is not seen in the present scan (examined at two serial intervals of 20-25 minutes).</li>\n  <li>Internal os of cervix is closed & cervical length appears normal</li>\n</ul>",
-    defaultImpression: "Single intrauterine fetus of estimated gestational age of 7 wks 0 days \u00b1 1 wks with no evidence of cardiac activity in the present scan (examined at two serial intervals of 20-25 minutes) likely- intrauterine fetal death.",
-    defaultRecommendations: "ice:  Follow up I, Dr. declare that while conducting USG on Mrs., I have neither detected nor disclosed the sex of her fetus to anybody in any manner"
-  },
-  {
-    id: "tpl-usg-kub-male",
-    name: "USG KUB MALE",
-    category: "Radiology",
-    department: "Sonography / USG",
-    htmlContent: "<h3>SONOGRAPHY - KUB</h3>\n<ul>\n  <li>Both kidneys are normal in size, shape, outlines & echogenicity.</li>\n  <li>Mid cortical thickness and corticomedullary differentiation is normal.</li>\n  <li>Pelvicalyceal system is undilated on both side.</li>\n  <li>Both ureters are undilated.</li>\n  <li>Right kidney.-    cms.                Left kidney.-   cms</li>\n  <li>Urinary bladder is normal in shape & contours .Its wall is normal</li>\n  <li>Prostate is normal in size, shape and echotexture</li>\n  <li>Pre void- cc</li>\n  <li>Post void- cc</li>\n</ul>",
-    defaultImpression: "No significant abnormality seen.",
-    defaultRecommendations: "(ADV- clinical & pathological correlation.)"
   },
   {
     id: "tpl-usg-kub-female",
@@ -622,287 +298,1673 @@ export const CLINICAL_TEMPLATES: ClinicalTemplate[] = [
     defaultRecommendations: "Clinical correlation recommended."
   },
   {
+    id: "tpl-ap-obs-anomaly-scan",
+    name: "OBSTETRIC ANOMALY SCAN (LEVEL II / TARGET SCAN)",
+    category: "Radiology",
+    department: "Obstetric Ultrasound",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>OBSTETRIC ANOMALY SCAN</strong></u></h3>
+<p></p>
+<p>Clinical LMP:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Avg. Gestation: … Wks … Days&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Clinical EDD:</p>
+<p></p>
+<p>Single live intrauterine fetus seen with <strong>Changing presentation</strong> at the time of scanning.</p>
+<p>Fetal cardiac activity is regular <strong>( FHR =  bpm )</strong>. Fetal movements are normal.</p>
+<p><strong>Placenta is&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;with grade " " maturity. Liquor is adequate.</strong></p>
+<p></p>
+<p><strong><u>The fetal growth parameters are as follow&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;:</u></strong></p>
+<p></p>
+<table><tbody>
+<tr>
+<th><p>Parameters</p></th>
+<th><p>Value (cm)</p></th>
+<th><p>Weeks</p></th>
+<th><p>Days</p></th>
+</tr>
+<tr>
+<td><p>Bi-parietal Diameter:</p></td>
+<td><p>cm</p></td>
+<td><p></p></td>
+<td><p></p></td>
+</tr>
+<tr>
+<td><p>Head Circumference:</p></td>
+<td><p>cm</p></td>
+<td><p></p></td>
+<td><p></p></td>
+</tr>
+<tr>
+<td><p>Abdominal Circumference:</p></td>
+<td><p>cm</p></td>
+<td><p></p></td>
+<td><p></p></td>
+</tr>
+<tr>
+<td><p>Femoral Length:</p></td>
+<td><p>cm</p></td>
+<td><p></p></td>
+<td><p></p></td>
+</tr>
+<tr>
+<td><p>Tibial Length:</p></td>
+<td><p>cm</p></td>
+<td><p></p></td>
+<td><p></p></td>
+</tr>
+<tr>
+<td><p>Humerus Length:</p></td>
+<td><p>cm</p></td>
+<td><p></p></td>
+<td><p></p></td>
+</tr>
+<tr>
+<td><p>Ulnar Length:</p></td>
+<td><p>cm</p></td>
+<td><p></p></td>
+<td><p></p></td>
+</tr>
+<tr>
+<td><p>Outer Orbital Distance:</p></td>
+<td><p>cm</p></td>
+<td><p></p></td>
+<td><p></p></td>
+</tr>
+<tr>
+<td><p>Transverse Cerebellar Distance:</p></td>
+<td><p>cm</p></td>
+<td><p></p></td>
+<td><p></p></td>
+</tr>
+</tbody></table>
+<p></p>
+<p><strong>Average gestation by USG:  wks  days +/- 1 wk</strong></p>
+<p><strong>EDD [USG]:</strong></p>
+<p><strong>Fetal weight:  grams +/-  grams (10 %)</strong></p>
+<p></p>
+<p><strong><u>FETAL MORPHOLOGY:</u></strong></p>
+<p><strong><u>FETAL CNS</u></strong></p>
+<p>Fetal skull bones are normal.</p>
+<p>Midline echo is seen.</p>
+<p></p>
+<p>Cavum Septum pellucidum (CSP) is visualized</p>
+<p>The atriums of the lateral ventricles are normal. (Normal: &lt;10 mm)</p>
+<p>Trans cerebellar diameter measures … cm</p>
+<p>Cisterna magna measures mm and is normal. (Normal = 2-11 mm)</p>
+<p></p>
+<p><strong><u>FETAL SPINE</u></strong></p>
+<p>Fetal spine appears grossly normal.</p>
+<p>Curvatures appear normal.</p>
+<p>Skin cover over the vertebrae is seen.</p>
+<p></p>
+<p><strong><u>FETAL FACE</u></strong></p>
+<p>Facial profile appears normal.</p>
+<p>Nasal bone seen.</p>
+<p>Outer orbital diameter (OOD) = … cm</p>
+<p>Visualized orbits, lips and mandible appear normal.</p>
+<p></p>
+<p><strong><u>FETAL NECK</u></strong></p>
+<p>Cystic/ solid lesion not seen.</p>
+<p></p>
+<p><strong><u>FETALTHORAX</u></strong></p>
+<p>Cardiac is four chambered.</p>
+<p><strong><u>Cardiac apex is to the left.</u></strong></p>
+<p>Cardiac outflow tracts (LVOT and RVOT) appear normal.</p>
+<p>The lungs are echogenic and normal. No e/o diaphragmatic hernia / pleural or pericardial effusion.</p>
+<p>The diaphragm appears normal.</p>
+<p>Situs normal.</p>
+<p></p>
+<p><strong><u>FETALABDOMEN</u></strong></p>
+<p>The fetal stomach bubble appears normal and seen on the left side.</p>
+<p>Right kidney is visualized and appears normal. No significant calyceal dilatation.</p>
+<p></p>
+<p>Left kidney is visualized and appears normal. No significant calyceal dilatation.</p>
+<p>Urinary bladder is visualized.</p>
+<p>Anterior abdominal wall is intact.</p>
+<p></p>
+<p><strong><u>FETAL EXTREMITIES</u></strong></p>
+<p>The limbs are normal to the visible extent at the time of study.</p>
+<p>Length of long bones of all 4 limbs corresponding to gestational age.</p>
+<p><strong><u>Anomalies of toes and fingers cannot be entirely ruled out.</u></strong></p>
+<p></p>
+<p><strong><u>UMBILICAL CORD</u></strong></p>
+<p><strong><u>Triple vessel and shows normal vascularity.</u></strong></p>
+<p><strong><u>PI of bilateral uterine arteries are 0.95 &amp; 0.86 on right &amp; left side respectively and are normal for gestational age.</u></strong></p>
+<p><strong>Cervical length</strong> is normal = … cm</p>
+<p></p>
+<p><strong>IMPRESSION:</strong></p>
+<p><strong>SINGLE LIVE INTRAUTERINE FETUS OF MGA&nbsp;&nbsp;&nbsp;&nbsp;WKS&nbsp;&nbsp;&nbsp;&nbsp;DAYS WITH CHANGING PRESENTATION AT THE TIME OF SCANNING.</strong></p>
+<p><strong>NO SONOLOGICALLY DETECTABLE ANOMALIES SEEN AT PRESENT.</strong></p>
+<p><strong>FETAL ECHOCARDIOGRAPHY IS ADVISED TO RULE OUT CARDIAC ANOMALIES.</strong></p>
+<p></p>
+<p><strong>Please note that all anomalies cannot be detected all the times due to various technical and circumstantial reasons like gestation period, fetal position, quantity of liquor, fetal movements, maternal abdominal wall thickness and tissue echogenicity. Therefore, All Congenital anomalies CANNOT BE DETECTED BY ULTRASONOGRAPHY esp. cardiac, ear, spina bifida occulta, Mental retardation, metabolic anomalies. Fetal cardiac Doppler is done separately to rule out cardiac anomalies.</strong></p>
+<p></p>
+<p>(I <strong>Dr. ____________ </strong>declares that while conducting the sonography <strong>Mrs</strong>. I have neither detected nor disclosed the sex of the fetus to anybody in any manner.)</p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-echo-normal-formate-dr-arpit-sir",
+    name: "ECHO NORMAL FORMATE DR ARPIT SIR",
+    category: "Cardiology",
+    department: "2D Echocardiography",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>ECHOCARDIOGRAPHY REPORT</strong></u></h3>
+<p></p>
+<p><strong>Interpretations :</strong></p>
+<p><strong>NORMAL SIZED CARDIAC CHAMBER</strong></p>
+<p><strong>NO LV RWMA AT REST</strong></p>
+<p><strong>LVEF : 62 %</strong></p>
+<p><strong>NORMAL CARDIAC  VALVES</strong></p>
+<p><strong>MILD TR WITH PASP 35 mmHg</strong></p>
+<p><strong>2D ECHOCARDIOGRAPHY STUDY :</strong></p>
+<p><strong>Mitral valve normal, No evidence of mitral valve prolapse / SAM. Aortic valve has three cusps and are not thickened and closure line is central. The opening of aortic valve is not restricted. Movement of septum, anterior, posterior , inferior wall is normal. Global LVEF : 62 % Aorta and pulmonary arteries are normal Intertrial and  interventricular septum are intact.</strong></p>
+<p><strong>MODE MEASUREMENTS :</strong></p>
+<table><tbody>
+<tr>
+<th><p></p></th>
+<th><p>VALUES</p></th>
+<th><p>NORMAL RANGE</p></th>
+</tr>
+<tr>
+<td><p>Left atrium (ed)</p></td>
+<td><p>2.8</p></td>
+<td><p>2-4 cms</p></td>
+</tr>
+<tr>
+<td><p>Aorta  Root Diameter (ed)</p></td>
+<td><p>2.0</p></td>
+<td><p>2-4 cm</p></td>
+</tr>
+<tr>
+<td><p>LV Dimension Diastole</p><p>Systole</p></td>
+<td><p>3.5</p><p>2.4</p></td>
+<td><p>3.5 – 5.6 cms</p><p>2.4 cms</p></td>
+</tr>
+<tr>
+<td><p>LV Posterior Wall Diastole</p><p>Systole</p></td>
+<td><p>0.9</p><p>1.3</p></td>
+<td><p>0.6 – 1.2 cms</p><p>0.9-1.6 cms</p></td>
+</tr>
+<tr>
+<td><p>IVS Diastole</p><p>Systole</p></td>
+<td><p>1.0</p><p>1.7</p></td>
+<td><p>0.6  - 1.2  cms</p><p>0.9 – 1.6 cms</p></td>
+</tr>
+<tr>
+<td><p>Ejection Fraction</p></td>
+<td><p>62 %</p></td>
+<td><p>50 – 80 %</p></td>
+</tr>
+</tbody></table>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-echo-normal-report",
+    name: "ECHO NORMAL REPORT (2D ECHOCARDIOGRAPHY)",
+    category: "Cardiology",
+    department: "2D Echocardiography",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>ECHOCARDIOGRAPHY REPORT</strong></u></h3>
+<p><strong>M MODE DIMENSIONS</strong></p>
+<table data-borderless="true"><tbody>
+<tr>
+<td><p>Aorta</p></td>
+<td><p>: 2.5 cm</p></td>
+<td><p>IVS (d)</p></td>
+<td><p>: 0.8 cm</p></td>
+</tr>
+<tr>
+<td><p>Left atrium</p></td>
+<td><p>: 2.6 cm</p></td>
+<td><p>IVS (s)</p></td>
+<td><p>: 1.2 cm</p></td>
+</tr>
+<tr>
+<td><p>LVPW (d)</p></td>
+<td><p>: 0.9 cm</p></td>
+<td><p>LVID (d)</p></td>
+<td><p>: 3.7 cm</p></td>
+</tr>
+<tr>
+<td><p>LVPW (s)</p></td>
+<td><p>: 1.3 cm</p></td>
+<td><p>LVID (s)</p></td>
+<td><p>: 2.5 cm</p></td>
+</tr>
+<tr>
+<td><p>RVID (d)</p></td>
+<td><p>:</p></td>
+<td><p>MPA</p></td>
+<td><p>:</p></td>
+</tr>
+<tr>
+<td><p>LVEF</p></td>
+<td><p>: 65 %</p></td>
+<td><p></p></td>
+<td><p></p></td>
+</tr>
+</tbody></table>
+<p></p>
+<p><strong>CHAMBERS</strong></p>
+<table data-borderless="true"><tbody>
+<tr>
+<td><p>Left atrium</p></td>
+<td><p>: Normal</p></td>
+</tr>
+<tr>
+<td><p>Left atrial appendage</p></td>
+<td><p>: Visualized/clear</p></td>
+</tr>
+<tr>
+<td><p>Left ventricle</p></td>
+<td><p>: Normal</p></td>
+</tr>
+<tr>
+<td><p>Aorta</p></td>
+<td><p>: Normal</p></td>
+</tr>
+<tr>
+<td><p>IVC</p></td>
+<td><p>: Normal</p></td>
+</tr>
+<tr>
+<td><p>Right Atrium</p></td>
+<td><p>: Normal</p></td>
+</tr>
+<tr>
+<td><p>Right ventricle</p></td>
+<td><p>: Normal</p></td>
+</tr>
+<tr>
+<td><p>Pulmonary artery</p></td>
+<td><p>: Normal</p></td>
+</tr>
+<tr>
+<td><p>Inter ventricular septum</p></td>
+<td><p>: Intact</p></td>
+</tr>
+<tr>
+<td><p>IVS motion</p></td>
+<td><p>: Normal</p></td>
+</tr>
+<tr>
+<td><p>Inter atrial septum</p></td>
+<td><p>: Intact</p></td>
+</tr>
+</tbody></table>
+<p></p>
+<p><strong>VALVES:</strong></p>
+<table data-borderless="true"><tbody>
+<tr>
+<td><p></p></td>
+<td><p>Morphology</p></td>
+<td><p>Ante grade flow</p></td>
+<td><p>Regurgitation</p></td>
+</tr>
+<tr>
+<td><p>Pulmonary</p></td>
+<td><p>Normal</p></td>
+<td><p>V (max) = 0.97 m/s</p></td>
+<td><p>NO PR</p></td>
+</tr>
+<tr>
+<td><p>Aortic</p></td>
+<td><p>Normal</p></td>
+<td><p>V (max) = 1.22 m/s</p></td>
+<td><p>NO AR</p></td>
+</tr>
+<tr>
+<td><p>Mitral</p></td>
+<td><p>AML: Normal</p><p>PML Normal</p></td>
+<td><p>E wave = 0.73 m/s</p><p>A wave = 0.47 m/s</p><p>E/A ratio &gt; 1</p><p>DT = 141 ms</p></td>
+<td><p>TRIVIAL MR</p></td>
+</tr>
+<tr>
+<td><p>Tricuspid</p></td>
+<td><p>Normal</p></td>
+<td><p>V (max) = 2.34 m/s (21 mmHg)</p></td>
+<td><p>TRIVIAL TR</p></td>
+</tr>
+</tbody></table>
+<p></p>
+<p><strong>RWMA :</strong> NONE.</p>
+<p><strong>PERICARDIUM :</strong> NORMAL.</p>
+<p><strong>Wilkin&#39;s Score:</strong> &nbsp;&nbsp; Rigidity &nbsp;&nbsp;&nbsp; calcification &nbsp;&nbsp;&nbsp; Thickness &nbsp;&nbsp;&nbsp; subvalvular</p>
+<p><strong>REMARKS:</strong></p>
+<p>Echogenicity good. Echo window good.</p>
+<p><strong>FINAL IMPRESSION:</strong></p>
+<p>NORMAL VALVULAR ECHOES AND CHAMBER DIMENSIONS.</p>
+<p>NO RWMA.</p>
+<p>TRIVIAL MR, TRIVIAL TR (PASP 26 mmHg).</p>
+<p>NORMAL LV SYSTOLIC FUNCTION.</p>
+<p>LVEF 65 %.</p>
+<p>NO CLOT / VEGETATION / EFFUSION.</p>
+<p></p>
+<p>Please correlate clinically &amp; with other investigations.</p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-lower-limb-artrial-and-venous-both",
+    name: "LOWER LIMB ARTERIAL AND VENOUS BOTH",
+    category: "Radiology",
+    department: "Color Doppler",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>COLOR SPECTRAL DOPPLER BILATERAL LOWER LIMB ARTERIAL AND VENOUS SYSTEM</strong></u></h3>
+<p></p>
+<p>B - Mode &amp; colour doppler study of arterial and venous system of lower limb performed with high frequency (7 to 11 MHz) linear probe.</p>
+<p></p>
+<p><strong>Findings –</strong></p>
+<p></p>
+<p><strong>ARTERIAL-</strong></p>
+<p></p>
+<p>Bilateral CFA, SFA, DFA, popliteal artery, ATA &amp; DPA show normal triphasic flow with normal PSV.</p>
+<p></p>
+<p>No significant stenosis seen upto DPA and distal PTA.</p>
+<p></p>
+<p>No evidence of thrombus/ plaque.</p>
+<p></p>
+<p><strong>VENOUS -</strong></p>
+<p></p>
+<p>Bilateral CFV, SFV, DFV, Popliteal, ATV, PTV, Peroneal were assessed.</p>
+<p></p>
+<p>All these vessels shows normal flow on color doppler and are normally compressible.</p>
+<p></p>
+<p>Bilateral GSV appear normal in course and caliber. Bilateral SFJ is competent.</p>
+<p>Bilateral SSV appears normal in course and caliber. Bilateral SPJ is competent normal.</p>
+<p></p>
+<p><strong>Impression:- Normal Bilateral lower limb arterial and venous doppler study .</strong></p>
+<p></p>
+<p><em>ADV.- clinical correlation and further evaluation suggested.</em></p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-color-doppler-lower-limb-venous-system-4",
+    name: "COLOR DOPPLER LOWER LIMB VENOUS SYSTEM (2)",
+    category: "Radiology",
+    department: "Color Doppler",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>COLOR SPECTRAL DOPPLER BILATERAL LOWER LIMB VENOUS SYSTEM</strong></u></h3>
+<p></p>
+<p>B - Mode &amp; colour doppler study of venous system of lower limb performed with high frequency (7 to 11 MHz) linear probe.</p>
+<p></p>
+<p>Bilateral CFV, SFV, DFV, Popliteal, ATV, PTV, Peroneal were assessed.</p>
+<p></p>
+<p>All these vessels shows normal flow on color doppler and are normally compressible.</p>
+<p></p>
+<p>Bilateral GSV appear normal in course and caliber. Bilateral SFJ is competent.</p>
+<p></p>
+<p>Bilateral SSV appears normal in course and caliber. Bilateral SPJ is competent normal.</p>
+<p></p>
+<p><strong>Impression:- Normal Bilateral lower limb venous doppler study .</strong></p>
+<p></p>
+<p><em>ADV.- clinical correlation and further evaluation suggested..</em></p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-usg-color-doppler-lower-limb-venous-system",
+    name: "USG COLOR DOPPLER LOWER LIMB VENOUS SYSTEM",
+    category: "Radiology",
+    department: "Color Doppler",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>COLOR SPECTRAL DOPPLER BILATERAL LOWER LIMB VENOUS SYSTEM</strong></u></h3>
+<p></p>
+<p>B - Mode &amp; colour doppler study of venous system of lower limb performed with high frequency (7 to 11 MHz) linear probe.</p>
+<p></p>
+<p>Bilateral  CFV, SFV, DFV, Popliteal, ATV, PTV, Peroneal were assessed.</p>
+<p></p>
+<p>All these vessels shows normal flow on color doppler and are normally compressible.</p>
+<p></p>
+<p>Bilateral  GSV appear normal in course and caliber. Bilateral SFJ is competent.</p>
+<p></p>
+<p>Bilateral  SSV appears normal in course and caliber. Bilateral SPJ is competent normal.</p>
+<p></p>
+<p><strong>Impression:- Normal Bilateral lower limb venous doppler study .</strong></p>
+<p></p>
+<p><em>ADV.- clinical correlation and further evaluation suggested..</em></p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-pseudo-gynecomastia",
+    name: "PSEUDO GYNECOMASTIA",
+    category: "Radiology",
+    department: "Sonography / USG",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>SONOGRAPHY – LOCAL REGION</strong></u></h3>
+<p></p>
+<p>No focal lesion seen in bilateral anterior chest wall region.</p>
+<p></p>
+<p><strong>Bilateral retroareolar region appears normal, however uniformly mildly thickened fatty plane noted likely pseudo gynecomastia.</strong></p>
+<p></p>
+<p>No e/o any subareolar hypoechoic nodule, disc or fan shaped glandular tissue noted.</p>
+<p></p>
+<p>No e/o any fibrofatty or glandular proliferation noted.</p>
+<p></p>
+<p>No evidence of solid / cystic lesion noted.</p>
+<p></p>
+<p>No evidence of any collection/abscess noted.</p>
+<p></p>
+<p>No evidence of any inflammation &amp; soft tissue thickening.</p>
+<p></p>
+<p><strong><u>Advice - Clinical correlation and further evaluation suggested</u></strong><u>.</u></p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-transcranial",
+    name: "TRANSCRANIAL USG",
+    category: "Radiology",
+    department: "Sonography / USG",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>TRANSCRANIAL USG</strong></u></h3>
+<p></p>
+<p>Cerebral hemispheres are symmetrical with normal echotexture.</p>
+<p>No germinal matrix / intraventricular hemorrhage seen.</p>
+<p>Ventricular system normal in size and configuration.</p>
+<p>Periventricular white matter appears normal.</p>
+<p>Midline structures are central.</p>
+<p>Posterior fossa structures are normal.</p>
+<p>No extra axial colletion.</p>
+<p></p>
+<p>Impression:- No remarkable abnormalities.</p>
+<p></p>
+<p> Advice -&nbsp;&nbsp;&nbsp;&nbsp;Clinical correlation.</p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-twing-obst-growth-scan",
+    name: "TWIN OBSTETRIC GROWTH SCAN",
+    category: "Radiology",
+    department: "Obstetric Ultrasound",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>OBSTETRIC SONOGRAPHY</strong></u></h3>
+<p></p>
+<p><strong>LMP-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;GA BY LMP-&nbsp;&nbsp;&nbsp;&nbsp;weeks  days&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;EDD BY LMP –</strong></p>
+<p></p>
+<p><strong>Gravid uterus reveal twin live fetuses with fetus A in transverse presentation and fetus B is cephalic (at present scan) lie with following parameters (monochronic diamniotic)</strong></p>
+<p>Fetus A  is towards maternal right.</p>
+<p></p>
+<p style="text-align: center;"><strong><u>FETUS –A</u></strong></p>
+<table><tbody>
+<tr>
+<td><p>BPD</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+<tr>
+<td><p>HC</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+<tr>
+<td><p>AC</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+<tr>
+<td><p>FL</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+</tbody></table>
+<p><strong>MGA:  wks day</strong></p>
+<p></p>
+<p>Fetal cardiac activity is seen &amp; is regular<strong> FHR –  Bpm.</strong> Fetal movements are seen.</p>
+<p>Placenta <strong>is anterior more towards right &amp; grade II </strong>is away from os. Internal os is closed.</p>
+<p>Estimated fetal Wt. :<strong>  </strong> gm ( +/- grms)</p>
+<p></p>
+<p style="text-align: center;"><strong><u>FETUS – B</u></strong></p>
+<p></p>
+<table><tbody>
+<tr>
+<td><p>BPD</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+<tr>
+<td><p>HC</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+<tr>
+<td><p>AC</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+<tr>
+<td><p>FL</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+</tbody></table>
+<p></p>
+<p><strong>MGA :&nbsp;&nbsp;&nbsp;&nbsp;wks&nbsp;&nbsp;&nbsp;&nbsp;day</strong></p>
+<p></p>
+<p>Fetal cardiac activity is seen &amp; is regular<strong> FHR –  Bpm.</strong> Fetal movements are seen.</p>
+<p>.</p>
+<p>Placenta <strong>is anterior more towards right &amp; grade II </strong>is away from os. Internal os is closed.</p>
+<p></p>
+<p>Estimated fetal Wt. : <strong>&nbsp;&nbsp;&nbsp;&nbsp;gm</strong> ( +/- grms)</p>
+<p></p>
+<p>Amniotic fluid is adequate for gestational age. (AFI –  cm).</p>
+<p>Cervical length is normal 4 cm.</p>
+<p></p>
+<p><strong>EDD by USG –</strong></p>
+<p></p>
+<p><strong>IMPRESSION:-</strong></p>
+<p></p>
+<p><strong>Twin live intrauterine fetuses of about  weeks day (+/-  week) (FETUS –A MATERNAL RIGHT) and&nbsp;&nbsp;&nbsp;&nbsp;weeks&nbsp;&nbsp;&nbsp;&nbsp;day (+/-  week)  (FETUS –B  MATERNAL LEFT )  gestational age.</strong></p>
+<p><strong>Advice follow up.</strong></p>
+<p><strong>This is not anomaly scan.</strong></p>
+<p></p>
+<p>(It must be noted that detailed fetal anatomy may not always be visible due to technical</p>
+<p>difficulties related to fetal position, amniotic fluid volume, fetal movement and abdominal</p>
+<p>wall thickness . Therefore all fetal anomalies may not necessarily be detected at every examination).</p>
+<p></p>
+<p> I, <strong>Dr  </strong>declare that while conducting USG on <strong>MRS  </strong>I have neither detected nor disclosed the sex of her fetus to anybody in any manner.</p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-twins-obst-doppler",
+    name: "TWIN OBSTETRICS COLOR DOPPLER",
+    category: "Radiology",
+    department: "Obstetric Ultrasound",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>COLOR DOPPLER OBSTETRICS SONOGRAPH</strong></u></h3>
+<p><strong>LMP-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;GA BY LMP-&nbsp;&nbsp;&nbsp;&nbsp;weeks  days&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;EDD BY LMP –</strong></p>
+<p><u>Gravid uterus reveal </u><strong><u>twin live</u></strong><u> fetuses with fetus A in </u><strong><u>cephalic</u></strong><u> presentation and  fetus B is </u><strong><u>transverse</u></strong><u> lie with following parameters:</u></p>
+<p style="text-align: center;"><strong><u>FETUS –A (MATERNAL LEFT)</u></strong></p>
+<table><tbody>
+<tr>
+<td><p>BPD</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+<tr>
+<td><p>HC</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+<tr>
+<td><p>AC</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+<tr>
+<td><p>FL</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+</tbody></table>
+<p><strong>MGA :  wks&nbsp;&nbsp;&nbsp;&nbsp;day</strong></p>
+<p>Fetal cardiac activity is seen &amp; is regular<strong> FHR – Bpm.</strong> Fetal movements are seen.</p>
+<p>Amniotic fluid is adequate <strong>(AFI  -  cm).</strong></p>
+<p>Placenta <strong>is &amp; grade II </strong>is away from os. Internal os is closed.</p>
+<p>Cervical length is normal.</p>
+<p></p>
+<p>Estimated fetal Wt. :<strong>&nbsp;&nbsp;&nbsp;&nbsp;gm</strong> ( +/- grms)</p>
+<p style="text-align: center;"><strong><u>FETUS – B (MATERNAL RIGHT)</u></strong></p>
+<table><tbody>
+<tr>
+<td><p>BPD</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+<tr>
+<td><p>HC</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+<tr>
+<td><p>AC</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+<tr>
+<td><p>FL</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+</tbody></table>
+<p><strong>MGA :&nbsp;&nbsp;&nbsp;&nbsp;wks&nbsp;&nbsp;&nbsp;&nbsp;day</strong></p>
+<p>Fetal cardiac activity is seen &amp; is regular<strong> FHR –  Bpm.</strong> Fetal movements are seen.</p>
+<p>Amniotic fluid is adequate <strong>(AFI  -  cm) .</strong></p>
+<p>Placenta <strong>is Anterior &amp; grade II </strong>is away from os. Internal os is closed.</p>
+<p></p>
+<p>Estimated fetal Wt. : <strong>&nbsp;&nbsp;&nbsp;&nbsp;gm</strong> ( +/- grms)</p>
+<p><strong>DOPPLER</strong></p>
+<p>Uterine, umbilical &amp; middle cerebral arteries reveal normal wave form &amp; indices</p>
+<p>for gestational age.</p>
+<p><strong>Maternal –</strong></p>
+<table><tbody>
+<tr>
+<th><p>Uterine Rt :-</p></th>
+<th><p></p></th>
+<th><p></p></th>
+<th><p>Normal</p></th>
+</tr>
+<tr>
+<td><p>Lt :-</p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p>Normal</p></td>
+</tr>
+</tbody></table>
+<p></p>
+<p><strong>Fetus –A</strong></p>
+<table><tbody>
+<tr>
+<th><p></p></th>
+<th><p>PI</p></th>
+<th><p>RI</p></th>
+<th><p>Percentile</p></th>
+</tr>
+<tr>
+<td><p>Umbilical</p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p>Normal</p></td>
+</tr>
+<tr>
+<td><p>Middle cerebral artery</p></td>
+<td><p></p></td>
+<td><p>0.70</p></td>
+<td><p>Normal</p></td>
+</tr>
+</tbody></table>
+<p><strong>CPR:  , (Normal)</strong></p>
+<p><strong>Ductus venous show normal flow and spectrum.</strong></p>
+<p><strong>Umbilical vein show normal flow.</strong></p>
+<p><strong>Fetus - B</strong></p>
+<table><tbody>
+<tr>
+<th><p></p></th>
+<th><p>PI</p></th>
+<th><p>RI</p></th>
+<th><p>Percentile</p></th>
+</tr>
+<tr>
+<td><p>Umbilical</p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p>Normal</p></td>
+</tr>
+<tr>
+<td><p>Middle cerebral artery</p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p>Normal</p></td>
+</tr>
+</tbody></table>
+<p><strong>CPR:&nbsp;&nbsp;&nbsp;&nbsp;(Normal)</strong></p>
+<p><strong>Ductus venous show normal flow and spectrum.</strong></p>
+<p><strong>Umbilical vein show normal flow.</strong></p>
+<p></p>
+<p><strong>IMPRESSION:-</strong></p>
+<p><strong>Twin live intrauterine fetuses of about  weeks  day (+/- 1 week) (FETUS –A MATERNAL LEFT) and&nbsp;&nbsp;&nbsp;&nbsp;weeks&nbsp;&nbsp;&nbsp;&nbsp;day (+/- 1 week)  (FETUS –B  MATERNAL RIGHT )  gestational age.</strong></p>
+<p><strong>COLOR DOPPLER OBSTETRICS STUDY IS NORMAL.</strong></p>
+<p><strong>Advice follow up.</strong></p>
+<p><strong>This is not anomaly scan</strong></p>
+<p>(It must be noted that detailed fetal anatomy may not always be visible due to technical</p>
+<p>difficulties related to fetal position, amniotic fluid volume, fetal movement and abdominal</p>
+<p>wall thickness . Therefore all fetal anomalies may not necessarily be detected at every examination).</p>
+<p> I, <strong>Dr.&nbsp;&nbsp;&nbsp;&nbsp;</strong>declare that while conducting USG on <strong>MRS.</strong>.I have neither detected nor disclosed the sex of her fetus to anybody in any manner.</p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-right-upper-limb-arterial-system",
+    name: "BILATERAL UPPER LIMB ARTERIAL SYSTEM",
+    category: "Radiology",
+    department: "Color Doppler",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>BILATERAL UPPER LIMB ARTERIAL SYSTEM.</strong></u></h3>
+<p></p>
+<p>B - Mode &amp; colour doppler study of arterial system of right upper limb performed with high frequency (7 to 11 MHz) linear probe.</p>
+<p></p>
+<p>Findings:-</p>
+<p></p>
+<p>Bilateral  subclavian, axillary, brachial, radial and ulnar artery shows normal colour flow, spectrum and velocity.</p>
+<p></p>
+<p>No evidence of thrombus noted.</p>
+<p></p>
+<p><strong>Impression :- Normal bilateral upper limb arterial doppler study.</strong></p>
+<p></p>
+<p><strong>Adv- Clinical correlation and further evaluation.</strong></p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-usg-upper-limb-arterial-venous-system",
+    name: "USG UPPER LIMB ARTERIAL VENOUS SYSTEM",
+    category: "Radiology",
+    department: "Color Doppler",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>BILATERAL UPPER LIMB (ARTERIAL + VENOUS) SYSTEM.</strong></u></h3>
+<p></p>
+<p>B - Mode &amp; colour doppler study of arterial and venous  system of left upper limb performed with high frequency (7 to 11 MHz) linear probe.</p>
+<p></p>
+<p><strong>Findings:-</strong></p>
+<p></p>
+<p>Bilateral  subclavian, axillary, brachial, radial and ulnar artery shows normal colour flow, spectrum and velocity.</p>
+<p></p>
+<p>Vessels (venous) examined are subclavian vein, axillary, cephalic, basilic, radial, ulnar veins which are normal in coarse and caliber &amp; are normally compressible.</p>
+<p></p>
+<p><strong>No evidence of thrombus noted.</strong></p>
+<p></p>
+<p><strong>Impression :-</strong></p>
+<p><strong>Normal bilateral upper limb arterial and venous doppler study.</strong></p>
+<p></p>
+<p><strong>Adv- Clinical correlation and further evaluation.</strong></p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-usg-obst-growth-scan",
+    name: "OBSTETRIC SONOGRAPHY (USG OBST GROWTH SCAN)",
+    category: "Radiology",
+    department: "Obstetric Ultrasound",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>OBSTETRIC SONOGRAPHY</strong></u></h3>
+<p></p>
+<p><strong>LMP –&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;  GA:- wks  days &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;EDD BY LMP -</strong></p>
+<p><strong><u>This examination shows a single live intra uterine fetus in changing/ cephalic/breech  presentation.</u></strong></p>
+<p>The placenta is anterior / posterior in position, grade <strong>&nbsp;&nbsp;&nbsp;&nbsp;</strong>maturation and is well away from internal os.</p>
+<p>Internal os is closed. Cervical length is normal.</p>
+<p><strong>Amount of liquor is adequate for gestational age. (AFI - … cm)</strong></p>
+<p><strong>Fetal cardiac activity is regular and normal. Spontaneous Fetal Movements are well appreciated.</strong></p>
+<p><strong>FHR – … BPM.</strong></p>
+<p><strong><u>The fetal growth parameters are as follows :</u></strong></p>
+<table><tbody>
+<tr>
+<td><p>BPD</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+<tr>
+<td><p>HC</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+<tr>
+<td><p>AC</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+<tr>
+<td><p>FL</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+</tbody></table>
+<p><strong>MGA :  wks  day.</strong></p>
+<p><strong>Estimated fetal weight is  gm</strong><strong><u>+</u></strong><strong>  gms .</strong></p>
+<p><strong>EDD BY USG:-</strong></p>
+<p></p>
+<p><strong><u>IMPRESSION :-</u></strong></p>
+<p><strong>Single live intrauterine fetus of estimated gestational age of&nbsp;&nbsp;&nbsp;&nbsp;wks  days  ± wks.</strong></p>
+<p></p>
+<p>Advice follow up.</p>
+<p>This is not anomaly scan.</p>
+<p></p>
+<p>(It must be noted that detailed fetal anatomy may not always be visible due to technical</p>
+<p>difficulties related to fetal position, amniotic fluid volume, fetal movement and abdominal</p>
+<p>wall thickness. Therefore, all fetal anomalies may not necessarily be detected at every examination).</p>
+<p></p>
+<p> I, <strong>Dr. ____________ </strong>declare that while conducting USG on <strong>MRS. </strong>I have neither detected nor disclosed the sex of her fetus to anybody in any manner.</p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-usg-breast-memography",
+    name: "USG BREAST (MAMMOGRAPHY)",
+    category: "Radiology",
+    department: "Mammography",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>USG RIGHT BREAST</strong></u></h3>
+<p></p>
+<p>Right breast parenchyma show normal fibrofatty and glandular tissue.</p>
+<p></p>
+<p>No focal lesion seen in bilateral breast.</p>
+<p></p>
+<p><strong>Right retroareolar duct (max. diameter 2.9 mm) appears prominent .</strong></p>
+<p></p>
+<p>Right  axillary regions are unremarkable.</p>
+<p></p>
+<p><strong>IMPRESSION – Mild retroaereolar ductal prominence likely physiological in the lactating state.</strong></p>
+<p></p>
+<p><strong> ADV – Kindly correlate clinically.</strong></p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-usg-carotid-doppler",
+    name: "CAROTID COLOR DOPPLER STUDY",
+    category: "Radiology",
+    department: "Vascular Doppler",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>CAROTID COLOR DOPPLER STUDY</strong></u></h3>
+<p></p>
+<table><tbody>
+<tr>
+<th><p></p></th>
+<th><p>RIGHT</p></th>
+<th><p>LEFT</p></th>
+</tr>
+<tr>
+<td><p>CIMT</p></td>
+<td><p>mm</p></td>
+<td><p>mm</p></td>
+</tr>
+<tr>
+<td><p>CCA-PSV</p></td>
+<td><p>cm/sec</p></td>
+<td><p>cm/sec</p></td>
+</tr>
+<tr>
+<td><p>ICA-PSV</p></td>
+<td><p>cm/sec</p></td>
+<td><p>cm/sec</p></td>
+</tr>
+<tr>
+<td><p>ECA-PSV</p></td>
+<td><p>cm/sec</p></td>
+<td><p>cm/sec</p></td>
+</tr>
+<tr>
+<td><p>ICA-EDV</p></td>
+<td><p>cm/sec</p></td>
+<td><p>cm/sec</p></td>
+</tr>
+</tbody></table>
+<p></p>
+<p><strong>Right ICA/CCA PSV Ratio-</strong></p>
+<p><strong>Left ICA/CCA PSV Ratio-</strong></p>
+<p></p>
+<p>Bilateral common carotid arteries, carotid bulb its branches into external carotid and internal carotid upto their visualized part reveals normal caliber and course.</p>
+<p></p>
+<p><strong> </strong>Rest of the vessels shows normal flow pattern and corresponding velocities.</p>
+<p></p>
+<p>Bilateral vertebral arteries appear normal in flow pattern.</p>
+<p></p>
+<p>No evidence of plaque or thrombus seen.</p>
+<p></p>
+<p><strong><u>IMPRESSION:-</u></strong><strong>&nbsp;&nbsp;&nbsp;&nbsp;Normal bilateral carotid doppler study.</strong></p>
+<p></p>
+<p><strong>It is a professional opinion, not valid for medico legal purpose</strong></p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-usg-early-obs-crl",
+    name: "USG EARLY OBS (CRL)",
+    category: "Radiology",
+    department: "Obstetric Ultrasound",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>EARLY OBSTETRIC SONOGRAPHY</strong></u></h3>
+<p></p>
+<p><strong>LMP:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;GA BY LMP:  wks days&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;EDD by USG</strong></p>
+<p>Uterus is gravid, shows single intra uterine gestational sac with a live fetus.</p>
+<p>CRL measures –  cm corresponding to  wks  days of gestational age.</p>
+<p>Fetal pole is seen.</p>
+<p>Fetal cardiac activity is seen. FHR:-  BPM.</p>
+<p><u>Internal os of cervix is closed &amp; cervical length appears normal.</u></p>
+<p></p>
+<p><strong><u>EDD BY USG:</u></strong></p>
+<p></p>
+<p><strong><u>IMPRESSTION:-</u></strong></p>
+<p></p>
+<p><strong>Single live intrauterine fetus of estimated gestational age of  wks  days ± 1 wks.</strong></p>
+<p></p>
+<p><strong>Advice:  Target scan between 19 to 22 wks.</strong></p>
+<p><strong>This is not anomaly scan</strong></p>
+<p></p>
+<p>I, <strong>Dr ____________ </strong>. declare that while conducting USG on <strong>Mrs. </strong> I have neither detected nor disclosed the sex of her fetus to anybody in any manner</p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-usg-early-obst-g-sac",
+    name: "USG EARLY OBST (G SAC)",
+    category: "Radiology",
+    department: "Obstetric Ultrasound",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>EARLY OBSTETRIC SONOGRAPHY</strong></u></h3>
+<p></p>
+<p><strong>LMP:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;GA BY LMP:  wks  days</strong></p>
+<p>Uterus is gravid, shows single intra uterine gestational sac.</p>
+<p><strong>G sac –  cm corresponding to  wks  days of gestational age.</strong></p>
+<p>Fetal pole is not seen at present.</p>
+<p><strong><u>Internal os of cervix is closed &amp; cervical length appears normal</u></strong></p>
+<p></p>
+<p><strong><u>IMPRESSTION:-</u></strong></p>
+<p></p>
+<p><strong>Single intrauterine G sac of estimated gestational age of  wks  days ± 1 wks.</strong></p>
+<p></p>
+<p><strong>Advice:</strong>  <strong>Follow up after 2 weeks.</strong></p>
+<p></p>
+<p><strong>This is not anomaly scan</strong></p>
+<p></p>
+<p>I, <strong>Dr. </strong>declare that while conducting USG on <strong>Mrs.</strong>, I have neither detected nor disclosed the sex of her fetus to anybody in any manner</p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-usg-early-obst-iugr-fetal-death",
+    name: "USG EARLY OBST IUGR (FETAL DEATH)",
+    category: "Radiology",
+    department: "Obstetric Ultrasound",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>EARLY OBSTETRIC SONOGRAPHY</strong></u></h3>
+<p></p>
+<p><strong>LMP:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;GA by LMP -  wks  days</strong></p>
+<p>Uterus is gravid, shows single intra uterine gestational sac with a <strong>fetus</strong>.</p>
+<p><strong>CRL measures –  cm corresponding to  wks  days of gestational age.</strong></p>
+<p>Fetal pole is seen.</p>
+<p><strong>Fetal cardiac activity is not seen in the present scan (examined at two serial intervals of 20-25 minutes).</strong></p>
+<p><strong><u>Internal os of cervix is closed &amp; cervical length appears normal</u></strong></p>
+<p></p>
+<p><strong><u>IMPRESSION:-</u></strong></p>
+<p></p>
+<p><strong>Single intrauterine fetus of estimated gestational age of wks  days ± 1 wks with no evidence of cardiac activity in the present scan (examined at two serial intervals of 20-25 minutes) likely- intrauterine fetal death.</strong></p>
+<p><strong>Advice:  Follow up</strong></p>
+<p></p>
+<p>I, <strong>Dr. </strong>declare that while conducting USG on <strong>Mrs.</strong>, I have neither detected nor disclosed the sex of her fetus to anybody in any manner</p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-usg-kub-male",
+    name: "USG KUB MALE",
+    category: "Radiology",
+    department: "Sonography / USG",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>SONOGRAPHY - KUB</strong></u></h3>
+<p></p>
+<p>Both kidneys are normal in size, shape, outlines &amp; echogenicity.</p>
+<p>Mid cortical thickness and corticomedullary differentiation is normal.</p>
+<p>Pelvicalyceal system is undilated on both side.</p>
+<p>Both ureters are undilated.</p>
+<p></p>
+<p>Right kidney.-&nbsp;&nbsp;&nbsp;&nbsp;cms.&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Left kidney.-&nbsp;&nbsp;&nbsp;&nbsp;cms</p>
+<p></p>
+<p>Urinary bladder is normal in shape &amp; contours .Its wall is normal</p>
+<p></p>
+<p>Prostate is normal in size, shape and echotexture</p>
+<p>Pre void- cc</p>
+<p>Post void- cc</p>
+<p></p>
+<p><strong>IMPRESSION :-</strong></p>
+<p></p>
+<p><strong>No significant abnormality seen.</strong></p>
+<p></p>
+<p> (ADV- clinical &amp; pathological correlation.)</p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
     id: "tpl-usg-local-region",
     name: "USG LOCAL REGION",
     category: "Radiology",
     department: "Sonography / USG",
-    htmlContent: "<h3>SONOGRAPHY \u2013 LOCAL REGION</h3>\n<ul>\n  <li>No evidence of solid / cystic lesion noted.</li>\n  <li>No evidence of any collection/abscess noted.</li>\n  <li>No evidence of any inflammation & soft tissue thickening.</li>\n</ul>",
-    defaultImpression: "No significant abnormality detected on current sonographic examination.",
-    defaultRecommendations: "ice -    Clinical correlation."
+    htmlContent: `<h3 style="text-align: center;"><u><strong>SONOGRAPHY – LOCAL REGION</strong></u></h3>
+<p></p>
+<p>No evidence of solid / cystic lesion noted.</p>
+<p></p>
+<p>No evidence of any collection/abscess noted.</p>
+<p></p>
+<p>No evidence of any inflammation &amp; soft tissue thickening.</p>
+<p></p>
+<p><u> Advice -&nbsp;&nbsp;&nbsp;&nbsp;Clinical correlation.</u></p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
   },
   {
     id: "tpl-usg-neck",
     name: "USG NECK",
     category: "Radiology",
     department: "Sonography / USG",
-    htmlContent: "<h3>NECK SONOGRAPHY</h3>\n<ul>\n  <li>Both lobes of thyroid and isthmus appears normal in size shape & echogenicity.</li>\n  <li>Right lobe \u2013 cm.</li>\n  <li>Left lobe \u2013  cm.</li>\n  <li>Bilateral parotid and submandibular glands appears normal size, shape & echogenicity.</li>\n  <li>No focal lesion seen.</li>\n</ul>",
-    defaultImpression: "\u2013",
-    defaultRecommendations: "\u2013 Clinical correlation and further evaluation suggested."
+    htmlContent: `<h3 style="text-align: center;"><u><strong>NECK SONOGRAPHY</strong></u></h3>
+<p></p>
+<p>Both lobes of thyroid and isthmus appears normal in size shape &amp; echogenicity.</p>
+<p></p>
+<p>Right lobe – cm.</p>
+<p></p>
+<p>Left lobe –  cm.</p>
+<p></p>
+<p>Bilateral parotid and submandibular glands appears normal size, shape &amp; echogenicity.</p>
+<p></p>
+<p>No focal lesion seen.</p>
+<p></p>
+<p><strong>IMPRESSION –</strong></p>
+<p></p>
+<p><strong>ADV – Clinical correlation and further evaluation suggested.</strong></p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
   },
   {
-    id: 'tpl-usg-nt-scan-for-twin',
-    name: 'USG NT SCAN FOR TWIN',
-    category: 'Radiology',
-    department: 'Obstetric Ultrasound',
-    htmlContent: `
-      <h3>OBSTETRIC SONOGRAPHY NT SCAN FOR TWIN</h3>
-      <p><strong>LMP:</strong> 10/12/2023 &nbsp;&nbsp;&nbsp;&nbsp; <strong>GA BY LMP:</strong> 12 wks 6 day &nbsp;&nbsp;&nbsp;&nbsp; <strong>EDD BY LMP:</strong> 15/09/2024</p>
-      <p>This examination shows twin live dichorionic diamniotic intra uterine fetuses in changing presentation.</p>
-      <p>The placenta of both fetuses is seen forming anteriorly and away from internal OS. Internal OS is closed. Amount of liquor is adequate for gestational age in both fetuses.</p>
-      <p><strong>Early Fetal Biometry & NT Markers (Twin Comparison):</strong></p>
-      <table style="width: 100%; border-collapse: collapse; margin-top: 8px; margin-bottom: 12px; border: 1px solid #000;">
-        <thead>
-          <tr style="background-color: #f1f5f9; border-bottom: 1px solid #000;">
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: left; font-weight: bold;">Parameters</th>
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: center; font-weight: bold;">Twin I</th>
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: center; font-weight: bold;">Twin II</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Crown Rump Length (CRL)</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">6.39 cm (12 wks 6 d)</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">6.30 cm (12 wks 5 d)</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Femur Length (FL)</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.9 cm (12 wks 6 d)</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.9 cm (12 wks 6 d)</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Nuchal Translucency (NT)</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">2.0 mm (Normal)</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">2.0 mm (Normal)</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Nasal Bone</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">Visualized</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">Visualized</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Fetal Heart Rate (FHR)</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">156 BPM</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">158 BPM</td></tr>
-        </tbody>
-      </table>
-      <p>Premaxillary triangle and mandibular gap sign seen in both fetuses. Fetal skull, lateral ventricles, stomach bubble and intact anterior abdominal wall visualized in both fetuses. Three-vessel umbilical cord and normal ductus venosus flow spectrum seen.</p>
-      <p><strong>Cervical length:</strong> 3.4 cm &nbsp;&nbsp;&nbsp;&nbsp; <strong>EDD by USG:</strong> 15/09/2024</p>
-      <p style="font-size: 0.9em; margin-top: 14px; color: #333;">(It must be noted that detailed fetal anatomy may not always be visible due to technical difficulties related to fetal position, amniotic fluid volume, fetal movement and abdominal wall thickness. Therefore, all fetal anomalies may not necessarily be detected at every examination).</p>
-      <p style="font-size: 0.9em; font-weight: bold; color: #111;">I, Dr. SHRUTI KUCHARIYA declare that while conducting USG on MRS. I have neither detected nor disclosed the sex of her fetus to anybody in any manner.</p>
-    `,
-    defaultImpression: 'Twin live dichorionic diamniotic intra uterine fetuses of gestational age 12 wks 6 days ± 1 wk. NT of both fetuses within normal limits.',
-    defaultRecommendations: 'Suggested target / anomaly scan between 19 to 22 weeks.'
+    id: "tpl-usg-nt-scan-for-twin",
+    name: "USG NT SCAN FOR TWIN",
+    category: "Radiology",
+    department: "Obstetric Ultrasound",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>OBSTETRIC SONOGRAPHY NT SCAN</strong></u></h3>
+<p></p>
+<p><strong>LMP –&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;GA BY LMP:&nbsp;&nbsp;&nbsp;&nbsp;wks  days&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;EDD BY LMP:</strong></p>
+<p></p>
+<p>This examination shows <strong>twin live dichorionic diamniotic intra uterine fetuses</strong> in changing presentation.</p>
+<p>The placenta of both fetuses seen forming <strong>Anteriorly</strong> and away from internal OS. Internal OS is closed.</p>
+<p></p>
+<p>Amount of liquor is adequate for gestational age in both fetuses.</p>
+<p></p>
+<p>Fetal cardiac activity is regular and normal.</p>
+<p>Spontaneous Fetal Movements are well appreciated.</p>
+<p>FHR – Twin I-&nbsp;&nbsp;&nbsp;&nbsp;B/M</p>
+<p style="text-align: center;">Twin II- B/M</p>
+<p></p>
+<p><strong>Parameters-</strong></p>
+<p></p>
+<p><strong>( Twin I ) ( Twin II )</strong></p>
+<p><strong>FL - cm corresponding to  wks days&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;FL - cm corresponding to  wks  days</strong></p>
+<p><strong>CRL- cm corresponding to  wks  days&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;CRL-  cm corresponding to  wks  days</strong></p>
+<p></p>
+<p>N.T. measures-&nbsp;&nbsp;&nbsp;&nbsp;mm (within normal range)&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;N.T. measures-  mm (within normal range)</p>
+<p></p>
+<p>Nasal bone seen in both the fetuses.</p>
+<p></p>
+<p>Premaxillary triangle and mandibular gap sign seen.</p>
+<p>Fetal skull &amp; lateral ventricle appear normal.</p>
+<p>Fetal Heart &amp; Stomach seen. Cardiac situs normal.</p>
+<p>Anterior abdomen wall appears intact.</p>
+<p>All four limbs seen.</p>
+<p>Three vessel cord seen.</p>
+<p>Normal flow spectrum of ductus venosus seen.</p>
+<p></p>
+<p>Cervical length measures  cm</p>
+<p></p>
+<p><strong>EDD by USG:</strong></p>
+<p></p>
+<p><strong><u>IMPRESSTION :</u></strong></p>
+<p></p>
+<p><strong>Twin live dichorionic diamniotic intra uterine fetuses in changing presentation of gestational age of  Wks days  </strong><strong><u>+</u></strong><strong> 1  Wks.</strong></p>
+<p></p>
+<p>N.T. of both fetuses measures –&nbsp;&nbsp;&nbsp;&nbsp;mm (within normal range)</p>
+<p></p>
+<p>Suggested target scan between -19 to 22 week.</p>
+<p></p>
+<p>Advice follow up</p>
+<p></p>
+<p>This is not anomaly scan</p>
+<p></p>
+<p>(It must be noted that detailed fetal anatomy may not always be visible due to technical</p>
+<p>difficulties related to fetal position, amniotic fluid volume, fetal movement and abdominal</p>
+<p>wall thickness. Therefore, all fetal anomalies may not necessarily be detected at every examination).</p>
+<p></p>
+<p><strong> I, Dr. ____________ declare that while conducting USG on MRS. I have neither detected nor disclosed the sex of her fetus to anybody in any manner.</strong></p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
   },
   {
-    id: 'tpl-usg-nt-scan',
-    name: 'USG NT SCAN (FIRST TRIMESTER SCREENING)',
-    category: 'Radiology',
-    department: 'Obstetric Ultrasound',
-    htmlContent: `
-      <h3>OBSTETRIC SONOGRAPHY NT SCAN (11 - 13+6 WEEKS)</h3>
-      <p><strong>LMP:</strong> &nbsp;&nbsp;&nbsp;&nbsp; <strong>GA BY LMP:</strong> &nbsp;&nbsp; wks &nbsp;&nbsp; day &nbsp;&nbsp;&nbsp;&nbsp; <strong>EDD BY LMP:</strong></p>
-      <p>This examination shows single live intra uterine fetus in changing presentation.</p>
-      <p>The placenta is seen forming away from internal OS. Internal OS is closed. Cervical length measures … cm. Amount of liquor is adequate for gestational age.</p>
-      <p>Fetal cardiac activity is regular and normal. Spontaneous fetal movements are well appreciated (FHR: … BPM).</p>
-      <p><strong>Early Fetal Biometry & Aneuploidy Markers :</strong></p>
-      <table style="width: 100%; border-collapse: collapse; margin-top: 8px; margin-bottom: 12px; border: 1px solid #000;">
-        <thead>
-          <tr style="background-color: #f1f5f9; border-bottom: 1px solid #000;">
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: left; font-weight: bold;">Parameter</th>
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: left; font-weight: bold;">Measurement</th>
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: left; font-weight: bold;">Corresponding Gestational Age</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Crown Rump Length (CRL)</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp; cm</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp; wks &nbsp; days</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Biparietal Diameter (BPD)</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp; cm</td><td style="border: 1px solid #000; padding: 6px 10px;">&nbsp; wks &nbsp; days</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Nuchal Translucency (NT)</td><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">&nbsp; mm</td><td style="border: 1px solid #000; padding: 6px 10px;">Normal Range (&lt; 2.5 mm)</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Nasal Bone</td><td style="border: 1px solid #000; padding: 6px 10px;">Present</td><td style="border: 1px solid #000; padding: 6px 10px;">Normal marker</td></tr>
-        </tbody>
-      </table>
-      <p><strong>First Trimester Anatomy Survey:</strong></p>
-      <ul>
-        <li>Fetal skull contour and midline falx are normal. Lateral ventricles visualized.</li>
-        <li>Premaxillary triangle and mandibular gap sign seen. Facial profile normal.</li>
-        <li>Fetal heart rate and 4 chamber view visualized. Stomach bubble seen in left upper quadrant.</li>
-        <li>Anterior abdominal wall is intact with normal cord insertion. Both upper and lower limb buds identified.</li>
-        <li>Ductus venosus shows normal triphasic flow with positive 'a' wave. Tricuspid regurgitation is absent.</li>
-      </ul>
-      <p><strong>EDD by USG:</strong></p>
-      <p style="font-size: 0.9em; margin-top: 14px; color: #333;">(It must be noted that detailed fetal anatomy may not always be visible due to technical difficulties related to fetal position, amniotic fluid volume, fetal movement and abdominal wall thickness. Therefore, all fetal anomalies may not necessarily be detected at every examination).</p>
-      <p style="font-size: 0.9em; font-weight: bold; color: #111;">I, Dr. SHRUTI KUCHARIYA declare that while conducting USG on MRS. I have neither detected nor disclosed the sex of her fetus to anybody in any manner.</p>
-    `,
-    defaultImpression: 'Single live intrauterine fetus of estimated gestational age   wks   days ± 1 wk. Nuchal translucency is normal and nasal bone is present.',
-    defaultRecommendations: 'Suggested detailed anomaly / target scan between 18 - 20 weeks.'
+    id: "tpl-usg-nt-scan",
+    name: "USG NT SCAN (FIRST TRIMESTER SCREENING)",
+    category: "Radiology",
+    department: "Obstetric Ultrasound",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>OBSTETRIC SONOGRAPHY NT SCAN</strong></u></h3>
+<p></p>
+<p><strong>LMP –GA BY LMP:  wks  day&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;EDD BY LMP:</strong></p>
+<p></p>
+<p>This examination show single live intra uterine fetus in changing presentation.</p>
+<p>The placenta – …..  and Grade I , away from internal OS. Internal OS is closed.</p>
+<p>Cervical length measures …. cm.</p>
+<p></p>
+<p>Amount of liquor is adequate for gestational age.</p>
+<p></p>
+<p>Fetal cardiac activity is regular and normal. Spontaneous</p>
+<p>Fetal Movements are well appreciated. FHR –  B/M</p>
+<p></p>
+<p><strong>CRL-&nbsp;&nbsp;&nbsp;&nbsp;cm corresponding to&nbsp;&nbsp;&nbsp;&nbsp;wks&nbsp;&nbsp;&nbsp;&nbsp;days</strong></p>
+<p></p>
+<p><strong>BPD-&nbsp;&nbsp;&nbsp;&nbsp;cm corresponding to&nbsp;&nbsp;&nbsp;&nbsp;wks&nbsp;&nbsp;&nbsp;&nbsp;days</strong></p>
+<p><strong>HC-&nbsp;&nbsp;&nbsp;&nbsp;cm corresponding to&nbsp;&nbsp;&nbsp;&nbsp;wks&nbsp;&nbsp;&nbsp;&nbsp;days</strong></p>
+<p><strong>AC -&nbsp;&nbsp;&nbsp;&nbsp;cm corresponding to&nbsp;&nbsp;&nbsp;&nbsp;wks&nbsp;&nbsp;&nbsp;&nbsp;days</strong></p>
+<p><strong>FL-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;cm corresponding to&nbsp;&nbsp;&nbsp;&nbsp;wks&nbsp;&nbsp;&nbsp;&nbsp;days</strong></p>
+<p></p>
+<p>Estimated fetal weight -&nbsp;&nbsp;&nbsp;&nbsp;gms.</p>
+<p></p>
+<p>N.T. measures –  mm (within normal range)</p>
+<p></p>
+<p>Nasal bone seen.</p>
+<p></p>
+<p>Premaxillary triangle and mandibular gap sign seen.</p>
+<p>Fetal skull &amp; lateral ventricle appear normal.</p>
+<p>Fetal Heart &amp; Stomach seen. Cardiac situs normal.</p>
+<p>Anterior abdomen wall appears intact.</p>
+<p>All four limbs seen.</p>
+<p>Three vessel cord seen.</p>
+<p>Normal flow spectrum of ductus venosus seen.</p>
+<p><u>PI of bilateral uterine arteries are 1.92 &amp; 1.07 on right &amp; left side respectively and are normal for gestational age.</u></p>
+<p></p>
+<p><strong>EDD by USG:</strong></p>
+<p></p>
+<p><strong><u>IMPRESSTION:</u></strong></p>
+<p></p>
+<p><strong>Single live intra uterine fetus of estimated gestational age of&nbsp;&nbsp;&nbsp;&nbsp;Wks&nbsp;&nbsp;&nbsp;&nbsp;days  </strong><strong><u>+</u></strong><strong> 1  Wks.</strong></p>
+<p></p>
+<p><strong>N.T. measures –&nbsp;&nbsp;&nbsp;&nbsp;mm (within normal range)</strong></p>
+<p></p>
+<p><strong>Suggested target scan between -19 to 22 weeks.</strong></p>
+<p></p>
+<p><strong>Advice follow up</strong></p>
+<p></p>
+<p><strong>This is not anomaly scan</strong></p>
+<p></p>
+<p>(It must be noted that detailed fetal anatomy may not always be visible due to technical</p>
+<p>difficulties related to fetal position, amniotic fluid volume, fetal movement and abdominal</p>
+<p>wall thickness. Therefore, all fetal anomalies may not necessarily be detected at every examination).</p>
+<p></p>
+<p> I, <strong>Dr. ____________ </strong>declare that while conducting USG on <strong>MRS. </strong>I have neither detected nor disclosed the sex of her fetus to anybody in any manner.</p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
   },
   {
-    id: 'tpl-usg-obst-doppler',
-    name: 'COLOR DOPPLER OBSTETRICS SONOGRAPHY',
-    category: 'Radiology',
-    department: 'Obstetric Ultrasound',
-    htmlContent: `
-      <h3>COLOR DOPPLER OBSTETRICS SONOGRAPHY</h3>
-      <p><strong>LMP:</strong> &nbsp;&nbsp;&nbsp;&nbsp; <strong>GA BY LMP:</strong> &nbsp;&nbsp; weeks &nbsp;&nbsp; days &nbsp;&nbsp;&nbsp;&nbsp; <strong>EDD BY LMP:</strong></p>
-      <p>Gravid uterus reveals single live fetus in cephalic presentation with regular cardiac activity and movements (FHR: … BPM).</p>
-      <p>Amniotic fluid is adequate (AFI: … cm). Placenta is posterior & grade II maturity, well away from internal os. Internal os is closed.</p>
-      <p><strong>The fetal growth parameters are as follows :</strong></p>
-      <table style="width: 100%; border-collapse: collapse; margin-top: 8px; margin-bottom: 12px; border: 1px solid #000;">
-        <tbody>
-          <tr><td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold; width: 25%;">BPD</td><td style="border: 1px solid #000; padding: 6px 12px; width: 25%;">&nbsp; cm</td><td style="border: 1px solid #000; padding: 6px 12px; width: 25%;">&nbsp; wks</td><td style="border: 1px solid #000; padding: 6px 12px; width: 25%;">&nbsp; days</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold;">HC</td><td style="border: 1px solid #000; padding: 6px 12px;">&nbsp; cm</td><td style="border: 1px solid #000; padding: 6px 12px;">&nbsp; wks</td><td style="border: 1px solid #000; padding: 6px 12px;">&nbsp; days</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold;">AC</td><td style="border: 1px solid #000; padding: 6px 12px;">&nbsp; cm</td><td style="border: 1px solid #000; padding: 6px 12px;">&nbsp; wks</td><td style="border: 1px solid #000; padding: 6px 12px;">&nbsp; days</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 12px; font-weight: bold;">FL</td><td style="border: 1px solid #000; padding: 6px 12px;">&nbsp; cm</td><td style="border: 1px solid #000; padding: 6px 12px;">&nbsp; wks</td><td style="border: 1px solid #000; padding: 6px 12px;">&nbsp; days</td></tr>
-        </tbody>
-      </table>
-      <p><strong>MGA :</strong> &nbsp;&nbsp;&nbsp; wks &nbsp;&nbsp; days &nbsp;&nbsp;&nbsp;&nbsp; <strong>Estimated fetal Wt. :</strong> &nbsp;&nbsp;&nbsp; gm (±10%)<br/><strong>EDD BY USG:</strong></p>
-      <p><strong>FETAL & UTERINE DOPPLER EVALUATION:</strong></p>
-      <table style="width: 100%; border-collapse: collapse; margin-top: 8px; margin-bottom: 12px; border: 1px solid #000;">
-        <thead>
-          <tr style="background-color: #f1f5f9; border-bottom: 1px solid #000;">
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: left; font-weight: bold;">Vessel</th>
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: center; font-weight: bold;">PI</th>
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: center; font-weight: bold;">RI</th>
-            <th style="border: 1px solid #000; padding: 6px 10px; text-align: center; font-weight: bold;">Percentile / Remarks</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Umbilical Artery</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.80</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.50</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">Normal</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Middle Cerebral Artery (MCA)</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">1.61</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.79</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">Normal</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Uterine Artery (Right)</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.77</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.52</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">Normal</td></tr>
-          <tr><td style="border: 1px solid #000; padding: 6px 10px; font-weight: bold;">Uterine Artery (Left)</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.62</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">0.44</td><td style="border: 1px solid #000; padding: 6px 10px; text-align: center;">Normal</td></tr>
-        </tbody>
-      </table>
-      <p><strong>Cerebroplacental Ratio (CPR):</strong> 2.0 (Normal &gt; 1.08)<br/>Ductus venosus shows normal forward flow with positive A wave. Umbilical vein shows normal non-pulsatile flow.</p>
-      <p style="font-size: 0.9em; margin-top: 14px; color: #333;">(It must be noted that detailed fetal anatomy may not always be visible due to technical difficulties related to fetal position, amniotic fluid volume, fetal movement and abdominal wall thickness. Therefore, all fetal anomalies may not necessarily be detected at every examination).</p>
-      <p style="font-size: 0.9em; font-weight: bold; color: #111;">I, Dr. SHRUTI KUCHARIYA declare that while conducting USG on MRS. I have neither detected nor disclosed the sex of her fetus to anybody in any manner.</p>
-    `,
-    defaultImpression: 'Single live intrauterine fetus of about   weeks  days (± 2 week) of gestational age. COLOR DOPPLER OBSTETRICS INDICES ARE NORMAL.',
-    defaultRecommendations: 'Follow-up growth and Doppler scan as clinically advised.'
+    id: "tpl-usg-obst-doppler",
+    name: "COLOR DOPPLER OBSTETRICS SONOGRAPHY",
+    category: "Radiology",
+    department: "Obstetric Ultrasound",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>COLOR DOPPLER OBSTETRICS SONOGRAPH</strong></u></h3>
+<p><strong>LMP-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;GA BY LMP-  weeks  days&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;EDD BY LMP –</strong></p>
+<p>Gravid uterus reveal <strong>single live</strong> fetus in <strong>cephalic</strong> presentation with following parameters:</p>
+<table><tbody>
+<tr>
+<td><p>BPD</p></td>
+<td><p>cm</p></td>
+<td><p>Wks</p></td>
+<td><p>days</p></td>
+</tr>
+<tr>
+<td><p>HC</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+<tr>
+<td><p>AC</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+<tr>
+<td><p>FL</p></td>
+<td><p>cm</p></td>
+<td><p>wks</p></td>
+<td><p>days</p></td>
+</tr>
+</tbody></table>
+<p><strong>MGA :&nbsp;&nbsp;&nbsp;&nbsp;wks&nbsp;&nbsp;&nbsp;&nbsp;day</strong></p>
+<p>Fetal cardiac activity is seen &amp; is regular<strong> FHR –  Bpm.</strong> Fetal movements are seen.</p>
+<p>Amniotic fluid is adequate (AFI  - cm) .</p>
+<p>Placenta <strong>is posterior &amp; grade II </strong>is away from os. Internal os is closed.</p>
+<p>Estimated fetal Wt. :<strong>  gm</strong> ( +/-10 %)</p>
+<p><strong>EDD BY USG –</strong></p>
+<p><strong>DOPPLER</strong></p>
+<p>Uterine umbilical &amp; middle cerebral artery reveal normal wave form &amp; indices</p>
+<p>for gestational age.</p>
+<table><tbody>
+<tr>
+<th><p></p></th>
+<th><p>PI</p></th>
+<th><p>RI</p></th>
+<th><p>Percentile</p></th>
+</tr>
+<tr>
+<td><p>Umbilical</p></td>
+<td><p>0.8</p></td>
+<td><p>0.5</p></td>
+<td><p>Normal</p></td>
+</tr>
+<tr>
+<td><p>Middle cerebral artery</p></td>
+<td><p>1.61</p></td>
+<td><p>0.79</p></td>
+<td><p>Normal</p></td>
+</tr>
+<tr>
+<td><p>Uterine Rt :-</p></td>
+<td><p>0.77</p></td>
+<td><p>0.52</p></td>
+<td><p>Normal</p></td>
+</tr>
+<tr>
+<td><p>Lt :-</p></td>
+<td><p>0.62</p></td>
+<td><p>0.44</p></td>
+<td><p>Normal</p></td>
+</tr>
+</tbody></table>
+<p><strong>CPR:  2(Normal)</strong></p>
+<p></p>
+<p><strong>Ductus venous show normal flow and spectrum.</strong></p>
+<p><strong>Umbilical vein shows normal flow.</strong></p>
+<p><strong>IMPRESSION:-</strong></p>
+<p><strong>Single live intrauterine fetus of about  weeks  days (+/- 2 week) of gestational age.</strong></p>
+<p><strong>COLOR DOPPLER OBSTETRICS STUDY IS NORMAL.</strong></p>
+<p><strong>Advice follow up.</strong></p>
+<p><strong>This is not anomaly scan</strong></p>
+<p>(It must be noted that detailed fetal anatomy may not always be visible due to technical</p>
+<p>difficulties related to fetal position, amniotic fluid volume, fetal movement and abdominal</p>
+<p>wall thickness. Therefore, all fetal anomalies may not necessarily be detected at every examination).</p>
+<p></p>
+<p> I, <strong>Dr. ____________  </strong>declare that while conducting USG on <strong>MRS.</strong>  I have neither detected nor disclosed the sex of her fetus to anybody in any manner.</p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
   },
   {
     id: "tpl-usg-ovulation-study-folicular-study",
-    name: "USG OVULATION STUDY (FOLICULAR STUDY)",
+    name: "USG OVULATION STUDY (FOLLICULAR STUDY)",
     category: "Radiology",
     department: "Sonography / USG",
-    htmlContent: "<h3>SONOGRAPHY OVULATION STUDY</h3>\n<ul>\n  <li>LMP:-</li>\n  <li>Uterus is anteverted & normal in size for age shape & outlines.</li>\n  <li>Myometrial echotexture is smooth & homogenous.</li>\n  <li>Endometrial echoes are normal. Cervix & endocervical canal are normal.</li>\n  <li>Both ovaries are normal in size, shape & echotexture.</li>\n  <li>DATE</li>\n  <li>DAY OF MENSES</li>\n  <li>RT OVARY</li>\n  <li>LT OVARY</li>\n  <li>ENDOMETRIUM</li>\n  <li>POD</li>\n  <li>Day</li>\n  <li>6 x 5.5 mm</li>\n  <li>10 x 9mm</li>\n  <li>4.6 mm</li>\n  <li>DR</li>\n</ul>",
-    defaultImpression: "No significant abnormality detected on current sonographic examination.",
-    defaultRecommendations: "Clinical correlation and follow-up recommended."
+    htmlContent: `<h3 style="text-align: center;"><u><strong>SONOGRAPHY OVULATION STUDY</strong></u></h3>
+<p></p>
+<p><strong>LMP:-</strong></p>
+<p></p>
+<p>Uterus<strong> </strong>is anteverted &amp; normal in size for age shape &amp; outlines.</p>
+<p></p>
+<p>Myometrial echotexture is smooth &amp; homogenous.</p>
+<p></p>
+<p>Endometrial echoes are normal. Cervix &amp; endocervical canal are normal.</p>
+<p></p>
+<p>Both ovaries are normal in size, shape &amp; echotexture.</p>
+<p></p>
+<table><tbody>
+<tr>
+<th><p>DATE</p></th>
+<th><p>DAY OF MENSES</p></th>
+<th><p>RT OVARY</p></th>
+<th><p>LT OVARY</p></th>
+<th><p>ENDOMETRIUM</p></th>
+<th><p>POD</p></th>
+</tr>
+<tr>
+<td><p></p></td>
+<td><p>Day</p></td>
+<td><p>mm</p></td>
+<td><p>mm</p></td>
+<td><p>mm</p></td>
+<td><p></p></td>
+</tr>
+<tr>
+<td><p></p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p></p></td>
+</tr>
+<tr>
+<td><p></p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p></p></td>
+</tr>
+<tr>
+<td><p></p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p></p></td>
+</tr>
+</tbody></table>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
   },
   {
     id: "tpl-usg-pelvic",
     name: "USG PELVIC",
     category: "Radiology",
     department: "Sonography / USG",
-    htmlContent: "<h3>SONOGRAPHY PELVIC REGION</h3>\n<ul>\n  <li>Uterus is anteverted & normal in size, shape & outlines.</li>\n  <li>Uterus Size: cms .</li>\n  <li>Myometrial echotexture is smooth & homogenous.</li>\n  <li>Endometrial is (mm) normal in thickness.</li>\n  <li>Cervix & endocervical canal are normal.</li>\n  <li>Both ovaries are normal in size. Stroma is normal.</li>\n  <li>Right ovary vol.- cc</li>\n  <li>Left ovary vol.- cc</li>\n  <li>No evidence of free fluid seen in pouch of douglas.</li>\n</ul>",
-    defaultImpression: "\u2013 NO REMARKABLE ABNORMALTITY SEEN.",
-    defaultRecommendations: ".-Clinical correlation suggested."
+    htmlContent: `<h3 style="text-align: center;"><u><strong>SONOGRAPHY PELVIC REGION</strong></u></h3>
+<p></p>
+<p>Uterus is anteverted &amp; normal in size, shape &amp; outlines.</p>
+<p></p>
+<p>Uterus Size: cms.</p>
+<p></p>
+<p>Myometrial echotexture is smooth &amp; homogenous.</p>
+<p></p>
+<p>Endometrial is (mm) normal in thickness.</p>
+<p>Cervix &amp; endocervical canal are normal.</p>
+<p></p>
+<p>Both ovaries are normal in size. Stroma is normal.</p>
+<p>Right ovary vol.- cc</p>
+<p>Left ovary vol.- cc</p>
+<p>No evidence of free fluid seen in pouch of douglas.</p>
+<p></p>
+<p><strong>IMPRESSION –</strong></p>
+<p></p>
+<p><strong>NO REMARKABLE ABNORMALTITY SEEN.</strong></p>
+<p></p>
+<p><strong><em>Adv.-Clinical correlation suggested.</em></strong></p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
   },
   {
     id: "tpl-usg-perenium",
-    name: "USG PERENIUM",
+    name: "USG PERENIUM (PERIANAL)",
     category: "Radiology",
     department: "Sonography / USG",
-    htmlContent: "<h3>SONOGRAPHY \u2013 LOCAL REGION ( PERIANAL)</h3>\n<ul>\n  <li>No evidence of soft thickening / edema noted.</li>\n  <li>No evidence of solid / cystic lesion noted.</li>\n  <li>Underlying soft tissue appears normal.</li>\n  <li>No evidence of collection / abscess.</li>\n</ul>",
-    defaultImpression: "No significant abnormality detected on current sonographic examination.",
-    defaultRecommendations: "ice -  Clinical correlation and further evaluation if clinically indicated."
+    htmlContent: `<h3 style="text-align: center;"><u><strong>SONOGRAPHY – LOCAL REGION ( Perianal)</strong></u></h3>
+<p></p>
+<p>No evidence of soft thickening / edema noted.</p>
+<p></p>
+<p>No evidence of solid / cystic lesion noted.</p>
+<p></p>
+<p>Underlying soft tissue appears normal.</p>
+<p></p>
+<p>No evidence of collection / abscess.</p>
+<p></p>
+<p><strong><u> Advice -  Clinical correlation and further evaluation if clinically indicated.</u></strong></p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
   },
   {
     id: "tpl-usg-perinial",
-    name: "USG PERINIAL",
+    name: "USG PERINIAL (PERIANAL)",
     category: "Radiology",
     department: "Sonography / USG",
-    htmlContent: "<h3>SONOGRAPHY \u2013 LOCAL REGION ( PERIANAL)</h3>\n<ul>\n  <li>No evidence of soft thickening / edema noted.</li>\n  <li>No evidence of solid / cystic lesion noted.</li>\n  <li>Underlying soft tissue appears normal.</li>\n  <li>No evidence of collection / abscess.</li>\n</ul>",
-    defaultImpression: "No significant abnormality detected on current sonographic examination.",
-    defaultRecommendations: "ice -  Clinical correlation and further evaluation if clinically indicated."
+    htmlContent: `<h3 style="text-align: center;"><u><strong>SONOGRAPHY – LOCAL REGION ( Perianal)</strong></u></h3>
+<p></p>
+<p>No evidence of soft thickening / edema noted.</p>
+<p></p>
+<p>No evidence of solid / cystic lesion noted.</p>
+<p></p>
+<p>Underlying soft tissue appears normal.</p>
+<p></p>
+<p>No evidence of collection / abscess.</p>
+<p></p>
+<p><strong><u> Advice -  Clinical correlation and further evaluation if clinically indicated.</u></strong></p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
   },
   {
     id: "tpl-usg-renal-doppler",
     name: "USG RENAL DOPPLER",
     category: "Radiology",
     department: "Color Doppler",
-    htmlContent: "<h3>COLOR RENAL ARTERIAL DOPPLER</h3>\n<ul>\n  <li>Right kidney (10.7 x 5.2 cm) is normal in size, shape, outlines & echogenicity.</li>\n  <li>Mid cortical thickness and corticomedullary differentiation is normal.</li>\n  <li>Pelvicalyceal system and ureter is undilated on right side.</li>\n  <li>Left kidney (10.3 x 5.0 cm) is normal in size, shape, outlines & echogenicity.</li>\n  <li>Mid cortical thickness and corticomedullary differentiation is normal.</li>\n  <li>Pelvicalyceal system and ureter is undilated on left side.</li>\n  <li>Doppler evaluation (RIGHT KIDNEY)-</li>\n  <li>Right renal artery, segmental, interlobar, intralobular & arcuate arteries shows prominent flow with normal low resistance forward flow and normal spectral waveform.</li>\n  <li>Resistive index appears within normal limits (0.7)</li>\n  <li>RAR appears within normal limits.</li>\n  <li>Acceleration index & acceleration time appears within normal limits.</li>\n  <li>Doppler evaluation (LEFT KIDNEY)-</li>\n  <li>Left renal artery, segmental, interlobar, intralobular & arcuate arteries shows prominent flow with normal low resistance forward flow and normal spectral waveform.</li>\n  <li>Resistive index appears within normal limits (0.7)</li>\n  <li>RAR appears within normal limits.</li>\n  <li>Acceleration index & acceleration time appears within normal limits.</li>\n</ul>",
-    defaultImpression: "Normal USG B mode & colour doppler study.",
-    defaultRecommendations: "Clinic correlation & further evaluation"
+    htmlContent: `<h3 style="text-align: center;"><u><strong>COLOR RENAL ARTERIAL DOPPLER</strong></u></h3>
+<p></p>
+<p>Right kidney (cm) is normal in size, shape, outlines &amp; echogenicity.</p>
+<p>Mid cortical thickness and corticomedullary differentiation is normal.</p>
+<p>Pelvicalyceal system and ureter is undilated on right side.</p>
+<p></p>
+<p>Left kidney (cm) is normal in size, shape, outlines &amp; echogenicity.</p>
+<p>Mid cortical thickness and corticomedullary differentiation is normal.</p>
+<p>Pelvicalyceal system and ureter is undilated on left side.</p>
+<p></p>
+<p>Doppler evaluation (RIGHT KIDNEY)-</p>
+<p></p>
+<p>Right renal artery, segmental, interlobar, intralobular &amp; arcuate arteries shows prominent flow with normal low resistance forward flow and normal spectral waveform.</p>
+<p>Resistive index appears within normal limits (0.7)</p>
+<p>RAR appears within normal limits.</p>
+<p>Acceleration index &amp; acceleration time appears within normal limits.</p>
+<p></p>
+<p>Doppler evaluation (LEFT KIDNEY)-</p>
+<p></p>
+<p>Left renal artery, segmental, interlobar, intralobular &amp; arcuate arteries shows prominent flow with normal low resistance forward flow and normal spectral waveform.</p>
+<p>Resistive index appears within normal limits (0.7)</p>
+<p>RAR appears within normal limits.</p>
+<p>Acceleration index &amp; acceleration time appears within normal limits.</p>
+<p></p>
+<p><strong> Impression :- Normal USG B mode &amp; colour doppler study.</strong></p>
+<p></p>
+<p><strong>ADV:- Clinic correlation &amp; further evaluation</strong></p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
   },
   {
     id: "tpl-usg-scrotal-normal",
     name: "USG SCROTAL NORMAL",
     category: "Radiology",
     department: "Sonography / USG",
-    htmlContent: "<h3>SCROTAL SONOGRAPHY</h3>\n<ul>\n  <li>Bilateral testis appears normal in size shape and echotexture.</li>\n  <li>Bilateral epididymis and spermatic cord appears normal in size shape and echotexture.</li>\n  <li>Right testis \u2013 3.7 x 2.9 x 1.8 cm (vol \u2013 10 cc)</li>\n  <li>Left testis \u2013 3.7 x 2.6 x 2.7 cm (vol \u2013 14 cc)</li>\n  <li>No focal lesion seen.</li>\n  <li>No e/o hydrocele.</li>\n  <li>No evidence of varicocele.</li>\n  <li>Testicular artery, capsular artery and intra testicular arteries shows normal flow bilaterally.</li>\n</ul>",
-    defaultImpression: "\u2013 No remarkable abnormality seen.",
-    defaultRecommendations: "(ADV- Follow up and clinico pathological correlation.) DR"
+    htmlContent: `<h3 style="text-align: center;"><u><strong>SCROTAL SONOGRAPHY</strong></u></h3>
+<p></p>
+<p>Bilateral testis appears normal in size shape and echotexture.</p>
+<p></p>
+<p>Bilateral epididymis and spermatic cord appears normal in size shape and echotexture.</p>
+<p></p>
+<p>Right testis –  x x cm (vol –  cc)</p>
+<p>Left testis – x x cm (vol –  cc)</p>
+<p></p>
+<p>No focal lesion seen.</p>
+<p></p>
+<p>No e/o hydrocele.</p>
+<p></p>
+<p>No evidence of varicocele.</p>
+<p></p>
+<p>Testicular artery, capsular artery and intra testicular arteries shows normal flow bilaterally.</p>
+<p></p>
+<p><strong>IMPRESSION – No remarkable abnormality seen.</strong></p>
+<p></p>
+<p><strong>(ADV- Follow up and clinico pathological correlation.)</strong></p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
   },
   {
     id: "tpl-usg-shoulder",
-    name: "USG SHOULDER",
+    name: "USG SHOULDER (ROTATOR CUFF)",
     category: "Radiology",
     department: "Sonography / USG",
-    htmlContent: "<h3>SONOGRAPHY \u2013\u00a0LEFT\u00a0SHOULDER (ROTATOR CUFF)</h3>\n<ul>\n  <li>Left subscapularis, supra-spinatus infra-spinatus tendon appear normal in sonomorphology.</li>\n  <li>Left\u00a0long head of bicep Tendon present in bicipital grove.</li>\n  <li>Bicipital grove appears normal.</li>\n  <li>Tendon appears normal in sonomorphology.</li>\n  <li>Left\u00a0subscapularis, infra-spinatus tendon appear normal in sonomorphology.</li>\n  <li>Left acromio-clavicular joint appears normal.</li>\n  <li>No obvious tendon tear seen.</li>\n  <li>No obvious peritendinous collection / increased vascularity noted.</li>\n  <li>No obvious bursal fluid seen.</li>\n  <li>Visualized muscles show normal sonomorphology.</li>\n  <li>No collection/ focal lesion seen.</li>\n</ul>",
-    defaultImpression: "NO REMARKABLE SONOGRAPHIC ABNORMALITY SEEN.. Clinical correlation and further evaluation (MRI shoulder) suggested. DR",
-    defaultRecommendations: "Clinical correlation and follow-up recommended."
-  },
-  {
-    id: "tpl-usg-upper-limb-arterial-venous-system",
-    name: "USG UPPER LIMB ARTERIAL VENOUS SYSTEM",
-    category: "Radiology",
-    department: "Sonography / USG",
-    htmlContent: "<h3>B - MODE & COLOUR DOPPLER STUDY OF ARTERIAL AND VENOUS  SYSTEM OF LEFT UPPER LIMB PERFORMED WITH HIGH FREQUENCY (7 TO 11 MHZ) LINEAR PROBE.</h3>\n<ul>\n  <li>Findings:-</li>\n  <li>Bilateral  subclavian, axillary, brachial, radial and ulnar artery shows normal colour flow, spectrum and velocity.</li>\n  <li>Vessels (venous) examined are subclavian vein, axillary, cephalic, basilic, radial, ulnar veins which are normal in coarse and caliber & are normally compressible.</li>\n  <li>No evidence of thrombus noted.</li>\n</ul>",
-    defaultImpression: "Normal bilateral upper limb arterial and venous doppler study.",
-    defaultRecommendations: "Clinical correlation and further evaluation."
-  },
-  {
-    id: "tpl-usg-whole-abdomen-female-1",
-    name: "USG WHOLE ABDOMEN FEMALE (1)",
-    category: "Radiology",
-    department: "Sonography / USG",
-    htmlContent: "<h3>SONOGRAPHY - WHOLE ABDOMEN</h3>\n<ul>\n  <li>Liver is normal in size ( cm) and echotexture.</li>\n  <li>Intra and extra-hepatic biliary radicals are not dilated.</li>\n  <li>Hepatic vein & Portal vein appear normal & un-dilated.</li>\n  <li>CBD is normal in caliber & un-dilated.</li>\n  <li>Gall bladder is well distended with echo-free lumen. Wall thickness is normal.</li>\n  <li>Spleen is normal in size ( cms) and echotexture.</li>\n  <li>Pancreas is normal in size and echotexture.</li>\n  <li>Right kidney is normal in size (x cms), shape, outlines & echotexture.</li>\n  <li>Mid cortical thickness and cortico-medullary differentiation is normal.</li>\n  <li>Pelvicalyceal system is un-dilated on right side.</li>\n  <li>Right ureter is undilated. No calculi seen at VUJ & PUJ.</li>\n  <li>Left kidney is normal in size ( x cms), shape, outlines & echotexture.</li>\n  <li>Mid cortical thickness and cortico-medullary differentiation is normal.</li>\n  <li>Pelvicalyceal system is un-dilated on left side.</li>\n  <li>Left ureter is undilated. No calculi seen at VUJ & PUJ.</li>\n  <li>IVC and abdominal aorta are normal in caliber.</li>\n  <li>Urinary bladder is normal in shape & contours. Its wall is normal.</li>\n  <li>Uterus is anteverted and normal in size ( x  x  cm) shape and echotexture. Myometrial echotexture is homogenous.</li>\n  <li>Cervix and endocervical canal appears normal.</li>\n  <li>Endometrium echoes are normal\u00a0mm.</li>\n  <li>Both ovaries are normal in size, shape and echotexture.</li>\n  <li>Right ovary approx. vol.- cc</li>\n  <li>Left ovary approx. vol.-\u00a0cc</li>\n  <li>There is no definite evidence of lymphadenopathy.</li>\n</ul>",
-    defaultImpression: "\u2013\u00a0No significant abnormality seen.",
-    defaultRecommendations: ".-Clinical correlation suggested."
-  },
-  {
-    id: "tpl-usg-whole-abdomen-female-nivedita-maam-copy",
-    name: "USG WHOLE ABDOMEN FEMALE NIVEDITA MAAM  - Copy",
-    category: "Radiology",
-    department: "Sonography / USG",
-    htmlContent: "<h3>SONOGRAPHY - WHOLE ABDOMEN</h3>\n<ul>\n  <li>Liver is normal in size (cm) and echotexture.</li>\n  <li>Intra and extra-hepatic biliary radicals are not dilated.</li>\n  <li>Hepatic vein & Portal vein appear normal & un-dilated.</li>\n  <li>CBD is normal in caliber & un-dilated.</li>\n  <li>Gall bladder is well distended with echo-free lumen. Wall thickness is normal.</li>\n  <li>Spleen is normal in size (cms) and echotexture.</li>\n  <li>Pancreas is normal in size and echotexture.</li>\n  <li>Both kidneys are normal in size  shape, outlines & echotexture.</li>\n  <li>Cortico-medullary differentiation is normal.</li>\n  <li>Pelvicalyceal system is un-dilated on both sides.</li>\n  <li>Both ureters are undilated.</li>\n  <li>Right kidney \u2013 cm                                               Left kidney - cm</li>\n  <li>Urinary bladder is normal in shape & contours. Its wall is normal.</li>\n  <li>No evidence of intra-abdominal lymphadenopathy.</li>\n  <li>No e/o ascites.</li>\n  <li>Uterus is anteverted and normal in size (cm) shape and echotexture. Myometrial echotexture is homogenous.</li>\n  <li>Cervix and endocervical canal appears normal.</li>\n  <li>Endometrium echoes are normal\u00a0mm.</li>\n  <li>Both ovaries are normal in size, shape and echotexture.</li>\n  <li>Right ovary approx. cm vol.- cc</li>\n  <li>Left ovary approx.  cm vol- cc</li>\n</ul>",
-    defaultImpression: "\u2013\u00a0No significant abnormality seen.",
-    defaultRecommendations: ".-Clinical correlation suggested."
-  },
-  {
-    id: "tpl-usg-wholw-abdomen-male-nivedita-maam-copy",
-    name: "USG WHOLW ABDOMEN MALE NIVEDITA MAAM - Copy",
-    category: "Radiology",
-    department: "Sonography / USG",
-    htmlContent: "<h3>SONOGRAPHY - WHOLE ABDOMEN</h3>\n<ul>\n  <li>Liver is normal in size ( cm) and echotexture.</li>\n  <li>Intra and extra-hepatic biliary radicals are not dilated.</li>\n  <li>Hepatic vein & Portal vein appear normal & un-dilated.</li>\n  <li>CBD is normal in caliber & un-dilated.</li>\n  <li>Gall bladder is well distended with echo-free lumen. Wall thickness is normal.</li>\n  <li>Spleen is normal in size (cms) and echotexture.</li>\n  <li>Pancreas is normal in size and echotexture.</li>\n  <li>Both kidneys are normal in size  shape, outlines & echotexture.</li>\n  <li>Cortico-medullary differentiation is normal.</li>\n  <li>Pelvicalyceal system is un-dilated on both sides.</li>\n  <li>Both ureters are undilated.</li>\n  <li>Right kidney \u2013 cm                                               Left kidney \u2013 cm</li>\n  <li>Urinary bladder is normal in shape & contours .Its wall is normal.</li>\n  <li>No evidence of intra-abdominal lymphadenopathy.</li>\n  <li>No e/o ascites.</li>\n  <li>Prostate is normal in size, shape and echotexture.</li>\n</ul>",
-    defaultImpression: "No significant abnormality seen.",
-    defaultRecommendations: "(ADV- clinical & pathological correlation.)"
-  },
-  {
-    id: "tpl-usg-wholw-abdomen-male",
-    name: "USG WHOLW ABDOMEN MALE",
-    category: "Radiology",
-    department: "Sonography / USG",
-    htmlContent: "<h3>SONOGRAPHY - WHOLE ABDOMEN</h3>\n<ul>\n  <li>Liver is normal in size (cm) and shows normal echotexture.</li>\n  <li>Intra and extra-hepatic biliary radicales are not dilated.</li>\n  <li>Hepatic vein & Portal vein appear normal & undilated.</li>\n  <li>CBD is normal in caliber & undilated.</li>\n  <li>Gall bladder is well distended with echo-free lumen. Wall thickness is normal.</li>\n  <li>Spleen is normal in size (cm) and echotexture.</li>\n  <li>Visualized part of Pancreas is normal in size and echotexture.</li>\n  <li>Right kidney is normal in size (cms), shape, outlines & echotexture.</li>\n  <li>Mid cortical thickness and cortico-medullary differentiation is normal.</li>\n  <li>Pelvicalyceal system is un-dilated on right side.</li>\n  <li>Right ureter is undilated. No calculi seen at VUJ & PUJ.</li>\n  <li>Left kidney is normal in size (cms), shape, outlines & echotexture.</li>\n  <li>Mid cortical thickness and cortico-medullary differentiation is normal.</li>\n  <li>Pelvicalyceal system is un-dilated on left side.</li>\n  <li>Left ureter is undilated. No calculi seen at VUJ & PUJ.</li>\n  <li>IVC and abdominal aorta are normal in caliber.</li>\n  <li>No evidence of intra-abdominal lymphadenopathy & ascites.</li>\n  <li>Urinary bladder is normal in shape & contours .Its wall is normal.</li>\n  <li>Prostate is normal in size, shape and echotexture.</li>\n</ul>",
-    defaultImpression: "No significant abnormality seen.",
-    defaultRecommendations: "(ADV- clinical & pathological correlation.)"
-  },
-  {
-    id: "tpl-echo-normal-report",
-    name: "echo normal report",
-    category: "Cardiology",
-    department: "2D Echocardiography",
-    htmlContent: "<h3>ECHOCARDIOGRAPHY REPORT</h3>\n<ul>\n  <li>M MODE DIMENSIONS</li>\n  <li>Aorta  :    2.5         cmIVS (d)       :  0.8        cm</li>\n  <li>Left atrium:    2.6        cmIVS(s)       :    1.2      cm</li>\n  <li>LVPW (d):    0.9        cm LVID (d)    :   3.7       cm</li>\n  <li>LVPW(s):    1.3        cm LVID (s)   :     2.5      cm</li>\n  <li>RVID (d):                MPA :</li>\n  <li>LVEF                 :   65         %</li>\n  <li>CHAMBERS</li>\n  <li>Left atrium: Normal</li>\n  <li>Left atrial appendage:            Visualized/clear</li>\n  <li>Left ventricle:            Normal</li>\n  <li>Aorta:Normal</li>\n  <li>IVC:Normal</li>\n  <li>Right Atrium:Normal</li>\n  <li>Right ventricle:Normal</li>\n  <li>Pulmonary artery:Normal</li>\n  <li>Inter ventricular septum:Intact</li>\n  <li>IVS motion:Normal</li>\n  <li>Inter atrial septum          :Intact</li>\n  <li>VALVES:</li>\n  <li>MorphologyAnte grade flow          Regurgitation</li>\n  <li>PulmonaryNormalV (max) = 0.97        m/s                  NO PR</li>\n  <li>AorticNormalV (max) = 1.22         m/s         NO AR</li>\n  <li>MitralAML: NormalE wave = 0.73          m/s         TRIVIAL MR</li>\n  <li>PML NormalA wave = 0.47          m/s</li>\n  <li>E/A ratio &gt; 1</li>\n  <li>DT = 141       ms</li>\n  <li>Tricuspid Normal                           V (max) = 2.34 m/s(21 mmHg)     TRIVIAL TR</li>\n  <li>RWMA                    NONE.</li>\n  <li>PERICARDIUM      NORMAL.</li>\n  <li>Wilkin\u2019s Score:RigiditycalcificationThicknesssubvalvular</li>\n  <li>REMARKS:</li>\n  <li>Echogenicity good. Echo window good.</li>\n</ul>",
-    defaultImpression: "FINAL IMPRESSION: NORMAL VALVULAR ECHOES AND CHAMBER DIMENSIONS. NO RWMA. TRIVIAL MR, TRIVIAL TR (PASP 26 mmHg). NORMAL LV SYSTOLIC FUNCTION. LVEF 65 %. NO CLOT / VEGETATION / EFFUSION. Please correlate clinically & with other investigations:",
-    defaultRecommendations: "Clinical correlation and follow-up recommended."
-  },
-  {
-    id: "tpl-findings",
-    name: "findings",
-    category: "Radiology",
-    department: "Sonography / USG",
-    htmlContent: "<h3>FINDINGS</h3>\n<ul>\n  <li>No significant abnormality detected.</li>\n  <li>Few sub centimetric sized lymph nodes are note in pre and paraaortic region largest measuring 7.0 x 2.5 mm.</li>\n  <li>Multiple variable size mesenteric lymph node noted in pre and paraaortic region largest measuring of approx. 1.3 x 0.7 cm. S/O Mesenteric lymphadenopathy.</li>\n  <li>MESENTERIC LYMPHADENOPATHY.</li>\n  <li>PROSTATE</li>\n  <li>BENIGN PROSTATIC HYPERPLASIA</li>\n  <li>Prostate- is enlarged and Measures approx. (  4.7 x 4.7 x 3.7) cm with weight approx. (43.0) gm with median lobe indentation into the lumen of urinary bladder. Per prostatic fat planes are well maintained. No calcification is seen.</li>\n</ul>",
-    defaultImpression: "No significant abnormality detected on current sonographic examination.",
-    defaultRecommendations: "PROSTATOMEGALY WITH WEIGHT APPROX. (43.0) GM WITH MEDIAN LOBE INDENTATION INTO THE LUMEN OF URINARY BLADDER S/O BENIGN PROSTATIC HYPERPLASIA. (Adv: Serum PSA correlation) LIVER . BOWEL WALL MILD SPLENOMEGALY. A 1.1 x 0.3 cm calcified granuloma is seen in right lobe segment VII. S/O calcified granuloma. CALCIFIED GRANULOMA IN RIGHT LOBE SEGMENT VII OF THE LIVER. BOWEL There is evidence of increased symmetrical wall thickening and submucosal echogenicity in large bowel loops (descending and sigmoid colon) s/o Colitis. COLITIS AS DECRIBED. EXCESSIVE BOWEL GASEOUS SHADOWS. GALL BLADDER Gall Bladder is contracted (Post prandial status). Gall Bladder Well distended with a calculus of approx. size 16mm noted within GB lumen S/O cholelithiasis. No evidence of cholecystitis at current scan. CHOLELITHIASIS. Gall bladder show multiple (5-6) calculi in gall bladder lumen, largest measuring/average measuring 5.7 mm. No evidence of cholecystitis at current scan. CHOLELITHIASIS Gall Bladder Well distended. Normal  wall. Lumen echofree. There is evidence of an echogenic calculus of approx. size 4 mm within proximal part of CBD s/o choledocholithiasis. CHOLEDOCHOLITHIASIS. Gall Bladder is partially contracted a with slightly thickened wall (maximum wall thickness approx.5.2 mm) and few (3-4)  echogenic foci - calculi  largest measuring~ (13.1) mm in size with sliver of sludge  noted within the lumen of gall bladder .Findings are concerning for  calculus  cholecystitis . F/S/O CALCULUS CHOLECYSTITIS Gall Bladder partially distended. Wall  appears oedematous and thickened (maximum wall thickness approx.5.2 mm), with mild pericholecystic fluid. Lumen is echofree.Findings are concerning for acalculus cholecystitis. F/S/O ACALCULUS CHOLECYSTITIS URINARY BLADDER Cystitis Urinary Bladder Well distended. Normal wall. No evidence of any filling defect is seen within it. There is e/o low level echoes noted within the lumen of urinary bladder \u2026s/o\u2026cystitis. CYSTITIS AS DESCRIBED (ADV: URINE R/M CORRELATION). Urinary Bladder Well distended. Wall appears mildly thickened and irregular  (maximum thickness approx. 0.60 cm ) with e/o  multiple echoes noted within the lumen of urinary bladder \u2026s/o\u2026chronic cystitis. Chronic cystitis as described (Adv: Urine r/m correlation). Urinary Bladder Well distended. Normal wall.  An echogenic focus --- calculus is noted within the lumen of urinary bladder measuring ~(0.92)cm in size. Vesical calculus as described above. KIDNEY There is e/o a left renal calculus , measuring ~(7.9)mm, noted at middle calyx of left kidney. No dilatation of pelvicalyceal system noted. LEFT RENAL CALCULUS There are few calculi (2-3) with distal posterior acoustic shadowing noted in left kidney measuring 7 mm at lower calyx, 6mm at middle calyx and 8mm at upper calyx. No dilatation of pelvicalyceal system noted. FEW LEFT RENAL CALCULI AS DESCRIBED. There are few calculi (2-3) with distal posterior acoustic shadowing noted at middle calyx of left kidney largest measuring 8 mm. No dilatation of pelvicalyceal system noted. FEW LEFT RENAL CALCULI AS DESCRIBED. Multiple left renal calculi are noted, largest of the few measuring approx. (1.27)cm at upper calyx, approx. (1.32)cm at middle calyx and approx. ( 0.77)cm in size at lower calyx of left kidney. MULTIPLE LEFT RENAL CALCULI AS DESCRIBED. There are few tiny ( 2-3)  concretion of average size 2-3 mm  with distal posterior acoustic shadowing noted  at lower calyx of left kidney. LEFT RENAL CONCRETIONS. There is e/o a right upper/mid/lower ureteric calculus measuring ~(16.4)mm in size,3.5 cm from PUJ (pelvi-ureteric junction) leading to right sided upstream mild hydro-ureteronephrosis. RIGHT UPPER URETERIC CALCULUS LEADING TO MILD HYDRO-URETERONEPHROSIS. There is e/o a right lower ureteric calculus measuring ~(16.4)mm in size,just at crossing over of pelvic vessels, leading to right sided upstream mild hydro-ureteronephrosis. RIGHT LOWER URETERIC CALCULUS LEADING TO MILD HYDRO-URETERONEPHROSIS as described. There is e/o an echogenic focus --- calculus, measuring ~(7.9)mm, noted at left vesico-ureteric junction (VUJ) leading to left sided upstream mild hydroureteronephrosis. LEFT VUJ CALCULUS LEADING TO MILD HYDRO-URETERONEPHROSIS. There is e/o an echogenic focus --- calculus, measuring ~(7.9)mm, noted at left pelvi-ureteric junction (PUJ) leading to left sided upstream mild hydronephrosis. LEFT PUJ CALCULUS LEADING TO MILD HYDRONEPHROSIS. There is a simple cystic lesion seen at mid pole of right kidney, largest measuring approx. 1.3 x 1.2 cm seen. RIGHT SIMPLE RENAL CYST. OBSTRETRICS The limitations of ultrasound in detection of congenital anomalies in pregnant female with thick abdomen was described in detail to the patient. Placenta (Developing) posterior. Grade 0,\u00a0low lying reaching the internal os. Need follow up F/S/O LOW LYING PLACENTA. A mild subchorionic haemorrhage is noted ,measuring approx.  (0.38 x 0.23)cm in size. (Involving less than 5% of the periphery.) F/S/O MILD SUBCHORIONIC HEMORRHAGE. Endometrium is heterogeneously hyperechoic. It measures 2.03 X 0.82 cm involving posterior and anterior lip at fundal  region. On doppler there is low resistance peripheral flow. F/S/O RETAINED PRODUCT OF CONCEPTION. F/S/O RETAINED PRODUCT OF CONCEPTION-LOW FLOW. ice -follow up scan. UTERUS Uterus is not visualised H/O surgery. Vaginal stump appears unremarkable. Bilateral adnexa appear unremarkable. Uterus is anteverted & bulky in size, (6x 5.9 x 4.4 )cm and shows heterogeneous myometrial Bulky uterus with heterogeneous myometrial echotexture Mild free fluid noted in P.O.D. A dominant follicle of approx. size x   cm noted in left ovary. A subcentimetric nabothian cyst noted in posterior cervical myometrium. ADENOMYOSIS Uterus is globular and bulky in size measuring ~(7.79 x 7.85 x 8.58)cm with volume ~(274.91)cc with asymmetrical wall thickness. here are diffuse areas of heterogeneously hyperechoic echogenicity with venetian blind appearance, with focal nodules and myometrial thickening present with indistinct margins and tiny cystic spaces within the myometrium. On. Colour doppler tortuous vessels are seen coursing through the abnormality. Endo-myometrial junction is lost at multiple places. F/S/O Adenomyotic changes. CERVICITES Cervix measures: 3.8 cm. There is minimal free fluid in cervical canal with hyperechoic bulky cervical lips. BULKY CERVIX-F/S/O CERVICITES. Cervix measures: 3.8 cm with bulky cervical lips. BULKY CERVIX-F/S/O CERVICITES. PCOD Both ovaries are bulky with multiple small follicles (more than 10 in each ovary, more than 2 mm size of each follicle) of varying sizes. These follicles are noted in the periphery of the ovaries with central echogenic stroma. Right ovary measures 2.7 x 3.4 x 2.3 cm volume approx. (11.6) cc. Left ovary measures 3.1 x 3.4 x 2.44 cm volume approx. (13.2) cc. BILATERAL POLYCYSTIC OVARIES. ise :- Hormonal Study & Clinical Correlation MORPHOLOGY Ovaries Both ovaries are bulky with multiple small follicles of varying sizes. These follicles are noted in the periphery of the ovaries with central echogenic stroma. Right ovary measures (3.4 x 2.7 x 3.8) cm volume approx. (18.4) cc. Left ovary measures (3.6 x 2.2 x 3.3) cm volume approx. (14.6) cc. BILATERAL POLYCYSTIC OVARIAN MORPHOLOGY. ise: - Hormonal Study & Clinical Correlation CYSTIC ENDOMETRIAL HYPERPLASIA Endometrial is thickened and hyperechoic with multiple small cystic changes S/O CYSTIC ENDOMETRIAL HYPERPLASIA. F/S/O CYSTIC ENDOMETRIAL HYPERPLASIA. HEMATOMETRA Endometrium is trilaminar. The endometrial lips are splayed with minimal anechoic fluid noted within the cavity. F/S/O MINIMAL HEMATOMETRA. SIMPLE CYST There is an anechoic thin walled cystic lesion of size x   x cm corresponding to () cc noted in the left ovary. The peripheral stroma of ovary appears normal ( meniscus sign noted). F/S/O LEFT OVARIAN SIMPLE CYST- BENIGN - O-RADS 2 HEMORRHAGIC CYST There is a thin walled unilocular cystic lesion with multiple thin septations ( avascular) of size x   x cm corresponding to () cc noted in the right ovary. The peripheral stroma of ovary appears normal ( meniscus sign noted). F/S/O RIGHT OVARIAN HEMORRHAGIC CYST- BENIGN - O-RADS 2 ENDOMETRIOMA There is a thin walled unilocular cystic lesion with low level internal echoes (avascular) of size 3.4 x 3.5x 2.8 cm corresponding to () cc noted in the right ovary. The peripheral stroma of ovary appears normal (meniscus sign noted). F/S/O RIGHT OVARIAN ENDOMETRIOMA - BENIGN - O-RADS 2. F/S/O RIGHT OVARIAN ENDOMETRIOMA - BENIGN - O-RADS 2 INTRAMURAL LEIOMYOMA There is evidence of a well-defined intramural hypoechoic mass lesion noted in the anterior wall of uterus. F/S/O intramural leiomyoma (category 4). NECK A well- defined spongiform hypoechoic lesion with few cystic areas and smooth margins noted in right lobe of thyroid. The lesion is wider than taller and shows no echogenic foci within. It measures (1.5x1.1) cm and shows mild internal & peripheral vascularity. F/S/O TIRADS-2 lesion likely adenoma. TIRADS-2 LESION LIKELY ADENOMA IN RIGHT LOBE OF THYROID AS DESCRIBED."
-  },
-  {
-    id: "tpl-lower-limb-artrial-and-venous-both",
-    name: "lower limb artrial and venous both",
-    category: "Radiology",
-    department: "Sonography / USG",
-    htmlContent: "<h3>COLOR SPECTRAL DOPPLER BILATERAL LOWER LIMB ARTERIAL AND VENOUS SYSTEM</h3>\n<ul>\n  <li>B - Mode & colour doppler study of arterial and venous system of lower limb performed with high frequency (7 to 11 MHz) linear probe.</li>\n  <li>Findings \u2013</li>\n  <li>ARTERIAL-</li>\n  <li>Bilateral CFA, SFA, DFA, popliteal artery, ATA & DPA show normal triphasic flow with normal PSV.</li>\n  <li>No significant stenosis seen upto DPA and distal PTA.</li>\n  <li>No evidence of thrombus/ plaque.</li>\n  <li>VENOUS -</li>\n  <li>Bilateral CFV, SFV, DFV, Popliteal, ATV, PTV, Peroneal were assessed.</li>\n  <li>All these vessels shows normal flow on color doppler and are normally compressible.</li>\n  <li>Bilateral GSV appear normal in course and caliber. Bilateral SFJ is competent.</li>\n  <li>Bilateral SSV appears normal in course and caliber. Bilateral SPJ is competent normal.</li>\n</ul>",
-    defaultImpression: "Normal Bilateral lower limb arterial and venous doppler study .",
-    defaultRecommendations: ".- clinical correlation and further evaluation suggested. DR"
+    htmlContent: `<h3 style="text-align: center;"><u><strong>SONOGRAPHY – LEFT SHOULDER (ROTATOR CUFF)</strong></u></h3>
+<p></p>
+<p>Left subscapularis, supra-spinatus infra-spinatus tendon appear normal in sonomorphology.</p>
+<p></p>
+<p>Left long head of bicep Tendon present in bicipital grove.</p>
+<p></p>
+<p>Bicipital grove appears normal.</p>
+<p></p>
+<p>Tendon appears normal in sonomorphology.</p>
+<p></p>
+<p>Left subscapularis, infra-spinatus tendon appear normal in sonomorphology.</p>
+<p></p>
+<p>Left acromio-clavicular joint appears normal.</p>
+<p></p>
+<p>No obvious tendon tear seen.</p>
+<p></p>
+<p>No obvious peritendinous collection / increased vascularity noted.</p>
+<p></p>
+<p>No obvious bursal fluid seen.</p>
+<p></p>
+<p>Visualized muscles show normal sonomorphology.</p>
+<p></p>
+<p> No collection/ focal lesion seen.</p>
+<p></p>
+<p><strong>IMPRESSION- NO REMARKABLE SONOGRAPHIC ABNORMALITY SEEN..</strong></p>
+<p></p>
+<p><strong>Clinical correlation and further evaluation (MRI shoulder) suggested.</strong></p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
   },
   {
     id: "tpl-usg-skull-head",
-    name: "usg skull head",
+    name: "USG SKULL HEAD (TRANSFONTANELLE)",
     category: "Radiology",
     department: "Sonography / USG",
-    htmlContent: "<h3>USG TRANS FONTANELLE</h3>\n<ul>\n  <li>Brain Parenchyma with bilateral hemispheres appears normal.</li>\n  <li>Ventricular system appears normal.</li>\n  <li>No evidence of mid line shift.</li>\n  <li>No evidence of any solid or cystic lesion noted.</li>\n  <li>Posterior fossa appears normal.</li>\n  <li>No evidence of herniation noted.</li>\n</ul>",
-    defaultImpression: "Normal USG trans fontanelle study.",
-    defaultRecommendations: "ised :- Clinical correlation"
+    htmlContent: `<h3 style="text-align: center;"><u><strong>USG Trans Fontanelle</strong></u></h3>
+<p></p>
+<p>Brain Parenchyma with bilateral hemispheres appears normal.</p>
+<p>Ventricular system appears normal.</p>
+<p>No evidence of mid line shift.</p>
+<p>No evidence of any solid or cystic lesion noted.</p>
+<p>Posterior fossa appears normal.</p>
+<p>No evidence of herniation noted.</p>
+<p></p>
+<p><strong>Impression :- Normal USG trans fontanelle study.</strong></p>
+<p></p>
+<p>Advised :- Clinical correlation</p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-usg-whole-abdomen-female-1",
+    name: "USG WHOLE ABDOMEN FEMALE",
+    category: "Radiology",
+    department: "Sonography / USG",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>SONOGRAPHY - WHOLE ABDOMEN</strong></u></h3>
+<p></p>
+<p>Liver is normal in size ( cm)<strong> </strong>and echotexture.</p>
+<p>Intra and extra-hepatic biliary radicals are not dilated.</p>
+<p>Hepatic vein &amp; Portal vein appear normal &amp; un-dilated.</p>
+<p>CBD is normal in caliber &amp; un-dilated.</p>
+<p></p>
+<p>Gall bladder is well distended with echo-free lumen. Wall thickness is normal.</p>
+<p>Spleen is normal in size<strong> </strong>( cms)<strong> </strong>and echotexture.</p>
+<p>Pancreas is normal in size and echotexture.</p>
+<p>Right kidney is normal in size (x cms), shape, outlines &amp; echotexture.</p>
+<p>Mid cortical thickness and cortico-medullary differentiation is normal.</p>
+<p>Pelvicalyceal system is un-dilated on right side.</p>
+<p>Right ureter is undilated. No calculi seen at VUJ &amp; PUJ.</p>
+<p></p>
+<p>Left kidney is normal in size ( x cms), shape, outlines &amp; echotexture.</p>
+<p>Mid cortical thickness and cortico-medullary differentiation is normal.</p>
+<p>Pelvicalyceal system is un-dilated on left side.</p>
+<p>Left ureter is undilated. No calculi seen at VUJ &amp; PUJ.</p>
+<p></p>
+<p>IVC and abdominal aorta are normal in calibre.</p>
+<p>Urinary bladder is normal in shape &amp; contours. Its wall is normal.</p>
+<p></p>
+<p>Uterus is anteverted and normal in size ( x  x  cm) shape and echotexture. Myometrial echotexture is homogenous.</p>
+<p>Cervix and endocervical canal appear normal.</p>
+<p>Endometrium echoes are normal mm.</p>
+<p></p>
+<p>Both ovaries are normal in size, shape and echotexture.</p>
+<p>Right ovary approx. vol.- cc</p>
+<p>Left ovary approx. vol.- cc</p>
+<p>There is no definite evidence of lymphadenopathy.</p>
+<p></p>
+<p><strong>IMPRESSION – No significant abnormality seen.</strong></p>
+<p></p>
+<p><strong>Adv.-Clinical correlation suggested.</strong></p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-usg-whole-abdomen-female-nivedita-maam-copy",
+    name: "USG WHOLE ABDOMEN FEMALE (DR. NIVEDITA)",
+    category: "Radiology",
+    department: "Sonography / USG",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>SONOGRAPHY - WHOLE ABDOMEN</strong></u></h3>
+<p></p>
+<p>Liver is normal in size (cm)<strong> </strong>and echotexture.</p>
+<p>Intra and extra-hepatic biliary radicals are not dilated.</p>
+<p>Hepatic vein &amp; Portal vein appear normal &amp; un-dilated.</p>
+<p>CBD is normal in caliber &amp; un-dilated.</p>
+<p></p>
+<p>Gall bladder is well distended with echo-free lumen. Wall thickness is normal.</p>
+<p>Spleen is normal in size<strong> </strong>(cms)<strong> </strong>and echotexture.</p>
+<p>Pancreas is normal in size and echotexture.</p>
+<p>Both kidneys are normal in size shape, outlines &amp; echotexture.</p>
+<p>Cortico-medullary differentiation is normal.</p>
+<p>Pelvicalyceal system is un-dilated on both sides.</p>
+<p>Both ureters are undilated.</p>
+<p>Right kidney – cm&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Left kidney – cm</p>
+<p></p>
+<p>Urinary bladder is normal in shape &amp; contours. Its wall is normal.</p>
+<p>No evidence of intra-abdominal lymphadenopathy.</p>
+<p>No e/o ascites.</p>
+<p></p>
+<p>Uterus is anteverted and normal in size cm shape and echotexture. Myometrial echotexture is homogenous.</p>
+<p>Cervix and endocervical canal appear normal.</p>
+<p>Endometrium echoes are normal  mm.</p>
+<p></p>
+<p>Both ovaries are normal in size, shape and echotexture.</p>
+<p>Right ovary approx. vol.- cc</p>
+<p>Left ovary approx. vol.- cc</p>
+<p></p>
+<p><strong>IMPRESSION – No significant abnormality seen.</strong></p>
+<p></p>
+<p><strong>Adv.-Clinical correlation suggested.</strong></p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-usg-wholw-abdomen-male-nivedita-maam-copy",
+    name: "USG WHOLE ABDOMEN MALE (DR. NIVEDITA)",
+    category: "Radiology",
+    department: "Sonography / USG",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>SONOGRAPHY - WHOLE ABDOMEN</strong></u></h3>
+<p></p>
+<p>Liver is normal in size ( cm)<strong> </strong>and echotexture.</p>
+<p>Intra and extra-hepatic biliary radicals are not dilated.</p>
+<p>Hepatic vein &amp; Portal vein appear normal &amp; un-dilated.</p>
+<p>CBD is normal in caliber &amp; un-dilated.</p>
+<p></p>
+<p>Gall bladder is well distended with echo-free lumen. Wall thickness is normal.</p>
+<p>Spleen is normal in size<strong> </strong>(cms)<strong> </strong>and echotexture.</p>
+<p>Pancreas is normal in size and echotexture.</p>
+<p>Both kidneys are normal in size shape, outlines &amp; echotexture.</p>
+<p>Cortico-medullary differentiation is normal.</p>
+<p>Pelvicalyceal system is un-dilated on both sides.</p>
+<p>Both ureters are undilated.</p>
+<p></p>
+<p>Right kidney – cm&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Left kidney – cm</p>
+<p></p>
+<p>Urinary bladder is normal in shape &amp; contours. Its wall is normal.</p>
+<p>No evidence of intra-abdominal lymphadenopathy.</p>
+<p>No e/o ascites.</p>
+<p></p>
+<p>Prostate is normal in size, shape and echotexture.</p>
+<p></p>
+<p><strong>IMPRESSION :-</strong></p>
+<p><strong>No significant abnormality seen.</strong></p>
+<p></p>
+<p> (ADV- clinical &amp; pathological correlation.)</p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
+  },
+  {
+    id: "tpl-usg-wholw-abdomen-male",
+    name: "USG WHOLE ABDOMEN MALE",
+    category: "Radiology",
+    department: "Sonography / USG",
+    htmlContent: `<h3 style="text-align: center;"><u><strong>SONOGRAPHY - WHOLE ABDOMEN</strong></u></h3>
+<p></p>
+<p><strong>Liver is normal in size (cm) and shows normal echotexture.</strong></p>
+<p>Intra and extra-hepatic biliary radicals are not dilated.</p>
+<p>Hepatic vein &amp; Portal vein appear normal &amp; undilated.</p>
+<p>CBD is normal in caliber &amp; undilated.</p>
+<p></p>
+<p>Gall bladder is well distended with echo-free lumen. Wall thickness is normal.</p>
+<p>Spleen is normal in size (cm) and echotexture.</p>
+<p>Visualized part of Pancreas is normal in size and echotexture.</p>
+<p></p>
+<p>Right kidney is normal in size (cms), shape, outlines &amp; echotexture.</p>
+<p>Mid cortical thickness and cortico-medullary differentiation is normal.</p>
+<p>Pelvicalyceal system is un-dilated on right side.</p>
+<p>Right ureter is undilated. No calculi seen at VUJ &amp; PUJ.</p>
+<p></p>
+<p>Left kidney is normal in size (cms), shape, outlines &amp; echotexture.</p>
+<p>Mid cortical thickness and cortico-medullary differentiation is normal.</p>
+<p>Pelvicalyceal system is un-dilated on left side.</p>
+<p>Left ureter is undilated. No calculi seen at VUJ &amp; PUJ.</p>
+<p></p>
+<p>IVC and abdominal aorta are normal in caliber.</p>
+<p>No evidence of intra-abdominal lymphadenopathy &amp; ascites.</p>
+<p></p>
+<p>Urinary bladder is normal in shape &amp; contours. Its wall is normal.</p>
+<p>Prostate is normal in size, shape and echotexture.</p>
+<p></p>
+<p><strong>IMPRESSION :-</strong></p>
+<p><strong>No significant abnormality seen.</strong></p>
+<p></p>
+<p> (ADV- clinical &amp; pathological correlation.)</p>`,
+    defaultImpression: '',
+    defaultRecommendations: ''
   },
   {
     id: 'tpl-urine-routine',
@@ -1339,7 +2401,7 @@ export const CLINICAL_TEMPLATES: ClinicalTemplate[] = [
 ];
 
 export interface TemplateLookupOptions {
-  testName?: string;
+  testName: string;
   category?: string;
   department?: string;
   gender?: string;
@@ -1347,51 +2409,25 @@ export interface TemplateLookupOptions {
   defaultTemplateId?: string;
 }
 
-/**
- * Intelligent gender detection from patient demographics or name honorifics.
- */
-export function detectGender(genderStr?: string, patientName?: string): 'male' | 'female' | 'unknown' {
-  const g = (genderStr || '').trim().toLowerCase();
-  const name = (patientName || '').trim().toLowerCase();
+const GENERIC_CATALOG_TEMPLATES = new Set([
+  'tpl-usg-abdomen',
+  'tpl-xray-chest',
+  'tpl-cbc-pathology',
+]);
 
-  // Explicit female cues
-  if (
-    g.startsWith('f') ||
-    g.includes('female') ||
-    g.includes('/ f') ||
-    g.includes('/f') ||
-    g === 'female' ||
-    name.startsWith('mrs.') ||
-    name.startsWith('mrs ') ||
-    name.startsWith('ms.') ||
-    name.startsWith('ms ') ||
-    name.startsWith('miss') ||
-    name.startsWith('smt.') ||
-    name.startsWith('smt ') ||
-    name.includes(' bee') ||
-    name.includes(' begum') ||
-    name.includes(' bai') ||
-    name.includes(' devi') ||
-    name.includes(' kaur')
-  ) {
+/**
+ * Safely normalizes patient gender using explicit gender string OR patient salutation prefix (Mr/Mrs/Master/Baby/Ms).
+ */
+export function detectGender(gender?: string, patientName?: string): 'male' | 'female' | 'unknown' {
+  const g = (gender || '').trim().toLowerCase();
+  if (g === 'female' || g === 'f' || g.startsWith('fem')) return 'female';
+  if (g === 'male' || g === 'm' || (g.startsWith('m') && !g.startsWith('miss') && !g.startsWith('mrs') && !g.startsWith('ms'))) return 'male';
+
+  const nameLower = (patientName || '').trim().toLowerCase();
+  if (/^(mrs|ms|miss|smt|kumari|baby\s*girl)\b\.?/i.test(nameLower)) {
     return 'female';
   }
-
-  // Explicit male cues
-  if (
-    g === 'm' ||
-    g.startsWith('m/') ||
-    g.includes('/ m') ||
-    g.includes('/m') ||
-    g === 'male' ||
-    name.startsWith('mr.') ||
-    name.startsWith('mr ') ||
-    name.startsWith('shri') ||
-    name.startsWith('master') ||
-    name.includes(' khan') ||
-    name.includes(' singh') ||
-    name.includes(' kumar')
-  ) {
+  if (/^(mr|shri|master|baby\s*boy)\b\.?/i.test(nameLower)) {
     return 'male';
   }
 
@@ -1400,12 +2436,12 @@ export function detectGender(genderStr?: string, patientName?: string): 'male' |
 
 /**
  * Intelligently matches a diagnostic test to its specialized clinical report template.
- * Guarantees that Pathology tests (CBC, Urine, Blood, Biochemistry) never accidentally open Sonography.
- * Accurately selects gender-appropriate templates (USG Abdomen Female vs Male, KUB Female vs Male).
+ * Guarantees Pathology tests never open Sonography, generic catalog placeholders don't override
+ * gender-specific Whole Abdomen / KUB templates, and every specialized radiology template resolves.
  */
 export function findTemplateForTest(options: TemplateLookupOptions): ClinicalTemplate {
-  // 1. Explicit template ID match if configured on test
-  if (options.defaultTemplateId) {
+  // 1. Only honor explicit non-generic template IDs immediately
+  if (options.defaultTemplateId && !GENERIC_CATALOG_TEMPLATES.has(options.defaultTemplateId)) {
     const directMatch = CLINICAL_TEMPLATES.find(t => t.id === options.defaultTemplateId);
     if (directMatch) return directMatch;
   }
@@ -1416,22 +2452,22 @@ export function findTemplateForTest(options: TemplateLookupOptions): ClinicalTem
   const resolvedGender = detectGender(options.gender, options.patientName);
 
   // 2. Pathology & Clinical Biochemistry Specific Mappings
-  if (/(\bcbc\b|hemogram|haemogram|blood\s*count|complete\s*blood|wbc|tlc|dlc|esr|platelet)/i.test(name)) {
+  if (/(\bcbc\b|hemogram|haemogram|blood\s*count|complete\s*blood|\bwbc\b|\btlc\b|\bdlc\b|\besr\b|platelet)/i.test(name)) {
     const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-cbc-pathology');
     if (tpl) return tpl;
   }
 
-  if (/(\blipid\b|cholesterol|triglyceride|hdl|ldl|vldl)/i.test(name)) {
+  if (/(\blipid\b|cholesterol|triglyceride|\bhdl\b|\bldl\b|\bvldl\b)/i.test(name)) {
     const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-lipid-profile');
     if (tpl) return tpl;
   }
 
-  if (/(\blft\b|liver\s*function|bilirubin|sgot|sgpt|ast|alt|alkaline\s*phosphatase|ggt)/i.test(name)) {
+  if (/(\blft\b|liver\s*function|bilirubin|\bsgot\b|\bsgpt\b|\bast\b|\balt\b|alkaline\s*phosphatase|\bggt\b)/i.test(name)) {
     const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-lft-biochem');
     if (tpl) return tpl;
   }
 
-  if (/(\bkft\b|\brft\b|kidney\s*function|renal\s*function|creatinine|urea|uric\s*acid|bun|electrolytes)/i.test(name)) {
+  if (/(\bkft\b|\brft\b|kidney\s*function|renal\s*function|creatinine|\burea\b|uric\s*acid|\bbun\b|electrolytes)/i.test(name)) {
     const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-kft-biochem');
     if (tpl) return tpl;
   }
@@ -1451,24 +2487,37 @@ export function findTemplateForTest(options: TemplateLookupOptions): ClinicalTem
     if (tpl) return tpl;
   }
 
-  if (/(\bvitamin\b|vit-d|25-oh|b12|cobalamin|cholecalciferol)/i.test(name)) {
+  if (/(\bvitamin\b|vit-d|25-oh|\bb12\b|cobalamin|cholecalciferol)/i.test(name)) {
     const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-vitamin-profile');
     if (tpl) return tpl;
   }
 
-  if (/(\bwidal\b|typhoid|dengue|ns1|malaria|\bmp\b|\bcrp\b|serology)/i.test(name)) {
+  if (/(\bwidal\b|typhoid|dengue|\bns1\b|malaria|\bmp\b|\bcrp\b|serology)/i.test(name)) {
     const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-serology-widal');
     if (tpl) return tpl;
   }
 
   // 3. Cardiology Mappings
-  if (/(\becho\b|echocardiography|2d\s*echo|color\s*doppler\s*eco|eco)/i.test(name)) {
+  if (/(\becho\b|echocardiography|2d\s*echo|color\s*doppler\s*eco|\beco\b)/i.test(name)) {
+    if (name.includes('arpit')) {
+      const arpit = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-echo-normal-formate-dr-arpit-sir');
+      if (arpit) return arpit;
+    }
     const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-echo-normal-report');
     if (tpl) return tpl;
   }
 
   // 4. Obstetric Ultrasound & Specialized Antenatal Scans
-  if (/(\btwin.*obs|obs.*twin|twin.*growth|twin.*doppler|twins)/i.test(name)) {
+  if (/(\bnt\s*scan\b|nt\/nb|nuchal)/i.test(name)) {
+    if (/\btwin/i.test(name)) {
+      const twinNt = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-nt-scan-for-twin');
+      if (twinNt) return twinNt;
+    }
+    const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-nt-scan');
+    if (tpl) return tpl;
+  }
+
+  if (/(\btwin.*obs|obs.*twin|twin.*growth|twin.*doppler|twins|twing)/i.test(name)) {
     if (/(\bdoppler\b)/i.test(name)) {
       const twinDoppler = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-twins-obst-doppler');
       if (twinDoppler) return twinDoppler;
@@ -1482,12 +2531,15 @@ export function findTemplateForTest(options: TemplateLookupOptions): ClinicalTem
     if (tpl) return tpl;
   }
 
-  if (/(\bnt\s*scan\b|nt\/nb|nuchal)/i.test(name)) {
-    const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-nt-scan');
-    if (tpl) return tpl;
-  }
-
-  if (/(\bearly\s*obs|early\s*obstetric|crl|g\s*sac|gestational\s*sac)/i.test(name)) {
+  if (/(\bearly\s*obs|early\s*obstetric|\bcrl\b|\bg\s*sac\b|gestational\s*sac|iugr|fetal\s*death)/i.test(name)) {
+    if (/(iugr|fetal\s*death|demise)/i.test(name)) {
+      const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-early-obst-iugr-fetal-death');
+      if (tpl) return tpl;
+    }
+    if (/(\bg\s*sac\b|gestational\s*sac)/i.test(name) && !/\bcrl\b/i.test(name)) {
+      const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-early-obst-g-sac');
+      if (tpl) return tpl;
+    }
     const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-early-obs-crl');
     if (tpl) return tpl;
   }
@@ -1508,17 +2560,50 @@ export function findTemplateForTest(options: TemplateLookupOptions): ClinicalTem
     if (tpl) return tpl;
   }
 
+  if (/(\brenal\s*doppler\b|renal\s*arterial)/i.test(name)) {
+    const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-renal-doppler');
+    if (tpl) return tpl;
+  }
+
+  if (/(\blower\s*limb.*arterial.*venous|\blower\s*limb.*both|arterial\s*and\s*venous.*lower)/i.test(name)) {
+    const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-lower-limb-artrial-and-venous-both');
+    if (tpl) return tpl;
+  }
+
   if (/(\blower\s*limb|dvt|venous\s*doppler)/i.test(name)) {
     const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-color-doppler-lower-limb-venous-system');
     if (tpl) return tpl;
   }
 
   if (/(\bupper\s*limb)/i.test(name)) {
-    const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-upper-limb-arterial-venous-system');
+    if (/venous/i.test(name)) {
+      const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-upper-limb-arterial-venous-system');
+      if (tpl) return tpl;
+    }
+    const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-right-upper-limb-arterial-system');
     if (tpl) return tpl;
   }
 
-  // 6. Specialized Organ Scans
+  // 6. Specialized Organ & Small-Parts Scans
+  if (/(gynecomastia|gynaecomastia)/i.test(name)) {
+    const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-pseudo-gynecomastia');
+    if (tpl) return tpl;
+  }
+
+  if (/(\btranscranial\b|neurosonogram|\bnsg\b|fontanelle)/i.test(name)) {
+    if (/skull|head|fontanelle/i.test(name)) {
+      const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-skull-head');
+      if (tpl) return tpl;
+    }
+    const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-transcranial');
+    if (tpl) return tpl;
+  }
+
+  if (/(\bskull\b|\bhead\b.*usg|usg.*head)/i.test(name)) {
+    const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-skull-head');
+    if (tpl) return tpl;
+  }
+
   if (/(\bbreast\b|mammograph|sonomammo)/i.test(name)) {
     const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-breast-memography');
     if (tpl) return tpl;
@@ -1534,13 +2619,28 @@ export function findTemplateForTest(options: TemplateLookupOptions): ClinicalTem
     if (tpl) return tpl;
   }
 
-  if (/(\bpelvic\b|\bpelvis\b|\btvs\b|uterus|adnexa|ovary|ovarian)/i.test(name)) {
-    const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-pelvic');
+  if (/(\bshoulder\b|rotator\s*cuff)/i.test(name)) {
+    const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-shoulder');
+    if (tpl) return tpl;
+  }
+
+  if (/(perinial|perineal|perenium|perianal)/i.test(name)) {
+    const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-perinial');
+    if (tpl) return tpl;
+  }
+
+  if (/(local\s*region|superficial\s*swelling|soft\s*tissue)/i.test(name)) {
+    const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-local-region');
     if (tpl) return tpl;
   }
 
   if (/(\bovulation\b|\bfollic|folliculometry)/i.test(name)) {
     const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-ovulation-study-folicular-study');
+    if (tpl) return tpl;
+  }
+
+  if (/(\bpelvic\b|\bpelvis\b|\btvs\b|uterus|adnexa|ovary|ovarian)/i.test(name) && !/abdomen/i.test(name) && !/kub/i.test(name)) {
+    const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-pelvic');
     if (tpl) return tpl;
   }
 
@@ -1589,11 +2689,15 @@ export function findTemplateForTest(options: TemplateLookupOptions): ClinicalTem
     if (echoTpl) return echoTpl;
   }
 
-  if (cat.includes('radio') || dept.includes('radio') || dept.includes('usg') || dept.includes('sono') || dept.includes('x-ray')) {
-    const findingsTpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-findings') || CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-abdomen');
-    if (findingsTpl) return findingsTpl;
+  if (options.defaultTemplateId) {
+    const fallbackMatch = CLINICAL_TEMPLATES.find(t => t.id === options.defaultTemplateId);
+    if (fallbackMatch) return fallbackMatch;
   }
 
-  // Final fallback
+  if (cat.includes('radio') || dept.includes('radio') || dept.includes('usg') || dept.includes('sono') || dept.includes('x-ray')) {
+    const usgTpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-abdomen');
+    if (usgTpl) return usgTpl;
+  }
+
   return CLINICAL_TEMPLATES[0];
 }
