@@ -2,9 +2,16 @@ import React, { useRef, useState, useEffect, useLayoutEffect, useCallback } from
 import { Printer, Download, X, Share2, FileText, Check, Settings2, Info } from 'lucide-react';
 import { DiagnosticReport, DiagnosticOrder, CenterBranch } from '../../types';
 import { ATLAS_LOGO_DATA_URI } from '../../assets/logo';
-import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
 import { printElement } from '../../utils/printUtility';
+import {
+  AtlasLetterheadTopHeader,
+  AtlasLetterheadWatermark,
+  AtlasLetterheadBottomFooter,
+} from './AtlasLetterheadBlocks';
+import {
+  dispatchReportPdfAndWhatsApp,
+  generateOfficialReportPdf,
+} from '../../utils/reportPdfGenerator';
 
 const MM_TO_PX = 3.7795275591;
 const A4_WIDTH_PX = Math.round(210 * MM_TO_PX); // 794px
@@ -26,8 +33,16 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
   const reportRef = useRef<HTMLDivElement>(null);
   const contentMeasureRef = useRef<HTMLDivElement>(null);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+  const [isSendingWhatsApp, setIsSendingWhatsApp] = useState(false);
+  const [dispatchBanner, setDispatchBanner] = useState<string | null>(null);
   const [previewZoom, setPreviewZoom] = useState<number>(0.75);
   const [measuredContentPx, setMeasuredContentPx] = useState<number>(500);
+
+  // Include Official Atlas Digital Letterhead whenever exporting PDF or sending on WhatsApp
+  const [includeLetterheadInPdf, setIncludeLetterheadInPdf] = useState<boolean>(() => {
+    const saved = localStorage.getItem('atlas_pdf_include_letterhead');
+    return saved !== null ? saved === 'true' : true;
+  });
 
   // Print Mode: 'LETTERHEAD' (Pre-printed Diagnostic Stationery) vs 'PLAIN' (Digital Letterhead)
   const [printMode, setPrintMode] = useState<'LETTERHEAD' | 'PLAIN'>(() => {
@@ -97,6 +112,10 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
     localStorage.setItem('atlas_editor_line_height', String(reportLineHeight));
   }, [reportLineHeight]);
 
+  useEffect(() => {
+    localStorage.setItem('atlas_pdf_include_letterhead', String(includeLetterheadInPdf));
+  }, [includeLetterheadInPdf]);
+
   const effectiveTopMm = printMode === 'LETTERHEAD' ? topMarginMm : (isOnePageFit ? 10 : 12);
   const effectiveBottomMm = printMode === 'LETTERHEAD' ? (isOnePageFit ? 18 : 22) : (isOnePageFit ? 12 : 14);
   const printablePageHeightPx = Math.round((297 - effectiveTopMm - effectiveBottomMm) * MM_TO_PX);
@@ -156,83 +175,78 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
   }, [onClose, handlePrint]);
 
   const handleDownloadPdf = async () => {
-    if (!reportRef.current) return;
     setIsGeneratingPdf(true);
     try {
-      const canvas = await html2canvas(reportRef.current, {
-        scale: 2,
-        useCORS: true,
-        logging: false,
-        backgroundColor: '#ffffff',
-        ignoreElements: (el) => el.classList.contains('no-print'),
-        onclone: (clonedDoc) => {
-          const wrap = clonedDoc.getElementById('atlas-preview-zoom-wrap');
-          if (wrap) (wrap as HTMLElement).style.zoom = '1';
-          const sheet = clonedDoc.getElementById('printable-report');
-          if (sheet) {
-            (sheet as HTMLElement).style.minHeight = 'auto';
-            (sheet as HTMLElement).style.height = 'auto';
-          }
-        }
+      const effectiveReport: DiagnosticReport = {
+        ...report,
+        fontSize: reportFontSize,
+        lineHeight: reportLineHeight,
+      };
+      const result = await generateOfficialReportPdf({
+        report: effectiveReport,
+        order,
+        center,
+        includeLetterhead: includeLetterheadInPdf,
+        isOnePageFit,
+        topMarginMm,
       });
-      const imgData = canvas.toDataURL('image/png');
-      const pdf = new jsPDF('p', 'mm', 'a4');
-      const imgWidth = 182;
-      const pageHeight = 297;
-      const leftMargin = 14;
-      const topMargin = printMode === 'LETTERHEAD' ? topMarginMm : 12;
-      const bottomMargin = printMode === 'LETTERHEAD' ? (isOnePageFit ? 18 : 22) : 12;
-      const printableHeight = pageHeight - topMargin - bottomMargin;
-      let renderWidth = imgWidth;
-      let renderHeight = (canvas.height * imgWidth) / canvas.width;
-
-      // When 1-Page Fit is on and report sits just slightly over 1 page, gently scale proportionally to keep doctor signoff on Page 1
-      if (isOnePageFit && renderHeight > printableHeight && renderHeight <= printableHeight * 1.18) {
-        const shrinkFactor = printableHeight / renderHeight;
-        renderHeight = printableHeight;
-        renderWidth = imgWidth * shrinkFactor;
-      }
-
-      let heightLeft = renderHeight;
-      let position = topMargin;
-
-      pdf.addImage(imgData, 'PNG', leftMargin + (imgWidth - renderWidth) / 2, position, renderWidth, renderHeight);
-      heightLeft -= (pageHeight - topMargin);
-
-      while (heightLeft > 2) {
-        position = heightLeft - renderHeight + topMargin;
-        pdf.addPage();
-        pdf.addImage(imgData, 'PNG', leftMargin + (imgWidth - renderWidth) / 2, position, renderWidth, renderHeight);
-        heightLeft -= pageHeight;
-      }
-
-      const pdfBlob = pdf.output('blob');
-      const blobUrl = URL.createObjectURL(pdfBlob);
-      const win = window.open(blobUrl, '_blank');
-      if (!win) {
-        pdf.save(`Atlas_Report_${report.patientName.replace(/\s+/g, '_')}_${report.testId}.pdf`);
-      }
+      result.pdf.save(result.fileName);
+      setDispatchBanner(
+        `Saved ${result.fileName}${includeLetterheadInPdf ? ' (with Official Atlas Letterhead)' : ''}.`
+      );
+      setTimeout(() => setDispatchBanner(null), 5000);
     } catch (err) {
       console.error('PDF Generation failed', err);
+      setDispatchBanner('PDF generation failed. Please try Print -> Save as PDF.');
     } finally {
       setIsGeneratingPdf(false);
     }
   };
 
-  const handleWhatsApp = () => {
+  const handleWhatsApp = async () => {
     let cleanPhone = (order?.patient?.phone || '').replace(/[^0-9]/g, '');
     if (cleanPhone.length === 10) cleanPhone = `91${cleanPhone}`;
+    const safeTestTitle =
+      (report.testName && report.testName !== 'Diagnostic Investigation' ? report.testName : '') ||
+      (order?.tests.map((t) => t.name).join(', ') || 'Diagnostic Report');
+    const clinicPhone = center?.phone || '91112-46208, 91112-46308';
+
     const msg = encodeURIComponent(
-      `*ATLAS DIAGNOSTICS CENTER*\n\n` +
+      `*ATLAS DIAGNOSTICS CENTRE*\n\n` +
       `Dear *${report.patientName}*,\n` +
-      `Your diagnostic report for *${report.testName}* is now *Ready & Authorized*.\n\n` +
+      `Your diagnostic report for *${safeTestTitle}* is *Ready & Authorized*.\n\n` +
       `• *UHID:* ${report.patientId}\n` +
       `• *Authorized By:* ${report.doctorName}\n` +
-      `• *Instant Report Download Link:* https://atlas-diagnostics.portal/report/${report.orderId}\n\n` +
-      `For any query, please call: ${center.phone}.\n` +
-      `_Thank you for choosing Atlas Diagnostics Center._`
+      `• *Report Status:* Official Signed PDF Attached (with Letterhead)\n\n` +
+      `For any query, please call: ${clinicPhone}.\n` +
+      `_Thank you for choosing Atlas Diagnostics Centre._`
     );
-    window.open(`https://wa.me/${cleanPhone}?text=${msg}`, '_blank');
+    const whatsappUrl = `https://wa.me/${cleanPhone}?text=${msg}`;
+
+    setIsSendingWhatsApp(true);
+    try {
+      const effectiveReport: DiagnosticReport = {
+        ...report,
+        fontSize: reportFontSize,
+        lineHeight: reportLineHeight,
+      };
+      await dispatchReportPdfAndWhatsApp({
+        report: effectiveReport,
+        order,
+        center,
+        whatsappUrl,
+        includeLetterhead: includeLetterheadInPdf,
+        onStatus: (statusMsg) => {
+          setDispatchBanner(statusMsg);
+          setTimeout(() => setDispatchBanner(null), 8000);
+        },
+      });
+    } catch (err) {
+      console.error('WhatsApp PDF dispatch failed', err);
+      window.open(whatsappUrl, '_blank');
+    } finally {
+      setIsSendingWhatsApp(false);
+    }
   };
 
   return (
@@ -283,10 +297,11 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={handleWhatsApp}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer shadow-xs"
+                disabled={isSendingWhatsApp}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-400 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer shadow-xs"
               >
                 <Share2 className="w-3.5 h-3.5" />
-                WhatsApp Patient
+                {isSendingWhatsApp ? 'Preparing PDF...' : 'WhatsApp + PDF'}
               </button>
               <button
                 onClick={handlePrint}
@@ -470,7 +485,38 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
                 <option value={1}>100%</option>
               </select>
             </div>
+
+            {/* PDF / WhatsApp Digital Letterhead Toggle */}
+            <label
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer transition-all ${
+                includeLetterheadInPdf
+                  ? 'bg-sky-50 text-sky-900 border-sky-300'
+                  : 'bg-slate-50 text-slate-600 border-slate-300'
+              }`}
+              title="Automatically include official Atlas Diagnostics header, watermark, and footer whenever exporting PDF or sending on WhatsApp"
+            >
+              <input
+                type="checkbox"
+                checked={includeLetterheadInPdf}
+                onChange={(e) => setIncludeLetterheadInPdf(e.target.checked)}
+                className="rounded accent-sky-600 cursor-pointer"
+              />
+              <span>Include Official Letterhead in PDF / WA</span>
+            </label>
           </div>
+
+          {dispatchBanner && (
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-emerald-900 bg-emerald-50 px-3 py-2 rounded-xl border border-emerald-300">
+              <span>{dispatchBanner}</span>
+              <button
+                type="button"
+                onClick={() => setDispatchBanner(null)}
+                className="text-emerald-700 hover:text-emerald-950 font-bold cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+          )}
 
           {/* Browser Tip Notice */}
           <div className="flex items-center gap-1.5 text-[11px] text-amber-700 bg-amber-50 px-3 py-1.5 rounded-xl border border-amber-200">
@@ -639,41 +685,11 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
               )}
 
               {/* Measured Printable Content Block */}
-              <div ref={contentMeasureRef} className="flex flex-col flex-none">
-                {printMode === 'PLAIN' && (
-                  <div className="pb-3 mb-2 border-b-2 border-black font-sans">
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="flex items-center gap-3">
-                        <img
-                          src={ATLAS_LOGO_DATA_URI}
-                          alt="Atlas Diagnostics"
-                          className="atlas-brand-logo h-14 w-auto object-contain"
-                        />
-                        <div>
-                          <h1 className="text-xl font-black text-black tracking-tight leading-none uppercase">
-                            ATLAS DIAGNOSTICS CENTRE
-                          </h1>
-                          <p className="text-xs font-bold text-sky-800 tracking-wider mt-0.5">
-                            CLARITY IN EVERY IMAGE...!
-                          </p>
-                          <p className="text-[10px] text-slate-700 font-medium mt-1">
-                            Advanced Ultrasound, Digital X-Ray, 2D Echo & Pathology Hub
-                          </p>
-                        </div>
-                      </div>
-                      <div className="text-right text-[10px] text-black space-y-0.5">
-                        <p className="font-bold">Tel: {center.phone}</p>
-                        <p>Email: atlasdiagnosticscentre@gmail.com</p>
-                        <p className="font-bold text-sky-800">SUNDAY OPEN</p>
-                        <p>Timing: 8:00 AM - 10:00 PM</p>
-                      </div>
-                    </div>
-                    <div className="mt-1.5 text-[10px] text-slate-700 border-t border-slate-200 pt-1 flex justify-between">
-                      <span>106, Ganesh Market, Survey No. 99/3/2, Near Ganesh Mandir, Khajrana, Indore</span>
-                      <span className="font-bold">Home Sample Collection Available</span>
-                    </div>
-                  </div>
-                )}
+              <div ref={contentMeasureRef} className="relative flex flex-col flex-1 justify-between">
+                {printMode === 'PLAIN' && <AtlasLetterheadWatermark />}
+
+                <div className="relative z-10 flex flex-col flex-none">
+                  {printMode === 'PLAIN' && <AtlasLetterheadTopHeader />}
 
                 {/* 2. Exact Stationery Patient Demographics Strip */}
                 {(() => {
@@ -835,17 +851,12 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
                   </div>
                 </div>
 
-                {/* 9. Digital Footer (Only displayed on Plain Paper mode) */}
+                </div>
+
+                {/* Official Bottom Stationery Footer (Only displayed in Plain Paper / Full Digital mode) */}
                 {printMode === 'PLAIN' && (
-                  <div className="mt-6 pt-3 border-t-2 border-black text-[10px] text-black flex items-center justify-between font-sans">
-                    <div>
-                      <p className="font-bold">ATLAS DIAGNOSTICS CENTRE • Indore</p>
-                      <p className="text-slate-600">106, Ganesh Market, Near Ganesh Mandir, Khajrana</p>
-                    </div>
-                    <div className="text-right">
-                      <p className="font-bold text-sky-800">Ph: 91112-46208, 91112-46308</p>
-                      <p className="text-slate-600">SUNDAY OPEN • 8:00 AM - 10:00 PM</p>
-                    </div>
+                  <div className="relative z-10 mt-6">
+                    <AtlasLetterheadBottomFooter phone={center.phone} />
                   </div>
                 )}
               </div>

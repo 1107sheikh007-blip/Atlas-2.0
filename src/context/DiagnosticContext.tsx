@@ -4632,21 +4632,28 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const saveReportDraft = (reportData: Partial<DiagnosticReport> & { orderId: string; testId: string }): DiagnosticReport => {
     const existingIndex = reports.findIndex(r => r.orderId === reportData.orderId && r.testId === reportData.testId);
     const order = allOrders.find(o => o.id === reportData.orderId);
+    const orderTest = order?.tests.find(t => t.id === reportData.testId);
     const test = tests.find(t => t.id === reportData.testId);
+    const resolvedTestName =
+      orderTest?.name ||
+      (reportData.testName && reportData.testName !== 'Diagnostic Investigation' ? reportData.testName : '') ||
+      test?.name ||
+      order?.tests[0]?.name ||
+      'Diagnostic Investigation';
 
     const fullReport: DiagnosticReport = {
       id: existingIndex >= 0 ? reports[existingIndex].id : `REP-${Date.now().toString().slice(-6)}`,
       orderId: reportData.orderId,
       testId: reportData.testId,
-      testName: test?.name || 'Diagnostic Investigation',
+      testName: resolvedTestName,
       patientId: order?.patientId || 'ATL-P-000',
       patientName: order?.patient?.name || 'Patient',
       patientAge: order?.patient?.age || 30,
       patientGender: order?.patient?.gender || 'Male',
-      category: test?.category || 'Radiology',
+      category: orderTest?.category || test?.category || 'Radiology',
       findingsHtml: reportData.findingsHtml || '<p>Report details in progress...</p>',
       impression: reportData.impression || '',
-      recommendations: reportData.recommendations || 'Clinical correlation suggested.',
+      recommendations: reportData.recommendations ?? '',
       doctorName: reportData.doctorName || 'Consultant Radiologist',
       doctorSpecialty: reportData.doctorSpecialty || 'Consultant Radiologist / Pathologist',
       doctorRegistrationNo: reportData.doctorRegistrationNo || 'DMC / 48291',
@@ -4656,7 +4663,8 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       authorizedAt: reportData.status === 'AUTHORIZED' ? new Date().toISOString() : undefined,
       attachments: reportData.attachments || [],
       analyzerGenerated: reportData.analyzerGenerated || false,
-      fontSize: reportData.fontSize
+      fontSize: reportData.fontSize,
+      lineHeight: reportData.lineHeight
     };
 
     if (existingIndex >= 0) {
@@ -4720,15 +4728,22 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       phoneWithCountry = `91${cleanPhone.slice(1)}`;
     }
 
+    const resolvedTestTitle =
+      (rep?.testName && rep.testName !== 'Diagnostic Investigation' ? rep.testName : '') ||
+      (order?.tests.map(t => t.name).join(', ') || 'Diagnostic Report');
+
+    const centerInfo = centers.find(c => c.id === order?.centerId) || selectedCenter;
+    const clinicPhone = centerInfo?.phone || '91112-46208, 91112-46308';
+
     const message = encodeURIComponent(
-      `*ATLAS DIAGNOSTICS CENTER & IMAGING HUB*\n\n` +
+      `*ATLAS DIAGNOSTICS CENTRE*\n\n` +
       `Dear *${order?.patient.name || 'Patient'}*,\n` +
-      `Your diagnostic report for *${rep?.testName || (order?.tests.map(t => t.name).join(', ') || 'Diagnostic Test')}* is now *Ready & Authorized*.\n\n` +
-      `• *UHID:* ${order?.patientId}\n` +
-      `• *Bill / Sample ID:* ${order?.barcode}\n` +
-      `• *Instant Report Download Link:* https://atlas-diagnostics.portal/report/${orderId}\n\n` +
-      `For any query, please call: +91 98765 43210.\n` +
-      `_Thank you for choosing Atlas Diagnostics Center._`
+      `Your diagnostic report for *${resolvedTestTitle}* is *Ready & Authorized*.\n\n` +
+      `• *UHID:* ${order?.patientId || rep?.patientId || ''}\n` +
+      `• *Bill / Sample ID:* ${order?.barcode || order?.invoiceNumber || ''}\n` +
+      `• *Report Status:* Official Signed PDF Attached (with Letterhead)\n\n` +
+      `For any query, please call: ${clinicPhone}.\n` +
+      `_Thank you for choosing Atlas Diagnostics Centre._`
     );
 
     const whatsappUrl = `https://wa.me/${phoneWithCountry}?text=${message}`;

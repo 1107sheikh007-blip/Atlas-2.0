@@ -18,6 +18,10 @@ import {
   buildConsolidatedBeneficiaries
 } from '../../utils/entityMatching';
 import {
+  dispatchReportPdfAndWhatsApp,
+  resolveReportForOrder
+} from '../../utils/reportPdfGenerator';
+import {
   Crown,
   TrendingUp,
   TrendingDown,
@@ -347,6 +351,7 @@ export const AdminDashboard: React.FC = () => {
   const [orderPaymentFilter, setOrderPaymentFilter] = useState<'ALL' | 'PAID' | 'DUE'>('ALL');
   const [invoiceModalOrder, setInvoiceModalOrder] = useState<DiagnosticOrder | null>(null);
   const [reportPrintModalOrder, setReportPrintModalOrder] = useState<DiagnosticOrder | null>(null);
+  const [whatsappBusyOrderId, setWhatsappBusyOrderId] = useState<string | null>(null);
 
   // Add Center Branch Modal State
   const [isAddCenterModalOpen, setIsAddCenterModalOpen] = useState(false);
@@ -3352,24 +3357,47 @@ export const AdminDashboard: React.FC = () => {
                               </button>
                             )}
 
-                            {/* WhatsApp Dispatch */}
+                            {/* WhatsApp Dispatch (Generates Official Letterhead PDF + Opens WhatsApp) */}
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={async () => {
                                 const waUrl = dispatchReportViaWhatsApp(ord.id, ord.patient.phone);
-                                window.open(waUrl, '_blank');
-                                showToast(`WhatsApp dispatched to ${ord.patient.name} (${ord.patient.phone})`);
+                                setWhatsappBusyOrderId(ord.id);
+                                try {
+                                  const resolvedRep = resolveReportForOrder(ord, rep || getReportByOrderId(ord.id));
+                                  const ordCenter = centers.find(c => c.id === ord.centerId) || selectedCenter;
+                                  await dispatchReportPdfAndWhatsApp({
+                                    report: resolvedRep,
+                                    order: ord,
+                                    center: ordCenter,
+                                    whatsappUrl: waUrl,
+                                    includeLetterhead: true,
+                                    onStatus: (msg) => showToast(msg),
+                                  });
+                                } catch (err) {
+                                  console.error('Admin WhatsApp PDF dispatch failed', err);
+                                  window.open(waUrl, '_blank');
+                                  showToast(`WhatsApp dispatched to ${ord.patient.name} (${ord.patient.phone})`);
+                                } finally {
+                                  setWhatsappBusyOrderId(null);
+                                }
                               }}
-                              disabled={!isReadyToDispatch}
-                              title={isReadyToDispatch ? '1-Click WhatsApp Dispatch' : 'Report not yet authorized'}
+                              disabled={!isReadyToDispatch || whatsappBusyOrderId === ord.id}
+                              title={isReadyToDispatch ? 'Generate Official Letterhead PDF & Send via WhatsApp' : 'Report not yet authorized'}
                               className={`px-2.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 transition-all shadow-xs ${
                                 isReadyToDispatch
-                                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer disabled:opacity-60'
                                   : 'bg-slate-100 text-slate-400 cursor-not-allowed'
                               }`}
                             >
                               <Share2 className="w-3.5 h-3.5" />
-                              <span>{ord.whatsappSent ? 'Resend WA' : 'WhatsApp'}</span>
+                              <span>
+                                {whatsappBusyOrderId === ord.id
+                                  ? 'PDF...'
+                                  : ord.whatsappSent
+                                    ? 'Resend WA'
+                                    : 'WhatsApp'}
+                              </span>
                             </button>
 
                             {/* Delete Button */}

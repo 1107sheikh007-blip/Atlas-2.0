@@ -20,6 +20,10 @@ import {
   normalizeEntityKey
 } from '../../utils/entityMatching';
 import {
+  dispatchReportPdfAndWhatsApp,
+  resolveReportForOrder
+} from '../../utils/reportPdfGenerator';
+import {
   UserPlus,
   Receipt,
   Barcode as BarcodeIcon,
@@ -841,6 +845,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
   // Modals & Popups
   const [invoiceModalOrder, setInvoiceModalOrder] = useState<DiagnosticOrder | null>(null);
   const [reportPrintModalOrder, setReportPrintModalOrder] = useState<DiagnosticOrder | null>(null);
+  const [whatsappBusyOrderId, setWhatsappBusyOrderId] = useState<string | null>(null);
   const [dueCollectOrder, setDueCollectOrder] = useState<DiagnosticOrder | null>(null);
   const [collectAmount, setCollectAmount] = useState<number>(0);
   const [collectMode, setCollectMode] = useState<PaymentMode>('Cash');
@@ -1447,10 +1452,26 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
     }
   };
 
-  const handleSendWhatsApp = (order: DiagnosticOrder) => {
+  const handleSendWhatsApp = async (order: DiagnosticOrder) => {
     const whatsappUrl = dispatchReportViaWhatsApp(order.id, order.patient.phone);
-    window.open(whatsappUrl, '_blank');
-    showToast(`WhatsApp report message opened for ${order.patient.name} (${order.patient.phone})`);
+    setWhatsappBusyOrderId(order.id);
+    try {
+      const rep = resolveReportForOrder(order, getReportByOrderId(order.id));
+      await dispatchReportPdfAndWhatsApp({
+        report: rep,
+        order,
+        center: selectedCenter,
+        whatsappUrl,
+        includeLetterhead: true,
+        onStatus: (msg) => showToast(msg),
+      });
+    } catch (err) {
+      console.error('WhatsApp PDF dispatch failed', err);
+      window.open(whatsappUrl, '_blank');
+      showToast(`WhatsApp report message opened for ${order.patient.name} (${order.patient.phone})`);
+    } finally {
+      setWhatsappBusyOrderId(null);
+    }
   };
 
   const handleCollectDueSubmit = (e: React.FormEvent) => {
@@ -3627,20 +3648,26 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                               </button>
                             )}
 
-                            {/* 1-Click WhatsApp Button for Report Dispatch */}
+                            {/* 1-Click WhatsApp Button for Report Dispatch (Includes Official Letterhead PDF) */}
                             <button
                               type="button"
                               onClick={() => handleSendWhatsApp(ord)}
-                              disabled={!isReadyToDispatch}
-                              title={isReadyToDispatch ? "1-Click WhatsApp Dispatch" : "Report not yet authorized by doctor"}
+                              disabled={!isReadyToDispatch || whatsappBusyOrderId === ord.id}
+                              title={isReadyToDispatch ? "Generate Letterhead PDF & Dispatch via WhatsApp" : "Report not yet authorized by doctor"}
                               className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-all shadow-xs ${
                                 isReadyToDispatch
-                                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white active:scale-95 cursor-pointer'
+                                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white active:scale-95 cursor-pointer disabled:opacity-60'
                                   : 'bg-slate-100 text-slate-400 cursor-not-allowed'
                               }`}
                             >
                               <Share2 className="w-3.5 h-3.5" />
-                              <span>{ord.whatsappSent ? 'Resend WA' : 'WhatsApp'}</span>
+                              <span>
+                                {whatsappBusyOrderId === ord.id
+                                  ? 'PDF...'
+                                  : ord.whatsappSent
+                                    ? 'Resend WA'
+                                    : 'WhatsApp'}
+                              </span>
                             </button>
 
                             {/* Deletion Button */}
