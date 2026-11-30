@@ -34,6 +34,7 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({ onClose })
     appointments,
     staff,
     doctorRoster,
+    reports,
     syncCatalogToSheets,
     reloadCatalogFromSheets,
     isOnline,
@@ -98,7 +99,9 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({ onClose })
       referrers,
       appointments,
       staff,
-      doctorRoster
+      doctorRoster,
+      undefined,
+      reports
     );
     setIsSyncingAll(false);
     setTestResult(res);

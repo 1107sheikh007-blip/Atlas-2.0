@@ -1,5 +1,6 @@
 import {
   DiagnosticOrder,
+  DiagnosticReport,
   DiagnosticTestItem,
   OperatingExpense,
   ReferringDoctor,
@@ -84,6 +85,9 @@ export interface SyncPayload {
     | 'DELETE_STAFF'
     | 'SYNC_DOCTOR_ROSTER'
     | 'DELETE_DOCTOR_ROSTER'
+    | 'SYNC_REPORT'
+    | 'SAVE_REPORT'
+    | 'AUTHORIZE_REPORT'
     | 'DELETE_TEST'
     | 'DELETE_ATTENDANCE'
     | 'SYNC_STAFF_ATTENDANCE'
@@ -145,6 +149,8 @@ export interface SyncPayload {
   staffList?: StaffEmployee[];
   doctorRoster?: DoctorRosterItem[];
   rosterDoctor?: DoctorRosterItem;
+  report?: DiagnosticReport;
+  reports?: DiagnosticReport[];
   test?: DiagnosticTestItem;
   tests?: DiagnosticTestItem[];
   activity?: any;
@@ -487,6 +493,47 @@ export const syncDoctorRosterToGoogleSheets = async (
   }
 };
 
+export const sanitizeReportForCloud = (report: DiagnosticReport): DiagnosticReport => {
+  const clean: DiagnosticReport = { ...report };
+  if (clean.doctorSignatureUrl?.startsWith('data:') && clean.doctorSignatureUrl.length > 4000) {
+    delete clean.doctorSignatureUrl;
+  }
+  if (clean.doctorSealUrl?.startsWith('data:') && clean.doctorSealUrl.length > 4000) {
+    delete clean.doctorSealUrl;
+  }
+  if (Array.isArray(clean.attachments)) {
+    clean.attachments = clean.attachments.map(att =>
+      att?.url?.startsWith('data:') && att.url.length > 4000
+        ? { ...att, url: '' }
+        : att
+    );
+  }
+  return clean;
+};
+
+export const syncReportToGoogleSheets = async (
+  report: DiagnosticReport
+): Promise<SyncResult> => {
+  try {
+    const cleanReport = sanitizeReportForCloud(report);
+    const res = await postToGoogleAppsScript({
+      action: 'SYNC_REPORT',
+      report: cleanReport
+    });
+    return forwardSyncResult(
+      res,
+      `Report #${report.id} (${report.testName}) synced to Reports_Master`,
+      `Failed to sync report #${report.id}`
+    );
+  } catch (err: any) {
+    return {
+      success: false,
+      message: `Report sync error: ${err.message}`,
+      timestamp: new Date().toISOString()
+    };
+  }
+};
+
 export const syncFullTestCatalogToGoogleSheets = async (
   tests: DiagnosticTestItem[]
 ): Promise<SyncResult> => {
@@ -621,6 +668,7 @@ export interface FetchDataResult {
   appointments?: PatientAppointment[];
   staff?: StaffEmployee[];
   doctorRoster?: DoctorRosterItem[];
+  reports?: DiagnosticReport[];
   deletedOrderIds?: string[];
   deletedPatientIds?: string[];
   deletedExpenseIds?: string[];
@@ -668,6 +716,7 @@ export const fetchOrdersAndDataFromGoogleSheets = async (): Promise<FetchDataRes
         appointments: Array.isArray(data.appointments) ? data.appointments : [],
         staff: Array.isArray(data.staff) ? data.staff : [],
         doctorRoster: Array.isArray(data.doctorRoster) ? data.doctorRoster : [],
+        reports: Array.isArray(data.reports) ? data.reports : undefined,
         deletedOrderIds: Array.isArray(data.deletedOrderIds) ? data.deletedOrderIds : [],
         deletedPatientIds: Array.isArray(data.deletedPatientIds) ? data.deletedPatientIds : [],
         deletedExpenseIds: Array.isArray(data.deletedExpenseIds) ? data.deletedExpenseIds : [],
@@ -1002,7 +1051,8 @@ export const syncFullBackupToGoogleSheets = async (
     doctors?: string[];
     tests?: string[];
     attendance?: string[];
-  }
+  },
+  reports?: DiagnosticReport[]
 ): Promise<SyncResult> => {
   try {
     const sanitizedOrders = (orders || []).map(o => {
@@ -1023,6 +1073,7 @@ export const syncFullBackupToGoogleSheets = async (
       appointments,
       staffList,
       doctorRoster,
+      reports: reports ? reports.map(sanitizeReportForCloud) : undefined,
       deletedOrderIds: deletedIds?.orders,
       deletedPatientIds: deletedIds?.patients,
       deletedExpenseIds: deletedIds?.expenses,

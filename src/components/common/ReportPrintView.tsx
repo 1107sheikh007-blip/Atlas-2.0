@@ -700,42 +700,45 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
                   const genderChar = gNorm.startsWith('F') ? 'F' : gNorm.startsWith('M') ? 'M' : gNorm;
                   const ageDisplay = report.patientAge !== undefined && report.patientAge !== null ? `${report.patientAge} Y/${genderChar}` : genderChar;
 
+                  const patFontSize = Math.max(15.5, Math.min(18, reportFontSize + 1));
+
                   return (
                     <div
-                      className="border-t border-b border-black py-1 px-0.5 mb-2 text-black"
+                      className="border-t border-b border-black py-1.5 px-0.5 text-black"
                       style={{
                         fontFamily: "'Times New Roman', Georgia, Times, serif",
-                        fontSize: `${Math.max(12, Math.min(14.5, reportFontSize - 0.5))}px`,
-                        lineHeight: 1.25,
+                        fontSize: `${patFontSize}px`,
+                        lineHeight: 1.3,
+                        marginBottom: '22px',
                       }}
                     >
                       <table style={{ width: '100%', borderCollapse: 'collapse', border: 'none' }}>
                         <tbody>
                           <tr>
-                            <td style={{ border: 'none', padding: '1px 6px 1px 0', width: '19%', fontWeight: 600, whiteSpace: 'nowrap', verticalAlign: 'top' }}>
+                            <td style={{ border: 'none', padding: '1px 6px 1px 0', width: '21%', fontWeight: 700, whiteSpace: 'nowrap', verticalAlign: 'top' }}>
                               Patient&apos;s Name :-
                             </td>
-                            <td style={{ border: 'none', padding: '1px 10px 1px 0', width: '49%', textTransform: 'uppercase', fontWeight: 500, verticalAlign: 'top' }}>
+                            <td style={{ border: 'none', padding: '1px 10px 1px 0', width: '47%', textTransform: 'uppercase', fontWeight: 600, verticalAlign: 'top' }}>
                               {report.patientName}
                             </td>
-                            <td style={{ border: 'none', padding: '1px 6px 1px 0', width: '13%', fontWeight: 600, whiteSpace: 'nowrap', verticalAlign: 'top' }}>
+                            <td style={{ border: 'none', padding: '1px 6px 1px 0', width: '13%', fontWeight: 700, whiteSpace: 'nowrap', verticalAlign: 'top' }}>
                               Age/Sex :-
                             </td>
-                            <td style={{ border: 'none', padding: '1px 0', width: '19%', whiteSpace: 'nowrap', verticalAlign: 'top' }}>
+                            <td style={{ border: 'none', padding: '1px 0', width: '19%', fontWeight: 600, whiteSpace: 'nowrap', verticalAlign: 'top' }}>
                               {ageDisplay}
                             </td>
                           </tr>
                           <tr>
-                            <td style={{ border: 'none', padding: '1px 6px 1px 0', fontWeight: 600, whiteSpace: 'nowrap', verticalAlign: 'top' }}>
+                            <td style={{ border: 'none', padding: '1px 6px 1px 0', fontWeight: 700, whiteSpace: 'nowrap', verticalAlign: 'top' }}>
                               Consultant By :-
                             </td>
-                            <td style={{ border: 'none', padding: '1px 10px 1px 0', textTransform: 'uppercase', fontWeight: 500, verticalAlign: 'top' }}>
+                            <td style={{ border: 'none', padding: '1px 10px 1px 0', textTransform: 'uppercase', fontWeight: 600, verticalAlign: 'top' }}>
                               {order?.referringDoctorName || 'Self'}
                             </td>
-                            <td style={{ border: 'none', padding: '1px 6px 1px 0', fontWeight: 600, whiteSpace: 'nowrap', verticalAlign: 'top' }}>
+                            <td style={{ border: 'none', padding: '1px 6px 1px 0', fontWeight: 700, whiteSpace: 'nowrap', verticalAlign: 'top' }}>
                               Date :-
                             </td>
-                            <td style={{ border: 'none', padding: '1px 0', whiteSpace: 'nowrap', verticalAlign: 'top' }}>
+                            <td style={{ border: 'none', padding: '1px 0', fontWeight: 600, whiteSpace: 'nowrap', verticalAlign: 'top' }}>
                               {formattedDate}
                             </td>
                           </tr>

@@ -12,6 +12,7 @@ import {
   Receipt,
   FileText,
   Download,
+  Eye,
   CheckCircle2,
   Clock,
   Edit3,
@@ -25,6 +26,7 @@ import { formatSafeDate } from '../../utils/dateUtils';
 import { ReportPrintView } from '../common/ReportPrintView';
 import { InvoiceReceiptModal } from '../common/InvoiceReceiptModal';
 import { useDiagnostic } from '../../context/DiagnosticContext';
+import { downloadOrderReportPdf, resolveReportForOrder } from '../../utils/reportPdfGenerator';
 
 interface PatientDetailsModalProps {
   patient: Patient;
@@ -442,15 +444,32 @@ export const PatientDetailsModal: React.FC<PatientDetailsModalProps> = ({
                             <span>Invoice Receipt</span>
                           </button>
 
-                          {isReady ? (
-                            <button
-                              type="button"
-                              onClick={() => setSelectedReportOrder(ord)}
-                              className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3.5 py-1.5 bg-sky-600 hover:bg-sky-500 text-white font-bold rounded-xl text-xs shadow-sm transition-all active:scale-95 cursor-pointer"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                              <span>Official Report (PDF)</span>
-                            </button>
+                          {isReady || rep ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedReportOrder(ord)}
+                                className="flex items-center justify-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold rounded-xl text-xs transition-colors cursor-pointer"
+                              >
+                                <Eye className="w-3.5 h-3.5 text-indigo-600" />
+                                <span>{rep?.status === 'DRAFT' && !isReady ? 'View Draft' : 'View Report'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  downloadOrderReportPdf({
+                                    order: ord,
+                                    report: rep,
+                                    center,
+                                    includeLetterhead: true,
+                                  }).catch(() => setSelectedReportOrder(ord));
+                                }}
+                                className="flex items-center justify-center gap-1.5 px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white font-bold rounded-xl text-xs shadow-sm transition-all active:scale-95 cursor-pointer"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>Download PDF</span>
+                              </button>
+                            </div>
                           ) : (
                             <span className="text-[11px] text-amber-600 font-semibold px-2">
                               Report Pending
@@ -487,24 +506,7 @@ export const PatientDetailsModal: React.FC<PatientDetailsModalProps> = ({
       {/* Sub-Modal: Official Report View */}
       {selectedReportOrder && (
         <ReportPrintView
-          report={getReportByOrderId(selectedReportOrder.id) || {
-            id: `REP-${selectedReportOrder.id.slice(-4)}`,
-            orderId: selectedReportOrder.id,
-            testId: selectedReportOrder.tests[0]?.id || 't-01',
-            testName: selectedReportOrder.tests.map(t => t.name).join(', '),
-            patientId: selectedReportOrder.patientId,
-            patientName: selectedReportOrder.patient.name,
-            patientAge: selectedReportOrder.patient.age,
-            patientGender: selectedReportOrder.patient.gender,
-            category: selectedReportOrder.tests[0]?.category || 'Pathology',
-            findingsHtml: '<p>Authorized test evaluation verified.</p>',
-            impression: 'Investigation parameters correlate clinically with reference findings.',
-            doctorName: selectedReportOrder.referringDoctorName || 'Consultant Specialist',
-            doctorSpecialty: 'Senior Clinical Consultant',
-            doctorRegistrationNo: 'MCI / 54201 / 2015',
-            status: 'AUTHORIZED',
-            attachments: []
-          }}
+          report={resolveReportForOrder(selectedReportOrder, getReportByOrderId(selectedReportOrder.id))}
           order={selectedReportOrder}
           center={center}
           onClose={() => setSelectedReportOrder(null)}

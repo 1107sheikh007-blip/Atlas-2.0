@@ -53,6 +53,7 @@ import {
   syncStaffToGoogleSheets,
   syncStaffAttendanceToGoogleSheets,
   syncDoctorRosterToGoogleSheets,
+  syncReportToGoogleSheets,
   deleteDoctorRosterFromGoogleSheets,
   deleteAppointmentFromGoogleSheets,
   deleteStaffFromGoogleSheets,
@@ -1053,10 +1054,78 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     } catch {}
   };
 
-  // In-memory & localStorage-backed cache tracking recently modified staff and order records to lock them from stale background overwrites
+  // In-memory & localStorage-backed cache tracking recently modified staff, order, and report records to lock them from stale background overwrites
   const dirtyStaffUpdatesRef = React.useRef<Map<string, { staff: StaffEmployee; timestamp: number }>>(new Map());
   const dirtyOrderUpdatesRef = React.useRef<Map<string, { order: DiagnosticOrder; timestamp: number }>>(loadPersistentOrderEdits());
   const staffRef = React.useRef<StaffEmployee[]>([]);
+  const reportsRef = React.useRef<DiagnosticReport[]>(reports);
+
+  const getReportIdentityKey = (r: Pick<DiagnosticReport, 'id' | 'orderId' | 'testId'>) =>
+    `${String(r.orderId || '').trim().toLowerCase()}::${String(r.testId || r.id || '').trim().toLowerCase()}`;
+
+  const loadPersistentReportEdits = (): Map<string, { report: DiagnosticReport; timestamp: number }> => {
+    const map = new Map<string, { report: DiagnosticReport; timestamp: number }>();
+    try {
+      const saved = localStorage.getItem(`${STORAGE_PREFIX}PENDING_REPORT_EDITS`);
+      if (saved) {
+        const arr = JSON.parse(saved);
+        if (Array.isArray(arr)) {
+          arr.forEach(([k, v]: [string, any]) => {
+            if (v && v.report) map.set(k, v);
+          });
+        }
+      }
+    } catch {}
+    return map;
+  };
+
+  const savePersistentReportEdits = (map: Map<string, { report: DiagnosticReport; timestamp: number }>) => {
+    try {
+      localStorage.setItem(`${STORAGE_PREFIX}PENDING_REPORT_EDITS`, JSON.stringify(Array.from(map.entries())));
+    } catch {}
+  };
+
+  const dirtyReportUpdatesRef = React.useRef<Map<string, { report: DiagnosticReport; timestamp: number }>>(loadPersistentReportEdits());
+  const reportSyncTimersRef = React.useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  const enrichReportSignatureFromStaff = React.useCallback((rep: DiagnosticReport, staffList: StaffEmployee[]): DiagnosticReport => {
+    if (rep.doctorSignatureUrl && rep.doctorSealUrl) return rep;
+    const norm = (v?: string) => String(v || '').toLowerCase().replace(/^(dr\.?|doctor)\s*/i, '').replace(/[^a-z0-9]/g, '');
+    const repDocKey = norm(rep.doctorName);
+    const matchedDoc = staffList.find(s => {
+      if (!s.signatureUrl && !s.sealUrl) return false;
+      const sKey = norm(s.name);
+      return Boolean(repDocKey && sKey && (sKey === repDocKey || sKey.includes(repDocKey) || repDocKey.includes(sKey)));
+    });
+    if (!matchedDoc) return rep;
+    return {
+      ...rep,
+      doctorSignatureUrl: rep.doctorSignatureUrl || matchedDoc.signatureUrl,
+      doctorSealUrl: rep.doctorSealUrl || matchedDoc.sealUrl
+    };
+  }, []);
+
+  const scheduleReportCloudSync = React.useCallback((report: DiagnosticReport) => {
+    const key = getReportIdentityKey(report);
+    dirtyReportUpdatesRef.current.set(key, { report, timestamp: Date.now() });
+    savePersistentReportEdits(dirtyReportUpdatesRef.current);
+
+    const existingTimer = reportSyncTimersRef.current.get(key);
+    if (existingTimer) clearTimeout(existingTimer);
+
+    const timer = setTimeout(() => {
+      reportSyncTimersRef.current.delete(key);
+      syncReportToGoogleSheets(report)
+        .then(res => {
+          if (res.success && res.verified) {
+            dirtyReportUpdatesRef.current.delete(key);
+            savePersistentReportEdits(dirtyReportUpdatesRef.current);
+          }
+        })
+        .catch(() => {});
+    }, 120);
+    reportSyncTimersRef.current.set(key, timer);
+  }, []);
 
   const markOrderDirty = React.useCallback((order: DiagnosticOrder) => {
     const now = Date.now();
@@ -1462,7 +1531,16 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           });
 
           if (invChanged && assignedId) {
-            setReports(prev => prev.map(r => (r.orderId === ord.id ? { ...r, orderId: assignedId } : r)));
+            setReports(prev =>
+              prev.map(r => {
+                if (r.orderId === ord.id) {
+                  const updatedRep = { ...r, orderId: assignedId };
+                  scheduleReportCloudSync(updatedRep);
+                  return updatedRep;
+                }
+                return r;
+              })
+            );
           }
         } else {
           failedCount++;
@@ -1512,6 +1590,24 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         if (res.success) {
           syncedCount++;
           setAllAppointments(prev => prev.map(a => a.id === apt.id ? { ...a, syncedToGoogleSheets: true } : a));
+        } else {
+          failedCount++;
+        }
+      } catch {
+        failedCount++;
+      }
+    }
+
+    // 5. Sync pending dirty diagnostic reports directly to Google Sheets
+    for (const [rKey, entry] of Array.from(dirtyReportUpdatesRef.current.entries())) {
+      try {
+        const res = await syncReportToGoogleSheets(entry.report);
+        if (res.success) {
+          syncedCount++;
+          if (res.verified) {
+            dirtyReportUpdatesRef.current.delete(rKey);
+            savePersistentReportEdits(dirtyReportUpdatesRef.current);
+          }
         } else {
           failedCount++;
         }
@@ -1946,6 +2042,69 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           } catch (e) {
             console.warn(e);
           }
+        }
+
+        // 8. DIAGNOSTIC REPORTS (Lab Tech drafts & authorized reports across all PCs)
+        if (sheetRes.reports !== undefined) {
+          totalNewOrUpdated += (sheetRes.reports || []).length;
+          setReports(prev => {
+            const mergedMap = new Map<string, DiagnosticReport>();
+
+            (sheetRes.reports || []).forEach((sr: DiagnosticReport) => {
+              const key = getReportIdentityKey(sr);
+              const dirty =
+                dirtyReportUpdatesRef.current.get(key) ||
+                dirtyReportUpdatesRef.current.get(String(sr.id || '').trim().toLowerCase());
+              const enrichedSheet = enrichReportSignatureFromStaff(sr, staffRef.current);
+              if (dirty && dirty.report) {
+                const dRep = dirty.report;
+                const hasSheetCaughtUp =
+                  dRep.status === sr.status &&
+                  (dRep.findingsHtml || '') === (sr.findingsHtml || '') &&
+                  (dRep.impression || '') === (sr.impression || '') &&
+                  (dRep.recommendations || '') === (sr.recommendations || '') &&
+                  (dRep.doctorName || '') === (sr.doctorName || '');
+                if (hasSheetCaughtUp) {
+                  dirtyReportUpdatesRef.current.delete(key);
+                  dirtyReportUpdatesRef.current.delete(String(sr.id || '').trim().toLowerCase());
+                  savePersistentReportEdits(dirtyReportUpdatesRef.current);
+                  mergedMap.set(key, enrichedSheet);
+                } else {
+                  mergedMap.set(key, dRep);
+                  if (Date.now() - dirty.timestamp > 8000) {
+                    dirty.timestamp = Date.now();
+                    savePersistentReportEdits(dirtyReportUpdatesRef.current);
+                    syncReportToGoogleSheets(dRep).catch(() => {});
+                  }
+                }
+              } else {
+                mergedMap.set(key, enrichedSheet);
+              }
+            });
+
+            prev.forEach(pr => {
+              const key = getReportIdentityKey(pr);
+              if (!mergedMap.has(key)) {
+                mergedMap.set(key, pr);
+              }
+            });
+
+            dirtyReportUpdatesRef.current.forEach(entry => {
+              const key = getReportIdentityKey(entry.report);
+              if (!mergedMap.has(key)) {
+                mergedMap.set(key, entry.report);
+              }
+            });
+
+            const combinedReports = Array.from(mergedMap.values());
+            reportsRef.current = combinedReports;
+            try {
+              localStorage.setItem(`${STORAGE_PREFIX}REPORTS`, JSON.stringify(combinedReports));
+            } catch (e) {
+              console.warn(e);
+            }
+            return combinedReports;
+          });
         }
         } else {
           setCloudSyncStatus('OFFLINE');
@@ -3045,6 +3204,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, [allOrders]);
 
   useEffect(() => {
+    reportsRef.current = reports;
     localStorage.setItem(`${STORAGE_PREFIX}REPORTS`, JSON.stringify(reports));
   }, [reports]);
 
@@ -4298,7 +4458,16 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         });
 
         if (invChanged && assignedId) {
-          setReports(prev => prev.map(r => (r.orderId === newOrder.id ? { ...r, orderId: assignedId } : r)));
+          setReports(prev =>
+            prev.map(r => {
+              if (r.orderId === newOrder.id) {
+                const updatedRep = { ...r, orderId: assignedId };
+                scheduleReportCloudSync(updatedRep);
+                return updatedRep;
+              }
+              return r;
+            })
+          );
         }
       }
     });
@@ -4626,11 +4795,18 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const getReportByOrderId = (orderId: string) => {
-    return reports.find(r => r.orderId === orderId);
+    const cleanId = String(orderId || '').trim().toLowerCase();
+    if (!cleanId) return undefined;
+    const cleanNoPrefix = cleanId.replace(/^(atl-ord-|atl-bar-)/i, '');
+    return reports.find(r => {
+      const rOrd = String(r.orderId || '').trim().toLowerCase();
+      return rOrd === cleanId || (cleanNoPrefix && rOrd.replace(/^(atl-ord-|atl-bar-)/i, '') === cleanNoPrefix);
+    });
   };
 
   const saveReportDraft = (reportData: Partial<DiagnosticReport> & { orderId: string; testId: string }): DiagnosticReport => {
-    const existingIndex = reports.findIndex(r => r.orderId === reportData.orderId && r.testId === reportData.testId);
+    const currentReports = reportsRef.current;
+    const existingIndex = currentReports.findIndex(r => r.orderId === reportData.orderId && r.testId === reportData.testId);
     const order = allOrders.find(o => o.id === reportData.orderId);
     const orderTest = order?.tests.find(t => t.id === reportData.testId);
     const test = tests.find(t => t.id === reportData.testId);
@@ -4642,15 +4818,15 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       'Diagnostic Investigation';
 
     const fullReport: DiagnosticReport = {
-      id: existingIndex >= 0 ? reports[existingIndex].id : `REP-${Date.now().toString().slice(-6)}`,
+      id: existingIndex >= 0 ? currentReports[existingIndex].id : `REP-${Date.now().toString().slice(-6)}`,
       orderId: reportData.orderId,
       testId: reportData.testId,
       testName: resolvedTestName,
-      patientId: order?.patientId || 'ATL-P-000',
-      patientName: order?.patient?.name || 'Patient',
-      patientAge: order?.patient?.age || 30,
-      patientGender: order?.patient?.gender || 'Male',
-      category: orderTest?.category || test?.category || 'Radiology',
+      patientId: order?.patientId || (existingIndex >= 0 ? currentReports[existingIndex].patientId : 'ATL-P-000'),
+      patientName: order?.patient?.name || (existingIndex >= 0 ? currentReports[existingIndex].patientName : 'Patient'),
+      patientAge: order?.patient?.age || (existingIndex >= 0 ? currentReports[existingIndex].patientAge : 30),
+      patientGender: order?.patient?.gender || (existingIndex >= 0 ? currentReports[existingIndex].patientGender : 'Male'),
+      category: orderTest?.category || test?.category || (existingIndex >= 0 ? currentReports[existingIndex].category : 'Radiology'),
       findingsHtml: reportData.findingsHtml || '<p>Report details in progress...</p>',
       impression: reportData.impression || '',
       recommendations: reportData.recommendations ?? '',
@@ -4667,15 +4843,15 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       lineHeight: reportData.lineHeight
     };
 
-    if (existingIndex >= 0) {
-      setReports(prev => {
-        const updated = [...prev];
-        updated[existingIndex] = fullReport;
-        return updated;
-      });
-    } else {
-      setReports(prev => [fullReport, ...prev]);
-    }
+    const nextReports = existingIndex >= 0
+      ? currentReports.map((r, idx) => (idx === existingIndex ? fullReport : r))
+      : [fullReport, ...currentReports];
+    reportsRef.current = nextReports;
+    setReports(nextReports);
+    try {
+      localStorage.setItem(`${STORAGE_PREFIX}REPORTS`, JSON.stringify(nextReports));
+    } catch {}
+    scheduleReportCloudSync(fullReport);
 
     logActivity('REPORT_DRAFTED', `Saved clinical report draft for ${fullReport.patientName} (${fullReport.testName})`, {
       orderId: reportData.orderId,
@@ -4689,26 +4865,58 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     reportId: string,
     doctorDetails: { name: string; specialty: string; regNo: string; signatureUrl?: string; sealUrl?: string }
   ) => {
-    let affectedOrderId = '';
-    setReports(prev => prev.map(rep => {
-      if (rep.id === reportId) {
-        affectedOrderId = rep.orderId;
-        return {
-          ...rep,
+    const existing = reportsRef.current.find(rep => rep.id === reportId);
+    const authorizedTimestamp = new Date().toISOString();
+    const updatedReport: DiagnosticReport | undefined = existing
+      ? {
+          ...existing,
           status: 'AUTHORIZED',
-          authorizedAt: new Date().toISOString(),
+          authorizedAt: authorizedTimestamp,
           doctorName: doctorDetails.name,
           doctorSpecialty: doctorDetails.specialty,
           doctorRegistrationNo: doctorDetails.regNo,
-          doctorSignatureUrl: doctorDetails.signatureUrl || rep.doctorSignatureUrl,
-          doctorSealUrl: doctorDetails.sealUrl || rep.doctorSealUrl
-        };
-      }
-      return rep;
-    }));
+          doctorSignatureUrl: doctorDetails.signatureUrl || existing.doctorSignatureUrl,
+          doctorSealUrl: doctorDetails.sealUrl || existing.doctorSealUrl
+        }
+      : undefined;
 
-    if (affectedOrderId) {
-      updateOrderStatus(affectedOrderId, 'VERIFIED');
+    if (updatedReport) {
+      const nextReports = reportsRef.current.map(rep => (rep.id === reportId ? updatedReport : rep));
+      reportsRef.current = nextReports;
+      setReports(nextReports);
+      try {
+        localStorage.setItem(`${STORAGE_PREFIX}REPORTS`, JSON.stringify(nextReports));
+      } catch {}
+      scheduleReportCloudSync(updatedReport);
+      if (updatedReport.orderId) {
+        updateOrderStatus(updatedReport.orderId, 'VERIFIED');
+      }
+    } else {
+      // Fallback functional state update in case caller invokes before ref populated
+      let fallbackOrderId = '';
+      setReports(prev =>
+        prev.map(rep => {
+          if (rep.id === reportId) {
+            fallbackOrderId = rep.orderId;
+            const mod: DiagnosticReport = {
+              ...rep,
+              status: 'AUTHORIZED',
+              authorizedAt: authorizedTimestamp,
+              doctorName: doctorDetails.name,
+              doctorSpecialty: doctorDetails.specialty,
+              doctorRegistrationNo: doctorDetails.regNo,
+              doctorSignatureUrl: doctorDetails.signatureUrl || rep.doctorSignatureUrl,
+              doctorSealUrl: doctorDetails.sealUrl || rep.doctorSealUrl
+            };
+            scheduleReportCloudSync(mod);
+            return mod;
+          }
+          return rep;
+        })
+      );
+      if (fallbackOrderId) {
+        updateOrderStatus(fallbackOrderId, 'VERIFIED');
+      }
     }
 
     logActivity('REPORT_AUTHORIZED', `Authorized & signed report #${reportId} by ${doctorDetails.name}`, {
@@ -5160,6 +5368,8 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setPatients([]);
     setAllOrders([]);
     setReports([]);
+    reportsRef.current = [];
+    dirtyReportUpdatesRef.current.clear();
     setStaff(CLEAN_STAFF);
     setAllExpenses([]);
     setCenters(INITIAL_CENTERS);

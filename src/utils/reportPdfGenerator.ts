@@ -192,20 +192,20 @@ export async function generateOfficialReportPdf(
       ${includeLetterhead ? buildLetterheadWatermarkHtml() : ''}
       <div style="position:relative;z-index:1;">
         <!-- Patient Demographics Strip -->
-        <div style="border-top:1px solid #000000;border-bottom:1px solid #000000;padding:4px 2px;margin-bottom:8px;font-family:'Times New Roman',Georgia,Times,serif;font-size:${Math.max(12, Math.min(14.5, fontSize - 0.5))}px;line-height:1.25;color:#000000;">
+        <div style="border-top:1px solid #000000;border-bottom:1px solid #000000;padding:6px 2px;margin-bottom:22px;font-family:'Times New Roman',Georgia,Times,serif;font-size:${Math.max(15.5, Math.min(18, fontSize + 1))}px;line-height:1.3;color:#000000;">
           <table style="width:100%;border-collapse:collapse;border:none;">
             <tbody>
               <tr>
-                <td style="border:none;padding:1px 6px 1px 0;width:19%;font-weight:600;white-space:nowrap;vertical-align:top;">Patient's Name :-</td>
-                <td style="border:none;padding:1px 10px 1px 0;width:49%;text-transform:uppercase;font-weight:500;vertical-align:top;">${escapeHtml(report.patientName || '')}</td>
-                <td style="border:none;padding:1px 6px 1px 0;width:13%;font-weight:600;white-space:nowrap;vertical-align:top;">Age/Sex :-</td>
-                <td style="border:none;padding:1px 0;width:19%;white-space:nowrap;vertical-align:top;">${escapeHtml(ageDisplay)}</td>
+                <td style="border:none;padding:1px 6px 1px 0;width:21%;font-weight:700;white-space:nowrap;vertical-align:top;">Patient's Name :-</td>
+                <td style="border:none;padding:1px 10px 1px 0;width:47%;text-transform:uppercase;font-weight:600;vertical-align:top;">${escapeHtml(report.patientName || '')}</td>
+                <td style="border:none;padding:1px 6px 1px 0;width:13%;font-weight:700;white-space:nowrap;vertical-align:top;">Age/Sex :-</td>
+                <td style="border:none;padding:1px 0;width:19%;font-weight:600;white-space:nowrap;vertical-align:top;">${escapeHtml(ageDisplay)}</td>
               </tr>
               <tr>
-                <td style="border:none;padding:1px 6px 1px 0;font-weight:600;white-space:nowrap;vertical-align:top;">Consultant By :-</td>
-                <td style="border:none;padding:1px 10px 1px 0;text-transform:uppercase;font-weight:500;vertical-align:top;">${escapeHtml(order?.referringDoctorName || 'Self')}</td>
-                <td style="border:none;padding:1px 6px 1px 0;font-weight:600;white-space:nowrap;vertical-align:top;">Date :-</td>
-                <td style="border:none;padding:1px 0;white-space:nowrap;vertical-align:top;">${escapeHtml(formattedDate)}</td>
+                <td style="border:none;padding:1px 6px 1px 0;font-weight:700;white-space:nowrap;vertical-align:top;">Consultant By :-</td>
+                <td style="border:none;padding:1px 10px 1px 0;text-transform:uppercase;font-weight:600;vertical-align:top;">${escapeHtml(order?.referringDoctorName || 'Self')}</td>
+                <td style="border:none;padding:1px 6px 1px 0;font-weight:700;white-space:nowrap;vertical-align:top;">Date :-</td>
+                <td style="border:none;padding:1px 0;font-weight:600;white-space:nowrap;vertical-align:top;">${escapeHtml(formattedDate)}</td>
               </tr>
             </tbody>
           </table>
@@ -410,5 +410,29 @@ export async function dispatchReportPdfAndWhatsApp(params: {
   onStatus?.(
     `Downloaded official letterhead PDF (${result.fileName}) — attach/drag it into the opened WhatsApp chat!`
   );
+  return result;
+}
+
+/**
+ * Generates and downloads an official report PDF directly from Orders / Management views.
+ */
+export async function downloadOrderReportPdf(params: {
+  order: DiagnosticOrder;
+  report?: DiagnosticReport;
+  center?: CenterBranch;
+  includeLetterhead?: boolean;
+  onStatus?: (message: string) => void;
+}): Promise<GeneratedPdfResult> {
+  const { order, report, center, includeLetterhead = true, onStatus } = params;
+  const resolved = resolveReportForOrder(order, report);
+  const result = await generateOfficialReportPdf({
+    report: resolved,
+    order,
+    center,
+    includeLetterhead,
+    isOnePageFit: true,
+  });
+  result.pdf.save(result.fileName);
+  onStatus?.(`Downloaded official letterhead PDF (${result.fileName})`);
   return result;
 }

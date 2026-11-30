@@ -25,7 +25,7 @@
 // ==========================================
 
 var APP_NAME = "Atlas Diagnostics Center";
-var APP_VERSION = "5.7.0";
+var APP_VERSION = "5.8.0";
 
 var SHEET_NAMES = {
   MASTER_TESTS: "Master_Test_Catalog",
@@ -40,7 +40,8 @@ var SHEET_NAMES = {
   ATTENDANCE: "Staff_Attendance_Logs",
   AUDIT_LOGS: "Audit_Activity_Logs",
   DAILY_SUMMARY: "Financial_Daily_Summary",
-  DOCTOR_ROSTER: "Doctor_Roster_Master"
+  DOCTOR_ROSTER: "Doctor_Roster_Master",
+  REPORTS: "Reports_Master"
 };
 
 // ==========================================
@@ -176,6 +177,18 @@ function doGet(e) {
       });
     }
 
+    // Action: GET_REPORTS
+    if (action === "GET_REPORTS") {
+      var repSheetOnly = ss.getSheetByName(SHEET_NAMES.REPORTS);
+      var allReportsOnly = fetchReportsFromSheet(repSheetOnly);
+      return createJsonResponse({
+        status: "SUCCESS",
+        count: allReportsOnly.length,
+        reports: allReportsOnly,
+        timestamp: new Date().toISOString()
+      });
+    }
+
     // Action: GET_ALL_DATA (Complete Full-System Snapshot across all entities)
     if (action === "GET_ALL_DATA" || action === "FULL_SNAPSHOT") {
       var tombstones = fetchDeletedTombstones(ss);
@@ -209,6 +222,7 @@ function doGet(e) {
       });
       var snapshotStaff = fetchStaffFromSheet(ss.getSheetByName(SHEET_NAMES.STAFF));
       var snapshotRoster = fetchDoctorRosterFromSheet(ss.getSheetByName(SHEET_NAMES.DOCTOR_ROSTER));
+      var snapshotReports = fetchReportsFromSheet(ss.getSheetByName(SHEET_NAMES.REPORTS));
 
       var snapshotExpenses = [];
       var expS = ss.getSheetByName(SHEET_NAMES.EXPENSES);
@@ -246,6 +260,7 @@ function doGet(e) {
         expenses: snapshotExpenses,
         staff: snapshotStaff,
         doctorRoster: snapshotRoster,
+        reports: snapshotReports,
         deletedOrderIds: tombstones.deletedOrderIds,
         deletedPatientIds: tombstones.deletedPatientIds,
         deletedExpenseIds: tombstones.deletedExpenseIds,
@@ -260,7 +275,7 @@ function doGet(e) {
       status: "ONLINE",
       application: APP_NAME,
       version: APP_VERSION,
-      message: "Atlas Diagnostics Center Cloud Backend ready. Actions: GET_ALL_DATA, GET_TESTS, GET_ORDERS, GET_PATIENTS, GET_DOCTORS, GET_APPOINTMENTS, GET_STAFF, GET_DOCTOR_ROSTER.",
+      message: "Atlas Diagnostics Center Cloud Backend ready. Actions: GET_ALL_DATA, GET_TESTS, GET_ORDERS, GET_PATIENTS, GET_DOCTORS, GET_APPOINTMENTS, GET_STAFF, GET_DOCTOR_ROSTER, GET_REPORTS.",
       timestamp: new Date().toISOString()
     });
 
@@ -541,6 +556,19 @@ function doPost(e) {
       });
     }
 
+    // 10b. SYNC DIAGNOSTIC REPORT (DRAFT OR AUTHORIZED)
+    if (action === "SYNC_REPORT" || action === "SAVE_REPORT" || action === "AUTHORIZE_REPORT") {
+      var repObj = payload.report;
+      if (!repObj) return createJsonResponse({ status: "ERROR", message: "Report object is missing." });
+      upsertReportRecord(ss, repObj);
+      return createJsonResponse({
+        status: "SUCCESS",
+        reportId: repObj.id,
+        orderId: repObj.orderId,
+        message: "Report #" + repObj.id + " (" + (repObj.testName || "Diagnostic Report") + ") synchronized to Reports_Master."
+      });
+    }
+
     // 11. FULL MULTI-CENTER BACKUP & SYNC ALL DATA
     if (action === "FULL_BACKUP" || action === "SYNC_ALL_DATA") {
       var bOrders = payload.orders || [];
@@ -550,6 +578,7 @@ function doPost(e) {
       var bAppointments = payload.appointments || [];
       var bStaff = payload.staffList || payload.staff || [];
       var bRoster = payload.doctorRoster || [];
+      var bReports = payload.reports || [];
 
       // Sync all orders
       for (var bi = 0; bi < bOrders.length; bi++) {
@@ -598,6 +627,11 @@ function doPost(e) {
       // Sync doctor roster
       for (var ri = 0; ri < bRoster.length; ri++) {
         upsertRosterDoctorRecord(ss, bRoster[ri]);
+      }
+
+      // Sync diagnostic reports
+      for (var rri = 0; rri < bReports.length; rri++) {
+        upsertReportRecord(ss, bReports[rri]);
       }
 
       // Purge tombstones (deleted items across all devices)
@@ -816,6 +850,9 @@ function doPost(e) {
 
       var aptSh = ss.getSheetByName(SHEET_NAMES.APPOINTMENTS);
       if (aptSh && aptSh.getLastRow() > 1) aptSh.deleteRows(2, aptSh.getLastRow() - 1);
+
+      var repClrSh = ss.getSheetByName(SHEET_NAMES.REPORTS);
+      if (repClrSh && repClrSh.getLastRow() > 1) repClrSh.deleteRows(2, repClrSh.getLastRow() - 1);
 
       // Clean Staff to only standard 4 authorized staff members
       var stfSh = ss.getSheetByName(SHEET_NAMES.STAFF);
@@ -1154,6 +1191,10 @@ function initializeAllAtlasSheets() {
   var auditS = getOrCreateSheet(ss, SHEET_NAMES.AUDIT_LOGS, getAuditHeader());
   styleHeaderRow(auditS, "#475569");
 
+  // 11. Diagnostic Reports Master
+  var repS = getOrCreateSheet(ss, SHEET_NAMES.REPORTS, getReportsHeader());
+  styleHeaderRow(repS, "#0369a1");
+
   // Remove default "Sheet1" if empty
   var defSheet = ss.getSheetByName("Sheet1");
   if (defSheet && ss.getSheets().length > 1) {
@@ -1266,6 +1307,22 @@ function getAttendanceHeader() {
 
 function getAuditHeader() {
   return ["Log ID", "Timestamp", "Action Type", "Actor Name", "Actor Role", "Center Code", "Details"];
+}
+
+function getReportsHeader() {
+  return [
+    "Report ID",
+    "Order ID",
+    "Test ID",
+    "Test Name",
+    "Patient ID",
+    "Patient Name",
+    "Status",
+    "Doctor Name",
+    "Authorized At",
+    "Updated At",
+    "Report Payload JSON"
+  ];
 }
 
 // ==========================================
@@ -1845,6 +1902,77 @@ function upsertRosterDoctorRecord(ss, doc) {
   }
 }
 
+function sanitizeReportJsonForSheet(rep) {
+  var copy = {};
+  for (var k in rep) {
+    if (!Object.prototype.hasOwnProperty.call(rep, k)) continue;
+    var val = rep[k];
+    if ((k === "doctorSignatureUrl" || k === "doctorSealUrl") && typeof val === "string" && val.indexOf("data:") === 0 && val.length > 4000) {
+      continue;
+    }
+    if (k === "attachments" && Array.isArray(val)) {
+      copy[k] = val.map(function (att) {
+        if (att && typeof att.url === "string" && att.url.indexOf("data:") === 0 && att.url.length > 4000) {
+          return { id: att.id, name: att.name, size: att.size, url: "" };
+        }
+        return att;
+      });
+      continue;
+    }
+    copy[k] = val;
+  }
+  var serialized = JSON.stringify(copy);
+  if (serialized.length > 48000) {
+    // Strip optional image fields if report payload still nears Sheets' 50k cell limit
+    delete copy.doctorSignatureUrl;
+    delete copy.doctorSealUrl;
+    delete copy.attachments;
+    serialized = JSON.stringify(copy);
+  }
+  return serialized.length > 48000 ? serialized.substring(0, 48000) : serialized;
+}
+
+function upsertReportRecord(ss, rep) {
+  if (!rep || (!rep.id && !rep.orderId)) return;
+  var rSheet = getOrCreateSheet(ss, SHEET_NAMES.REPORTS, getReportsHeader());
+  var targetOrder = String(rep.orderId || "").trim().toLowerCase();
+  var targetTest = String(rep.testId || "").trim().toLowerCase();
+
+  var existingRow = rep.id ? findRowIndexByColumnValue(rSheet, 1, rep.id) : -1;
+  if (existingRow < 0 && targetOrder) {
+    var existingData = rSheet.getDataRange().getValues();
+    for (var i = existingData.length - 1; i >= 1; i--) {
+      var rowOrd = String(existingData[i][1] || "").trim().toLowerCase();
+      var rowTest = String(existingData[i][2] || "").trim().toLowerCase();
+      if (rowOrd === targetOrder && (!targetTest || !rowTest || rowTest === targetTest)) {
+        existingRow = i + 1;
+        break;
+      }
+    }
+  }
+
+  var nowIso = new Date().toISOString();
+  var rowData = [
+    rep.id || ("REP-" + Date.now().toString().slice(-6)),
+    rep.orderId || "",
+    rep.testId || "",
+    rep.testName || "Diagnostic Investigation",
+    rep.patientId || "",
+    rep.patientName || "",
+    rep.status || "DRAFT",
+    rep.doctorName || "",
+    rep.authorizedAt || "",
+    nowIso,
+    sanitizeReportJsonForSheet(rep)
+  ];
+
+  if (existingRow > 0) {
+    rSheet.getRange(existingRow, 1, 1, rowData.length).setValues([rowData]);
+  } else {
+    rSheet.appendRow(rowData);
+  }
+}
+
 function fetchPatientsFromSheet(patSheet) {
   var patients = [];
   if (!patSheet) return patients;
@@ -2162,6 +2290,53 @@ function fetchDoctorRosterFromSheet(rosterSheet) {
     }
   }
   return roster;
+}
+
+function fetchReportsFromSheet(repSheet) {
+  var list = [];
+  if (!repSheet) return list;
+  var data = repSheet.getDataRange().getValues();
+  for (var i = 1; i < data.length; i++) {
+    var row = data[i];
+    if (!row[0] && !row[1]) continue;
+    var parsed = {};
+    var rawJson = String(row[10] || "").trim();
+    if (rawJson && rawJson.charAt(0) === "{") {
+      try {
+        parsed = JSON.parse(rawJson);
+      } catch (e) {
+        parsed = {};
+      }
+    }
+    var statusVal = String(parsed.status || row[6] || "DRAFT").trim().toUpperCase();
+    list.push({
+      id: String(parsed.id || row[0] || "").trim(),
+      orderId: String(parsed.orderId || row[1] || "").trim(),
+      testId: String(parsed.testId || row[2] || "").trim(),
+      testName: String(parsed.testName || row[3] || "Diagnostic Investigation").trim(),
+      patientId: String(parsed.patientId || row[4] || "").trim(),
+      patientName: String(parsed.patientName || row[5] || "").trim(),
+      patientAge: Number(parsed.patientAge) || 0,
+      patientGender: String(parsed.patientGender || "Male").trim(),
+      category: String(parsed.category || "Radiology").trim(),
+      findingsHtml: String(parsed.findingsHtml || "").trim(),
+      impression: String(parsed.impression || "").trim(),
+      recommendations: String(parsed.recommendations || "").trim(),
+      doctorName: String(parsed.doctorName || row[7] || "Consultant Radiologist").trim(),
+      doctorSpecialty: String(parsed.doctorSpecialty || "Consultant Radiologist / Pathologist").trim(),
+      doctorRegistrationNo: String(parsed.doctorRegistrationNo || "DMC / 48291").trim(),
+      doctorSignatureUrl: parsed.doctorSignatureUrl || undefined,
+      doctorSealUrl: parsed.doctorSealUrl || undefined,
+      status: statusVal === "AUTHORIZED" ? "AUTHORIZED" : "DRAFT",
+      authorizedAt: String(parsed.authorizedAt || row[8] || "").trim() || undefined,
+      attachments: Array.isArray(parsed.attachments) ? parsed.attachments : [],
+      analyzerGenerated: Boolean(parsed.analyzerGenerated),
+      fontSize: parsed.fontSize !== undefined ? Number(parsed.fontSize) : undefined,
+      lineHeight: parsed.lineHeight !== undefined ? Number(parsed.lineHeight) : undefined,
+      updatedAt: String(row[9] || "").trim() || undefined
+    });
+  }
+  return list;
 }
 
 function purgeDuplicateOrdersFromAllSheets(ss) {

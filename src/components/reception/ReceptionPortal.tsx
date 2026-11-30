@@ -21,6 +21,7 @@ import {
 } from '../../utils/entityMatching';
 import {
   dispatchReportPdfAndWhatsApp,
+  downloadOrderReportPdf,
   resolveReportForOrder
 } from '../../utils/reportPdfGenerator';
 import {
@@ -62,7 +63,8 @@ import {
   RotateCcw,
   Banknote,
   Edit3,
-  Save
+  Save,
+  Download
 } from 'lucide-react';
 import { useDiagnostic } from '../../context/DiagnosticContext';
 import { DiagnosticOrder, DiagnosticTestItem, PaymentMode, Patient, PatientAppointment, AppointmentStatus } from '../../types';
@@ -846,6 +848,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
   const [invoiceModalOrder, setInvoiceModalOrder] = useState<DiagnosticOrder | null>(null);
   const [reportPrintModalOrder, setReportPrintModalOrder] = useState<DiagnosticOrder | null>(null);
   const [whatsappBusyOrderId, setWhatsappBusyOrderId] = useState<string | null>(null);
+  const [pdfBusyOrderId, setPdfBusyOrderId] = useState<string | null>(null);
   const [dueCollectOrder, setDueCollectOrder] = useState<DiagnosticOrder | null>(null);
   const [collectAmount, setCollectAmount] = useState<number>(0);
   const [collectMode, setCollectMode] = useState<PaymentMode>('Cash');
@@ -3403,6 +3406,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                     filteredOrders.map(ord => {
                       const rep = getReportByOrderId(ord.id);
                       const isReadyToDispatch = rep?.status === 'AUTHORIZED' || ord.status === 'VERIFIED' || ord.status === 'DISPATCHED';
+                      const hasSubmittedReport = Boolean(rep || isReadyToDispatch);
                       const isSamplePending = ord.status === 'ORDER_PLACED' || !ord.sampleCollected;
                       const mrpValue = ord.subtotal || ord.tests.reduce((s, t) => s + t.price, 0);
 
@@ -3583,6 +3587,15 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                               {ord.status === 'DISPATCHED' && <Check className="w-3 h-3" />}
                               {ord.status.replace('_', ' ')}
                             </span>
+                            {hasSubmittedReport && (
+                              <span
+                                className={`mt-1 block text-[10px] font-bold ${
+                                  rep?.status === 'DRAFT' && !isReadyToDispatch ? 'text-amber-700' : 'text-emerald-700'
+                                }`}
+                              >
+                                {rep?.status === 'DRAFT' && !isReadyToDispatch ? 'Draft Saved by Lab' : 'Report Submitted'}
+                              </span>
+                            )}
                           </td>
 
                           {/* 10. Instant Actions */}
@@ -3636,16 +3649,46 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                               <span>{ord.isRefunded ? 'Refund More' : 'Refund'}</span>
                             </button>
 
-                            {/* View Full Report */}
-                            {rep && (
-                              <button
-                                type="button"
-                                onClick={() => setReportPrintModalOrder(ord)}
-                                title="View & Print Official Medical Report"
-                                className="p-1.5 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg transition-colors inline-flex cursor-pointer"
-                              >
-                                <Eye className="w-4 h-4 text-sky-600" />
-                              </button>
+                            {/* View Full Report & Direct PDF Download whenever Lab Tech submitted a report */}
+                            {hasSubmittedReport && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => setReportPrintModalOrder(ord)}
+                                  title="View & Print Official Medical Report"
+                                  className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl transition-colors inline-flex items-center gap-1 text-xs font-bold shadow-xs cursor-pointer"
+                                >
+                                  <Eye className="w-3.5 h-3.5 text-indigo-600" />
+                                  <span>{rep?.status === 'DRAFT' && !isReadyToDispatch ? 'View Draft' : 'View Report'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={pdfBusyOrderId === ord.id}
+                                  onClick={async () => {
+                                    setPdfBusyOrderId(ord.id);
+                                    try {
+                                      await downloadOrderReportPdf({
+                                        order: ord,
+                                        report: rep || getReportByOrderId(ord.id),
+                                        center: selectedCenter,
+                                        includeLetterhead: true,
+                                        onStatus: (msg) => showToast(msg),
+                                      });
+                                    } catch (err) {
+                                      console.error('Reception PDF download failed', err);
+                                      showToast('Could not generate PDF directly. Opening View Report...');
+                                      setReportPrintModalOrder(ord);
+                                    } finally {
+                                      setPdfBusyOrderId(null);
+                                    }
+                                  }}
+                                  title="Download Official Medical Report PDF (With Letterhead)"
+                                  className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-white border border-slate-800 rounded-xl transition-colors inline-flex items-center gap-1 text-xs font-bold shadow-xs cursor-pointer"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                  <span>{pdfBusyOrderId === ord.id ? 'PDF...' : 'Download PDF'}</span>
+                                </button>
+                              </>
                             )}
 
                             {/* 1-Click WhatsApp Button for Report Dispatch (Includes Official Letterhead PDF) */}
@@ -4115,24 +4158,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
       {/* Report Print View Modal */}
       {reportPrintModalOrder && (
         <ReportPrintView
-          report={getReportByOrderId(reportPrintModalOrder.id) || {
-            id: `REP-${reportPrintModalOrder.id.slice(-4)}`,
-            orderId: reportPrintModalOrder.id,
-            testId: reportPrintModalOrder.tests[0].id,
-            testName: reportPrintModalOrder.tests.map(t => t.name).join(', '),
-            patientId: reportPrintModalOrder.patientId,
-            patientName: reportPrintModalOrder.patient.name,
-            patientAge: reportPrintModalOrder.patient.age,
-            patientGender: reportPrintModalOrder.patient.gender,
-            category: reportPrintModalOrder.tests[0].category,
-            findingsHtml: '<p>Standard report verification completed.</p>',
-            impression: 'Investigation reported within normal limits.',
-            doctorName: 'Dr. Rekha Khanna',
-            doctorSpecialty: 'MBBS MD Radiodiagnosis',
-            doctorRegistrationNo: 'MP 13663',
-            status: 'AUTHORIZED',
-            attachments: []
-          }}
+          report={resolveReportForOrder(reportPrintModalOrder, getReportByOrderId(reportPrintModalOrder.id))}
           order={reportPrintModalOrder}
           center={selectedCenter}
           onClose={() => setReportPrintModalOrder(null)}

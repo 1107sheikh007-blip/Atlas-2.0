@@ -1566,37 +1566,42 @@ export const WordStyleReportEditor: React.FC<WordStyleReportEditorProps> = ({
               {/* Live Print Stationery Patient Strip Preview */}
               {patientPreview && (
                 <div
-                  className="mb-2 select-none pointer-events-none"
-                  style={{ fontFamily: "'Times New Roman', Georgia, Times, serif", fontSize: '13.5px' }}
+                  className="select-none pointer-events-none"
+                  style={{
+                    fontFamily: "'Times New Roman', Georgia, Times, serif",
+                    fontSize: `${Math.max(15.5, Math.min(18, documentFontSize + 1))}px`,
+                    lineHeight: 1.3,
+                    marginBottom: '22px',
+                  }}
                 >
-                  <div className="border-t border-b border-black py-1 px-0.5 text-black">
+                  <div className="border-t border-b border-black py-1.5 px-0.5 text-black">
                     <table style={{ width: '100%', borderCollapse: 'collapse', border: 'none' }}>
                       <tbody>
                         <tr>
-                          <td style={{ border: 'none', padding: '1px 6px 1px 0', width: '19%', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                          <td style={{ border: 'none', padding: '1px 6px 1px 0', width: '21%', fontWeight: 700, whiteSpace: 'nowrap', verticalAlign: 'top' }}>
                             Patient&apos;s Name :-
                           </td>
-                          <td style={{ border: 'none', padding: '1px 10px 1px 0', width: '49%', textTransform: 'uppercase', fontWeight: 500 }}>
+                          <td style={{ border: 'none', padding: '1px 10px 1px 0', width: '47%', textTransform: 'uppercase', fontWeight: 600, verticalAlign: 'top' }}>
                             {patientPreview.patientName}
                           </td>
-                          <td style={{ border: 'none', padding: '1px 6px 1px 0', width: '13%', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                          <td style={{ border: 'none', padding: '1px 6px 1px 0', width: '13%', fontWeight: 700, whiteSpace: 'nowrap', verticalAlign: 'top' }}>
                             Age/Sex :-
                           </td>
-                          <td style={{ border: 'none', padding: '1px 0', width: '19%', whiteSpace: 'nowrap' }}>
+                          <td style={{ border: 'none', padding: '1px 0', width: '19%', fontWeight: 600, whiteSpace: 'nowrap', verticalAlign: 'top' }}>
                             {patientPreview.ageSex}
                           </td>
                         </tr>
                         <tr>
-                          <td style={{ border: 'none', padding: '1px 6px 1px 0', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                          <td style={{ border: 'none', padding: '1px 6px 1px 0', fontWeight: 700, whiteSpace: 'nowrap', verticalAlign: 'top' }}>
                             Consultant By :-
                           </td>
-                          <td style={{ border: 'none', padding: '1px 10px 1px 0', textTransform: 'uppercase', fontWeight: 500 }}>
+                          <td style={{ border: 'none', padding: '1px 10px 1px 0', textTransform: 'uppercase', fontWeight: 600, verticalAlign: 'top' }}>
                             {patientPreview.referredBy}
                           </td>
-                          <td style={{ border: 'none', padding: '1px 6px 1px 0', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                          <td style={{ border: 'none', padding: '1px 6px 1px 0', fontWeight: 700, whiteSpace: 'nowrap', verticalAlign: 'top' }}>
                             Date :-
                           </td>
-                          <td style={{ border: 'none', padding: '1px 0', whiteSpace: 'nowrap' }}>
+                          <td style={{ border: 'none', padding: '1px 0', fontWeight: 600, whiteSpace: 'nowrap', verticalAlign: 'top' }}>
                             {patientPreview.dateStr}
                           </td>
                         </tr>
