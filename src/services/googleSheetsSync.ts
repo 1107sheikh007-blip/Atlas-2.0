@@ -195,73 +195,100 @@ export const postToGoogleAppsScript = async (payload: SyncPayload): Promise<Sync
     };
   }
 
-  // 1. Try standard CORS fetch with text/plain (CORS-safelisted header, avoids OPTIONS preflight)
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body
-    });
-    if (res.ok) {
-      const rawText = await res.text();
-      try {
-        const json = JSON.parse(rawText);
-        const ok = Boolean(json && (json.status === 'SUCCESS' || (!json.status && json.error === undefined)));
-        return {
-          success: ok,
-          verified: ok,
-          message: json?.message || (ok ? 'Synchronized successfully with Google Sheets' : 'Google Sheets backend returned an error'),
-          timestamp: new Date().toISOString(),
-          data: json
-        };
-      } catch {
-        // Apps Script returns HTTP 200 HTML when it crashes or hits quota — never treat HTML as success
+  const maxAttempts = payload.action === 'SYNC_ACTIVITY' ? 1 : 3;
+  let lastErrorMsg = '';
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    // 1. Try standard CORS fetch with text/plain (CORS-safelisted header, avoids OPTIONS preflight)
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body
+      });
+      if (res.ok) {
+        const rawText = await res.text();
+        try {
+          const json = JSON.parse(rawText);
+          if (json?.code === 'LOCK_TIMEOUT' && attempt < maxAttempts) {
+            lastErrorMsg = json?.message || 'LOCK_TIMEOUT';
+            await new Promise(r => setTimeout(r, 650 * attempt + Math.floor(Math.random() * 250)));
+            continue;
+          }
+          const ok = Boolean(json && (json.status === 'SUCCESS' || (!json.status && json.error === undefined)));
+          return {
+            success: ok,
+            verified: ok,
+            message: json?.message || (ok ? 'Synchronized successfully with Google Sheets' : 'Google Sheets backend returned an error'),
+            timestamp: new Date().toISOString(),
+            data: json
+          };
+        } catch {
+          // Apps Script returns HTTP 200 HTML when it crashes or hits quota — never treat HTML as success
+          return {
+            success: false,
+            verified: false,
+            message: 'Invalid/HTML error response received from Google Sheets backend',
+            timestamp: new Date().toISOString()
+          };
+        }
+      }
+      if ((res.status === 429 || res.status >= 500) && attempt < maxAttempts) {
+        lastErrorMsg = `HTTP ${res.status}`;
+        await new Promise(r => setTimeout(r, 650 * attempt));
+        continue;
+      }
+      return {
+        success: false,
+        verified: false,
+        message: `Google Sheets responded with HTTP ${res.status}`,
+        timestamp: new Date().toISOString()
+      };
+    } catch (networkOrCorsErr: any) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         return {
           success: false,
           verified: false,
-          message: 'Invalid/HTML error response received from Google Sheets backend',
+          message: 'Network disconnected during Google Sheets sync',
+          timestamp: new Date().toISOString()
+        };
+      }
+      // 2. If browser CORS redirect policy triggers error on read while online, fallback to mode: 'no-cors' on final attempt
+      if (attempt < maxAttempts) {
+        lastErrorMsg = networkOrCorsErr?.message || 'Network error';
+        await new Promise(r => setTimeout(r, 500 * attempt));
+        continue;
+      }
+      try {
+        await fetch(url, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body
+        });
+        return {
+          success: true,
+          verified: false,
+          message: 'Payload dispatched to Google Sheets (unverified CORS fallback)',
+          timestamp: new Date().toISOString()
+        };
+      } catch (fallbackErr: any) {
+        return {
+          success: false,
+          verified: false,
+          message: fallbackErr?.message || lastErrorMsg || networkOrCorsErr?.message || 'Failed to dispatch to Google Sheets',
           timestamp: new Date().toISOString()
         };
       }
     }
-    return {
-      success: false,
-      verified: false,
-      message: `Google Sheets responded with HTTP ${res.status}`,
-      timestamp: new Date().toISOString()
-    };
-  } catch (networkOrCorsErr: any) {
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      return {
-        success: false,
-        verified: false,
-        message: 'Network disconnected during Google Sheets sync',
-        timestamp: new Date().toISOString()
-      };
-    }
-    // 2. If browser CORS redirect policy triggers error on read while online, fallback to mode: 'no-cors'
-    try {
-      await fetch(url, {
-        method: 'POST',
-        mode: 'no-cors',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body
-      });
-      return {
-        success: true,
-        verified: false,
-        message: 'Payload dispatched to Google Sheets (unverified CORS fallback)',
-        timestamp: new Date().toISOString()
-      };
-    } catch (fallbackErr: any) {
-      return {
-        success: false,
-        verified: false,
-        message: fallbackErr?.message || networkOrCorsErr?.message || 'Failed to dispatch to Google Sheets',
-        timestamp: new Date().toISOString()
-      };
-    }
   }
+
+  return {
+    success: false,
+    verified: false,
+    message: lastErrorMsg || 'Google Sheets sync failed after retries',
+    timestamp: new Date().toISOString()
+  };
 };
 
 export const testGoogleAppsScriptConnection = async (): Promise<SyncResult> => {

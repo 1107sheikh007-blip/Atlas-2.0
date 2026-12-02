@@ -710,7 +710,18 @@ export const sanitizeOrderRecord = (ord: any, existingPatients: Patient[] = []):
     }
   }
 
-  const cleanStatus = ['SAMPLE_COLLECTED', 'PROCESSING', 'RESULT_ENTERED', 'VERIFIED', 'COMPLETED', 'ORDER_PLACED', 'CANCELLED'].includes(ord.status)
+  const cleanStatus = [
+    'ORDER_PLACED',
+    'SAMPLE_COLLECTED',
+    'IN_PROCESSING',
+    'PROCESSING',
+    'RESULT_ENTERED',
+    'DOCTOR_REVIEW',
+    'VERIFIED',
+    'COMPLETED',
+    'DISPATCHED',
+    'CANCELLED'
+  ].includes(ord.status)
     ? ord.status
     : 'SAMPLE_COLLECTED';
 
@@ -875,7 +886,16 @@ export const sanitizeOrdersCollection = (rawOrders: any[], existingPatients: Pat
 
     const existingTime = new Date((existing as any).updatedAt || existing.createdAt).getTime();
     const itemTime = new Date((item as any).updatedAt || item.createdAt).getTime();
-    if (itemTime > existingTime || (!existing.syncedToGoogleSheets && item.syncedToGoogleSheets)) {
+    const existingIsDirtyEdit = existing.syncedToGoogleSheets === false && Boolean((existing as any).updatedAt);
+    const itemIsDirtyEdit = item.syncedToGoogleSheets === false && Boolean((item as any).updatedAt);
+
+    if (itemIsDirtyEdit && !existingIsDirtyEdit) {
+      dedupMap.set(key, item);
+    } else if (existingIsDirtyEdit && !itemIsDirtyEdit) {
+      // Preserve local uncommitted edit over stale cloud/sheet clone
+    } else if (itemTime > existingTime) {
+      dedupMap.set(key, item);
+    } else if (itemTime === existingTime && !existing.syncedToGoogleSheets && item.syncedToGoogleSheets) {
       dedupMap.set(key, item);
     }
   });

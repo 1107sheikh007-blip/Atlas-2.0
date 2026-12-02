@@ -387,6 +387,7 @@ export const AdminDashboard: React.FC = () => {
   const [editApproveEmail, setEditApproveEmail] = useState('');
   const [editApproveRegNo, setEditApproveRegNo] = useState('');
   const [editApproveNotes, setEditApproveNotes] = useState('');
+  const [editApproveCommissionPct, setEditApproveCommissionPct] = useState<number>(0);
 
   // Admin Order Return & Refund Modal State
   const [adminRefundModalOrder, setAdminRefundModalOrder] = useState<DiagnosticOrder | null>(null);
@@ -987,6 +988,7 @@ export const AdminDashboard: React.FC = () => {
     setEditApproveEmail(doc.email || '');
     setEditApproveRegNo(doc.registrationNo || '');
     setEditApproveNotes(doc.notes || '');
+    setEditApproveCommissionPct(Number(doc.commissionPct) || 0);
   };
 
   const handleRegisterNewPartner = (e: React.FormEvent) => {
@@ -1039,7 +1041,8 @@ export const AdminDashboard: React.FC = () => {
       return;
     }
     if (!approvingDoctor) return;
-    approveReferringDoctor(approvingDoctor.id, 0, {
+    const safeCommPct = Math.min(100, Math.max(0, Number(editApproveCommissionPct) || 0));
+    approveReferringDoctor(approvingDoctor.id, safeCommPct, {
       name: editApproveName.trim() || approvingDoctor.name,
       specialty: editApproveSpecialty.trim() || approvingDoctor.specialty,
       qualification: editApproveQualification.trim() || approvingDoctor.qualification,
@@ -1049,7 +1052,8 @@ export const AdminDashboard: React.FC = () => {
       phone: editApprovePhone.trim() || approvingDoctor.phone,
       email: editApproveEmail.trim() || approvingDoctor.email,
       registrationNo: editApproveRegNo.trim() || undefined,
-      notes: editApproveNotes.trim() || undefined
+      notes: editApproveNotes.trim() || undefined,
+      commissionPct: safeCommPct
     });
     showToast(`${editApproveName || approvingDoctor.name} approved & activated in roster successfully!`);
     setApprovingDoctor(null);
@@ -1067,6 +1071,7 @@ export const AdminDashboard: React.FC = () => {
     setEditApproveEmail(doc.email || '');
     setEditApproveRegNo(doc.registrationNo || '');
     setEditApproveNotes(doc.notes || '');
+    setEditApproveCommissionPct(Number(doc.commissionPct) || 0);
   };
 
   const handleSaveApprovedDoctorEdit = () => {
@@ -1076,21 +1081,42 @@ export const AdminDashboard: React.FC = () => {
       return;
     }
     if (!editingApprovedDoctor) return;
-    if (updateReferringDoctor) {
-      updateReferringDoctor(editingApprovedDoctor.id, {
-        name: editApproveName.trim() || editingApprovedDoctor.name,
-        specialty: editApproveSpecialty.trim() || editingApprovedDoctor.specialty,
-        qualification: editApproveQualification.trim() || editingApprovedDoctor.qualification,
-        hospital: editApproveHospital.trim() || editingApprovedDoctor.hospital,
-        affiliationType: editApproveAffiliationType,
-        organizationName: editApproveAffiliationType === 'ORGANIZATION' ? editApproveOrgName.trim() : undefined,
-        phone: editApprovePhone.trim() || editingApprovedDoctor.phone,
-        email: editApproveEmail.trim() || editingApprovedDoctor.email,
-        registrationNo: editApproveRegNo.trim() || undefined,
-        notes: editApproveNotes.trim() || undefined
+    const safeCommPct = Math.min(100, Math.max(0, Number(editApproveCommissionPct) || 0));
+    const editedPayload: Partial<ReferringDoctor> = {
+      name: editApproveName.trim() || editingApprovedDoctor.name,
+      specialty: editApproveSpecialty.trim() || editingApprovedDoctor.specialty,
+      qualification: editApproveQualification.trim() || editingApprovedDoctor.qualification,
+      hospital: editApproveHospital.trim() || editingApprovedDoctor.hospital,
+      affiliationType: editApproveAffiliationType,
+      organizationName: editApproveAffiliationType === 'ORGANIZATION' ? editApproveOrgName.trim() : '',
+      phone: editApprovePhone.trim(),
+      email: editApproveEmail.trim(),
+      registrationNo: editApproveRegNo.trim() || undefined,
+      notes: editApproveNotes.trim() || undefined,
+      commissionPct: safeCommPct
+    };
+
+    const existsInReferrers = referrers.some(r => r.id === editingApprovedDoctor.id);
+    if (existsInReferrers && updateReferringDoctor) {
+      updateReferringDoctor(editingApprovedDoctor.id, editedPayload);
+    } else {
+      addReferringDoctor({
+        name: editedPayload.name || editingApprovedDoctor.name,
+        specialty: editedPayload.specialty || 'Referral Partner',
+        qualification: editedPayload.qualification || '',
+        hospital: editedPayload.hospital || 'Partner Center',
+        phone: editedPayload.phone || '',
+        email: editedPayload.email || '',
+        registrationNo: editedPayload.registrationNo,
+        notes: editedPayload.notes,
+        affiliationType: editedPayload.affiliationType || 'ORGANIZATION',
+        organizationName: editedPayload.organizationName || editedPayload.name,
+        commissionPct: safeCommPct,
+        status: 'APPROVED',
+        addedByRole: 'SUPER_ADMIN'
       });
     }
-    showToast(`Updated doctor profile for ${editApproveName || editingApprovedDoctor.name}`);
+    showToast(`Updated beneficiary/doctor profile for ${editedPayload.name} (${safeCommPct}%)`);
     setEditingApprovedDoctor(null);
   };
 
@@ -6257,6 +6283,17 @@ export const AdminDashboard: React.FC = () => {
                           </td>
                           <td className="p-3.5 text-right whitespace-nowrap">
                             <div className="flex items-center justify-end gap-1.5">
+                              {isSuperAdmin && doc.id !== 'partner-direct-walkin' && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditApprovedDoctorModal(doc)}
+                                  className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-all"
+                                  title="Edit Beneficiary Details & Commission %"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5 text-slate-600" />
+                                  <span>Edit</span>
+                                </button>
+                              )}
                               {doc.phone && (
                                 <button
                                   type="button"
@@ -7322,15 +7359,32 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">Operational Notes / Specialization Remarks</label>
-                <input
-                  type="text"
-                  value={editApproveNotes}
-                  onChange={e => setEditApproveNotes(e.target.value)}
-                  className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:ring-2 focus:ring-sky-500"
-                  placeholder="e.g. Morning OPD referrals, Emergency Sonography"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Operational Notes / Specialization Remarks</label>
+                  <input
+                    type="text"
+                    value={editApproveNotes}
+                    onChange={e => setEditApproveNotes(e.target.value)}
+                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:ring-2 focus:ring-sky-500"
+                    placeholder="e.g. Morning OPD referrals, Emergency Sonography"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Commission Share (%)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={editApproveCommissionPct}
+                    onChange={e => {
+                      const val = Number(e.target.value);
+                      setEditApproveCommissionPct(Math.min(100, Math.max(0, isNaN(val) ? 0 : val)));
+                    }}
+                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 font-bold focus:ring-2 focus:ring-sky-500"
+                    placeholder="0 - 100"
+                  />
+                </div>
               </div>
             </div>
 
@@ -7658,15 +7712,32 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">Operational Notes / Specialization Remarks</label>
-                <input
-                  type="text"
-                  value={editApproveNotes}
-                  onChange={e => setEditApproveNotes(e.target.value)}
-                  className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:ring-2 focus:ring-sky-500"
-                  placeholder="e.g. Morning OPD referrals, Emergency Sonography"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Operational Notes / Specialization Remarks</label>
+                  <input
+                    type="text"
+                    value={editApproveNotes}
+                    onChange={e => setEditApproveNotes(e.target.value)}
+                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:ring-2 focus:ring-sky-500"
+                    placeholder="e.g. Morning OPD referrals, Emergency Sonography"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Commission Share (%)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={editApproveCommissionPct}
+                    onChange={e => {
+                      const val = Number(e.target.value);
+                      setEditApproveCommissionPct(Math.min(100, Math.max(0, isNaN(val) ? 0 : val)));
+                    }}
+                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 font-bold focus:ring-2 focus:ring-sky-500"
+                    placeholder="0 - 100"
+                  />
+                </div>
               </div>
             </div>
 

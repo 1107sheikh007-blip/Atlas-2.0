@@ -649,9 +649,23 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
   const [splitOnlineAmount, setSplitOnlineAmount] = useState<number | ''>('');
   const [splitOnlineMode, setSplitOnlineMode] = useState<'UPI / QR' | 'Card' | 'Bank Transfer'>('UPI / QR');
   const [orderNotes, setOrderNotes] = useState(initialDraft?.orderNotes || '');
+  const hydratedEditOrderIdRef = useRef<string | null>(null);
+  const doctorClearedExplicitlyRef = useRef<boolean>(false);
 
-  // Pre-fill full invoice editing workspace when editing an existing order
+  // Pre-fill full invoice editing workspace when editing an existing order (never reset mid-edit on background sync)
   useEffect(() => {
+    if (!orderBeingEdited) {
+      hydratedEditOrderIdRef.current = null;
+      doctorClearedExplicitlyRef.current = false;
+      return;
+    }
+
+    if (hydratedEditOrderIdRef.current === orderBeingEdited.id) {
+      return;
+    }
+    hydratedEditOrderIdRef.current = orderBeingEdited.id;
+    doctorClearedExplicitlyRef.current = false;
+
     if (orderBeingEdited) {
       setActiveTab('REGISTRATION');
       setSelectedPatientId(orderBeingEdited.patientId || '');
@@ -703,10 +717,12 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
       });
       setSelectedTestIds(matchedTestIds);
 
-      // 1. Resolve matching doctor by ID or by name from live referrers
+      // 1. Resolve matching doctor by ID, exact name, or normalized key from live referrers
+      const docKeyNorm = normalizeEntityKey(orderBeingEdited.referringDoctorName);
       const matchedDoc = referrers.find(r =>
         (orderBeingEdited.referringDoctorId && r.id === orderBeingEdited.referringDoctorId) ||
-        (orderBeingEdited.referringDoctorName && r.name.toLowerCase() === orderBeingEdited.referringDoctorName.toLowerCase())
+        (orderBeingEdited.referringDoctorName && r.name.toLowerCase() === orderBeingEdited.referringDoctorName.toLowerCase()) ||
+        (docKeyNorm && normalizeEntityKey(r.name) === docKeyNorm)
       );
       setSelectedDoctorId(matchedDoc ? matchedDoc.id : (orderBeingEdited.referringDoctorId || ''));
 
@@ -779,6 +795,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
     setNewAbhaId('');
     setSelectedTestIds([]);
     setSelectedDoctorId('');
+    doctorClearedExplicitlyRef.current = false;
     setIsBeneficiaryDifferent(false);
     setSelectedBeneficiaryId('');
     setDiscountPct(0);
@@ -1292,6 +1309,31 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
         const normDate = normalizeToYYYYMMDD(appointmentDate || orderBeingEdited.appointmentDate || orderBeingEdited.createdAt) || getLocalYYYYMMDD();
         const updatedCreatedAt = buildSafeISOFromLocalDateAndTime(normDate, appointmentTime, orderBeingEdited.createdAt);
 
+        const preservedRefId = doctorClearedExplicitlyRef.current
+          ? undefined
+          : (selectedDoctorId || orderBeingEdited.referringDoctorId || undefined);
+        const preservedRefName = doctorClearedExplicitlyRef.current
+          ? 'Direct Walk-in'
+          : (docObj ? docObj.name : (selectedDoctorId ? selectedDoctorId : (orderBeingEdited.referringDoctorName || 'Direct Walk-in')));
+
+        const preservedBenId = isBeneficiaryDifferent
+          ? (selectedBeneficiaryId === ATLAS_SELF_BENEFICIARY.id
+              ? 'Atlas Self'
+              : (selectedBeneficiaryId || orderBeingEdited.commissionBeneficiaryId || undefined))
+          : (docObj ? docObj.id : preservedRefId);
+
+        const preservedBenName = isBeneficiaryDifferent
+          ? (selectedBeneficiaryId === ATLAS_SELF_BENEFICIARY.id
+              ? 'Atlas Self'
+              : (beneficiaryObj
+                  ? (beneficiaryObj.name || beneficiaryObj.organizationName)
+                  : (selectedBeneficiaryId || orderBeingEdited.commissionBeneficiaryName || preservedRefName)))
+          : (docObj
+              ? (orderBeingEdited.commissionBeneficiaryName && normalizeEntityKey(orderBeingEdited.commissionBeneficiaryName) === normalizeEntityKey(docObj.name)
+                  ? docObj.name
+                  : (docObj.organizationName || docObj.name))
+              : (selectedDoctorId || (doctorClearedExplicitlyRef.current ? 'Direct Walk-in' : (orderBeingEdited.commissionBeneficiaryName || preservedRefName))));
+
         updateOrder(orderBeingEdited.id, {
           patientId: finalPatientId,
           patient: updatedPatientData,
@@ -1311,14 +1353,10 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
             onlineMode: splitOnlineMode
           } : undefined,
           paymentStatus: balanceDue === 0 ? 'PAID' : (numericPaid > 0 ? 'PARTIAL' : 'DUE'),
-          referringDoctorId: selectedDoctorId || orderBeingEdited.referringDoctorId || undefined,
-          referringDoctorName: docObj ? docObj.name : (selectedDoctorId ? selectedDoctorId : (orderBeingEdited.referringDoctorName || 'Direct Walk-in')),
-          commissionBeneficiaryId: isBeneficiaryDifferent
-            ? (selectedBeneficiaryId === ATLAS_SELF_BENEFICIARY.id ? 'Atlas Self' : (selectedBeneficiaryId || undefined))
-            : (docObj ? docObj.id : (selectedDoctorId || undefined)),
-          commissionBeneficiaryName: isBeneficiaryDifferent
-            ? (selectedBeneficiaryId === ATLAS_SELF_BENEFICIARY.id ? 'Atlas Self' : (beneficiaryObj ? (beneficiaryObj.name || beneficiaryObj.organizationName) : (selectedBeneficiaryId || undefined)))
-            : (docObj ? (docObj.organizationName || docObj.name) : (selectedDoctorId || 'Direct Walk-in')),
+          referringDoctorId: preservedRefId,
+          referringDoctorName: preservedRefName,
+          commissionBeneficiaryId: preservedBenId,
+          commissionBeneficiaryName: preservedBenName,
           appointmentDate: normDate,
           appointmentTime,
           notes: orderNotes,
@@ -2256,6 +2294,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                           <button
                             type="button"
                             onClick={() => {
+                              doctorClearedExplicitlyRef.current = true;
                               setSelectedDoctorId('');
                               if (!isBeneficiaryDifferent) setSelectedBeneficiaryId('');
                               setIsDoctorDropdownOpen(false);
@@ -2290,6 +2329,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                                     key={doc.id}
                                     type="button"
                                     onClick={() => {
+                                      doctorClearedExplicitlyRef.current = false;
                                       setSelectedDoctorId(doc.id);
                                       if (!isBeneficiaryDifferent) setSelectedBeneficiaryId(doc.id);
                                       setIsDoctorDropdownOpen(false);
@@ -2337,6 +2377,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                                     key={doc.id}
                                     type="button"
                                     onClick={() => {
+                                      doctorClearedExplicitlyRef.current = false;
                                       setSelectedDoctorId(doc.id);
                                       if (!isBeneficiaryDifferent) setSelectedBeneficiaryId(doc.id);
                                       setIsDoctorDropdownOpen(false);

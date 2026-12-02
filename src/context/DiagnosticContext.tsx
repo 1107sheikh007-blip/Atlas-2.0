@@ -477,8 +477,10 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const next = [newAct, ...prev.filter(a => a.id !== newAct.id)].slice(0, 300);
       try {
         localStorage.setItem(`${STORAGE_PREFIX}ACTIVITIES`, JSON.stringify(next));
-        // Async background sync to Google Sheets without blocking UI
-        syncActivityLogToGoogleSheets(newAct).catch((err: any) => console.warn('Activity sync failed:', err));
+        // Defer activity log sync slightly so it does not compete for Apps Script write lock during primary mutations
+        setTimeout(() => {
+          syncActivityLogToGoogleSheets(newAct).catch((err: any) => console.warn('Activity sync failed:', err));
+        }, 900);
       } catch (e) {
         console.warn(e);
       }
@@ -1060,6 +1062,48 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const staffRef = React.useRef<StaffEmployee[]>([]);
   const reportsRef = React.useRef<DiagnosticReport[]>(reports);
 
+  // Persistent dirty-edit guard for Referring Doctors / Beneficiaries (prevents 10s cloud pull from reverting edits)
+  const loadPersistentReferrerEdits = (): Map<string, { doctor: ReferringDoctor; timestamp: number }> => {
+    const map = new Map<string, { doctor: ReferringDoctor; timestamp: number }>();
+    try {
+      const saved = localStorage.getItem(`${STORAGE_PREFIX}PENDING_REFERRER_EDITS`);
+      if (saved) {
+        const arr = JSON.parse(saved);
+        if (Array.isArray(arr)) {
+          arr.forEach(([k, v]: [string, any]) => {
+            if (k && v && v.doctor) map.set(k, v);
+          });
+        }
+      }
+    } catch {}
+    return map;
+  };
+
+  const savePersistentReferrerEdits = (map: Map<string, { doctor: ReferringDoctor; timestamp: number }>) => {
+    try {
+      localStorage.setItem(`${STORAGE_PREFIX}PENDING_REFERRER_EDITS`, JSON.stringify(Array.from(map.entries())));
+    } catch {}
+  };
+
+  const dirtyReferrerUpdatesRef = React.useRef<Map<string, { doctor: ReferringDoctor; timestamp: number }>>(loadPersistentReferrerEdits());
+
+  const markReferrerDirty = React.useCallback((doctor: ReferringDoctor) => {
+    const now = Date.now();
+    const idKey = String(doctor.id || '').trim().toLowerCase();
+    const nameKey = String(doctor.name || '').toLowerCase().replace(/^(dr\.?|doctor|mr\.?|mrs\.?|ms\.?)\s*/i, '').replace(/[^a-z0-9]/g, '').trim();
+    if (idKey) dirtyReferrerUpdatesRef.current.set(`id:${idKey}`, { doctor, timestamp: now });
+    if (nameKey && nameKey.length >= 2) dirtyReferrerUpdatesRef.current.set(`name:${nameKey}`, { doctor, timestamp: now });
+    savePersistentReferrerEdits(dirtyReferrerUpdatesRef.current);
+  }, []);
+
+  const clearReferrerDirty = React.useCallback((doctor: ReferringDoctor) => {
+    const idKey = String(doctor.id || '').trim().toLowerCase();
+    const nameKey = String(doctor.name || '').toLowerCase().replace(/^(dr\.?|doctor|mr\.?|mrs\.?|ms\.?)\s*/i, '').replace(/[^a-z0-9]/g, '').trim();
+    if (idKey) dirtyReferrerUpdatesRef.current.delete(`id:${idKey}`);
+    if (nameKey) dirtyReferrerUpdatesRef.current.delete(`name:${nameKey}`);
+    savePersistentReferrerEdits(dirtyReferrerUpdatesRef.current);
+  }, []);
+
   const getReportIdentityKey = (r: Pick<DiagnosticReport, 'id' | 'orderId' | 'testId'>) =>
     `${String(r.orderId || '').trim().toLowerCase()}::${String(r.testId || r.id || '').trim().toLowerCase()}`;
 
@@ -1497,9 +1541,28 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     syncedCount += delFlush.flushed;
     failedCount += delFlush.remaining;
 
-    // 1. Sync pending orders directly to Google Sheets (including soft-deleted orders awaiting approval so other devices see them)
-    const pendingOrders = allOrders.filter(o => !o.syncedToGoogleSheets && !(o.isDeleted && !o.deletionPendingApproval));
-    for (const ord of pendingOrders) {
+    // 1. Sync pending orders directly to Google Sheets (reading live refs so interval closures never use stale mount arrays)
+    const liveOrdersList = ordersRef.current;
+    const syncedOrderKeys = new Set<string>();
+    const pendingOrdersToSync: DiagnosticOrder[] = [];
+
+    liveOrdersList.forEach(o => {
+      if (!o.syncedToGoogleSheets && !(o.isDeleted && !o.deletionPendingApproval)) {
+        const k = String(o.id || o.invoiceNumber || '').trim().toLowerCase();
+        if (k) syncedOrderKeys.add(k);
+        pendingOrdersToSync.push(o);
+      }
+    });
+    dirtyOrderUpdatesRef.current.forEach(entry => {
+      const o = entry.order;
+      const k = String(o.id || o.invoiceNumber || '').trim().toLowerCase();
+      if (o && !(o.isDeleted && !o.deletionPendingApproval) && k && !syncedOrderKeys.has(k)) {
+        syncedOrderKeys.add(k);
+        pendingOrdersToSync.push(o);
+      }
+    });
+
+    for (const ord of pendingOrdersToSync) {
       try {
         const payloadOrder = ord.isDeleted ? ord : { ...ord, isUpdate: Boolean((ord as any).updatedAt) };
         const res = await syncOrderToGoogleSheets(payloadOrder as DiagnosticOrder, ord.centerCode || selectedCenter.code);
@@ -1509,26 +1572,29 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           const assignedId = res.data?.assignedOrderId;
           const assignedBar = res.data?.assignedBarcode;
           const invChanged = assignedInv && assignedInv !== ord.invoiceNumber;
+          const verifiedByCloud = res.verified === true;
 
-          setAllOrders(prev => {
-            const mapped = prev.map(o => {
-              if (o.id !== ord.id) return o;
-              const updatedOrd: DiagnosticOrder = invChanged
-                ? {
-                    ...o,
-                    invoiceNumber: assignedInv,
-                    id: assignedId || `ATL-ORD-${assignedInv}`,
-                    barcode: assignedBar || `ATL-BAR-${assignedInv}`,
-                    syncedToGoogleSheets: true
-                  }
-                : { ...o, syncedToGoogleSheets: true };
-              return updatedOrd;
+          if (verifiedByCloud || invChanged) {
+            setAllOrders(prev => {
+              const mapped = prev.map(o => {
+                if (o.id !== ord.id) return o;
+                const updatedOrd: DiagnosticOrder = invChanged
+                  ? {
+                      ...o,
+                      invoiceNumber: assignedInv,
+                      id: assignedId || `ATL-ORD-${assignedInv}`,
+                      barcode: assignedBar || `ATL-BAR-${assignedInv}`,
+                      syncedToGoogleSheets: verifiedByCloud
+                    }
+                  : { ...o, syncedToGoogleSheets: verifiedByCloud };
+                return updatedOrd;
+              });
+              try {
+                localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(mapped));
+              } catch {}
+              return mapped;
             });
-            try {
-              localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(mapped));
-            } catch {}
-            return mapped;
-          });
+          }
 
           if (invChanged && assignedId) {
             setReports(prev =>
@@ -1551,7 +1617,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
 
     // 2. Sync pending patients directly to Google Sheets
-    const pendingPatients = patients.filter(p => !p.syncedToGoogleSheets && !p.isDeleted);
+    const pendingPatients = patientsRef.current.filter(p => !p.syncedToGoogleSheets && !p.isDeleted);
     for (const pat of pendingPatients) {
       try {
         const res = await syncPatientToGoogleSheets(pat);
@@ -1567,7 +1633,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
 
     // 3. Sync pending expenses directly to Google Sheets
-    const pendingExpenses = allExpenses.filter(e => !e.syncedToGoogleSheets && !e.isDeleted);
+    const pendingExpenses = expensesRef.current.filter(e => !e.syncedToGoogleSheets && !e.isDeleted);
     for (const exp of pendingExpenses) {
       try {
         const res = await syncExpenseToGoogleSheets(exp);
@@ -1583,13 +1649,32 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
 
     // 4. Sync pending appointments directly to Google Sheets
-    const pendingAppointments = allAppointments.filter(a => !(a as any).syncedToGoogleSheets);
+    const pendingAppointments = appointmentsRef.current.filter(a => !(a as any).syncedToGoogleSheets);
     for (const apt of pendingAppointments) {
       try {
         const res = await syncAppointmentToGoogleSheets(apt);
         if (res.success) {
           syncedCount++;
           setAllAppointments(prev => prev.map(a => a.id === apt.id ? { ...a, syncedToGoogleSheets: true } : a));
+        } else {
+          failedCount++;
+        }
+      } catch {
+        failedCount++;
+      }
+    }
+
+    // 4b. Sync pending dirty referring doctors & beneficiaries directly to Google Sheets
+    const processedRefIds = new Set<string>();
+    for (const [, entry] of Array.from(dirtyReferrerUpdatesRef.current.entries())) {
+      const doc = entry.doctor;
+      const docKey = String(doc?.id || doc?.name || '').trim().toLowerCase();
+      if (!doc || !docKey || processedRefIds.has(docKey)) continue;
+      processedRefIds.add(docKey);
+      try {
+        const res = await syncReferringDoctorToGoogleSheets(doc);
+        if (res.success) {
+          syncedCount++;
         } else {
           failedCount++;
         }
@@ -1878,11 +1963,29 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                   const sheetMode = String(so.paymentMode || '').trim().toLowerCase();
                   const dirtyMode = String(dOrd.paymentMode || '').trim().toLowerCase();
                   const samePatName = String(so.patient?.name || '').trim().toLowerCase() === String(dOrd.patient?.name || '').trim().toLowerCase();
-                  const sameDoc = String(so.referringDoctorName || '').trim().toLowerCase() === String(dOrd.referringDoctorName || '').trim().toLowerCase();
+                  const samePatAge = (Number(so.patient?.age) || 0) === (Number(dOrd.patient?.age) || 0);
+                  const samePatGender = String(so.patient?.gender || '').trim().toLowerCase() === String(dOrd.patient?.gender || '').trim().toLowerCase();
+                  const normDigits = (p?: string) => String(p || '').replace(/\D/g, '').slice(-10);
+                  const samePatPhone = normDigits(so.patient?.phone) === normDigits(dOrd.patient?.phone);
+                  const normDocCompare = (v?: string) => normalizeDocNameKey(v) || String(v || '').trim().toLowerCase();
+                  const sameDoc = normDocCompare(so.referringDoctorName) === normDocCompare(dOrd.referringDoctorName);
+                  const sameBeneficiary = normDocCompare(so.commissionBeneficiaryName) === normDocCompare(dOrd.commissionBeneficiaryName);
                   const sameStatus = String(so.status || '').trim().toUpperCase() === String(dOrd.status || '').trim().toUpperCase();
                   const sameTotal = (Number(so.totalAmount) || 0) === (Number(dOrd.totalAmount) || 0);
                   const sameDisc = (Number(so.discountAmount) || 0) === (Number(dOrd.discountAmount) || 0);
-                  const sameTests = (Array.isArray(so.tests) ? so.tests.length : 0) === (Array.isArray(dOrd.tests) ? dOrd.tests.length : 0);
+                  const sameDiscReason = String(so.discountReason || '').trim().toLowerCase() === String(dOrd.discountReason || '').trim().toLowerCase();
+                  const sheetDateNorm = normalizeToYYYYMMDD(so.createdAt || so.appointmentDate);
+                  const dirtyDateNorm = normalizeToYYYYMMDD(dOrd.createdAt || dOrd.appointmentDate);
+                  const sameDate = !dirtyDateNorm || sheetDateNorm === dirtyDateNorm;
+                  const testSig = (arr?: DiagnosticTestItem[]) =>
+                    (Array.isArray(arr) ? arr : [])
+                      .map(t => String(t?.name || '').trim().toLowerCase())
+                      .filter(Boolean)
+                      .sort()
+                      .join('|');
+                  const sameTests =
+                    (Array.isArray(so.tests) ? so.tests.length : 0) === (Array.isArray(dOrd.tests) ? dOrd.tests.length : 0) &&
+                    testSig(so.tests) === testSig(dOrd.tests);
                   const sameDel = Boolean(so.isDeleted) === Boolean(dOrd.isDeleted) && Boolean(so.deletionPendingApproval) === Boolean(dOrd.deletionPendingApproval);
 
                   const hasSheetCaughtUp = (
@@ -1890,10 +1993,16 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                     sheetDue === dirtyDue &&
                     (sheetMode === dirtyMode || (sheetMode && dirtyMode && sheetMode.includes(dirtyMode))) &&
                     samePatName &&
+                    samePatAge &&
+                    samePatGender &&
+                    samePatPhone &&
                     sameDoc &&
+                    sameBeneficiary &&
                     sameStatus &&
                     sameTotal &&
                     sameDisc &&
+                    sameDiscReason &&
+                    sameDate &&
                     sameTests &&
                     sameDel
                   );
@@ -1980,10 +2089,75 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           }
         }
 
-        // 4. REFERRING DOCTORS
+        // 4. REFERRING DOCTORS (Protect pending/dirty Super Admin beneficiary & commission edits from being overwritten)
         if (sheetRes.doctors !== undefined) {
           const rawDocs = (sheetRes.doctors || []).filter((d: ReferringDoctor) => !liveDelReferrers.has(String(d.id || '').trim().toLowerCase()));
-          const cleanDocs = deduplicateAndCleanReferrers(rawDocs);
+          const hasReferrerSheetCaughtUp = (sheetDoc: ReferringDoctor, dirtyDoc: ReferringDoctor): boolean => {
+            const normStr = (v?: string) => String(v || '').trim().toLowerCase();
+            return (
+              normStr(sheetDoc.name) === normStr(dirtyDoc.name) &&
+              normStr(sheetDoc.status) === normStr(dirtyDoc.status) &&
+              (Number(sheetDoc.commissionPct) || 0) === (Number(dirtyDoc.commissionPct) || 0) &&
+              (Number(sheetDoc.payoutPaid) || 0) === (Number(dirtyDoc.payoutPaid) || 0) &&
+              normStr(sheetDoc.affiliationType || 'SELF') === normStr(dirtyDoc.affiliationType || 'SELF') &&
+              normStr(sheetDoc.organizationName) === normStr(dirtyDoc.organizationName) &&
+              normStr(sheetDoc.hospital) === normStr(dirtyDoc.hospital) &&
+              normStr(sheetDoc.specialty) === normStr(dirtyDoc.specialty) &&
+              normStr(sheetDoc.qualification) === normStr(dirtyDoc.qualification) &&
+              normStr(sheetDoc.registrationNo) === normStr(dirtyDoc.registrationNo) &&
+              normStr(sheetDoc.phone) === normStr(dirtyDoc.phone) &&
+              normStr(sheetDoc.email) === normStr(dirtyDoc.email)
+            );
+          };
+
+          const mergedDocMap = new Map<string, ReferringDoctor>();
+          rawDocs.forEach((sd: ReferringDoctor) => {
+            const sdIdKey = `id:${String(sd.id || '').trim().toLowerCase()}`;
+            const sdNameKey = `name:${String(sd.name || '').toLowerCase().replace(/^(dr\.?|doctor|mr\.?|mrs\.?|ms\.?)\s*/i, '').replace(/[^a-z0-9]/g, '').trim()}`;
+            const dirtyEntry =
+              dirtyReferrerUpdatesRef.current.get(sdIdKey) ||
+              dirtyReferrerUpdatesRef.current.get(sdNameKey);
+
+            if (dirtyEntry && dirtyEntry.doctor) {
+              if (hasReferrerSheetCaughtUp(sd, dirtyEntry.doctor)) {
+                clearReferrerDirty(dirtyEntry.doctor);
+                mergedDocMap.set(sd.id || sdNameKey, sd);
+              } else {
+                const kept = { ...sd, ...dirtyEntry.doctor };
+                mergedDocMap.set(kept.id || sdNameKey, kept);
+                if (Date.now() - dirtyEntry.timestamp > 8000) {
+                  dirtyEntry.timestamp = Date.now();
+                  savePersistentReferrerEdits(dirtyReferrerUpdatesRef.current);
+                  syncReferringDoctorToGoogleSheets(kept).catch(() => {});
+                }
+              }
+            } else {
+              mergedDocMap.set(sd.id || sdNameKey, sd);
+            }
+          });
+
+          // Preserve newly created or renamed dirty referrers not yet returned in sheetRes.doctors
+          dirtyReferrerUpdatesRef.current.forEach(entry => {
+            const dDoc = entry.doctor;
+            if (!dDoc || liveDelReferrers.has(String(dDoc.id || '').trim().toLowerCase())) return;
+            const dNameNorm = normalizeDocNameKey(dDoc.name);
+            const alreadyPresent = Array.from(mergedDocMap.values()).some(
+              existing =>
+                (dDoc.id && existing.id === dDoc.id) ||
+                (dNameNorm.length >= 2 && normalizeDocNameKey(existing.name) === dNameNorm)
+            );
+            if (!alreadyPresent) {
+              mergedDocMap.set(dDoc.id || `name:${dNameNorm}`, dDoc);
+              if (Date.now() - entry.timestamp > 8000) {
+                entry.timestamp = Date.now();
+                savePersistentReferrerEdits(dirtyReferrerUpdatesRef.current);
+                syncReferringDoctorToGoogleSheets(dDoc).catch(() => {});
+              }
+            }
+          });
+
+          const cleanDocs = deduplicateAndCleanReferrers(Array.from(mergedDocMap.values()));
+          referrersRef.current = cleanDocs;
           setReferrers(cleanDocs);
           try {
             localStorage.setItem(`${STORAGE_PREFIX}REFERRERS`, JSON.stringify(cleanDocs));
@@ -2245,20 +2419,25 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     });
   }, [allOrders]);
 
-  // Multi-Device, Browser Storage & Google Sheets Continuous 5-Second Synchronization Engine
+  const latestSyncQueueRef = React.useRef(syncOfflineQueue);
+  latestSyncQueueRef.current = syncOfflineQueue;
+  const latestPullOrdersRef = React.useRef(pullOrdersFromGoogleSheets);
+  latestPullOrdersRef.current = pullOrdersFromGoogleSheets;
+
+  // Multi-Device, Browser Storage & Google Sheets Continuous 10-Second Synchronization Engine
   useEffect(() => {
     // 1. Initial pull on startup from Google Sheets
-    pullOrdersFromGoogleSheets(false).catch(() => {});
+    latestPullOrdersRef.current(false).catch(() => {});
 
     // 2. Auto-pull when window gains focus or switching back to the tab
     const handleFocus = () => {
       if (navigator.onLine) {
-        pullOrdersFromGoogleSheets(false).catch(() => {});
+        latestSyncQueueRef.current().then(() => latestPullOrdersRef.current(false)).catch(() => {});
       }
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible' && navigator.onLine) {
-        pullOrdersFromGoogleSheets(false).catch(() => {});
+        latestSyncQueueRef.current().then(() => latestPullOrdersRef.current(false)).catch(() => {});
       }
     };
 
@@ -2271,8 +2450,8 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (navigator.onLine && !isSyncActive) {
         isSyncActive = true;
         try {
-          await syncOfflineQueue();
-          await pullOrdersFromGoogleSheets(false);
+          await latestSyncQueueRef.current();
+          await latestPullOrdersRef.current(false);
         } catch (e) {
           console.warn('Auto sync tick error:', e);
         } finally {
@@ -3386,7 +3565,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const addReferringDoctor = (docData: Omit<ReferringDoctor, 'id' | 'totalReferralsCount' | 'totalRevenueGenerated' | 'totalCommissionEarned' | 'payoutPaid' | 'addedAt'>) => {
     const normIncoming = normalizeDocNameKey(docData.name);
     const existingDoc = normIncoming.length >= 3
-      ? referrers.find(r => normalizeDocNameKey(r.name) === normIncoming)
+      ? referrersRef.current.find(r => normalizeDocNameKey(r.name) === normIncoming)
       : undefined;
 
     if (existingDoc) {
@@ -3401,14 +3580,19 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         organizationName: docData.organizationName?.trim() || existingDoc.organizationName || '',
         status: existingDoc.status === 'APPROVED' ? 'APPROVED' : (docData.status || existingDoc.status)
       };
-      setReferrers(prev => prev.map(r => r.id === existingDoc.id ? updatedExisting : r));
+      markReferrerDirty(updatedExisting);
+      setReferrers(prev => {
+        const next = prev.map(r => r.id === existingDoc.id ? updatedExisting : r);
+        referrersRef.current = next;
+        return next;
+      });
       syncReferringDoctorToGoogleSheets(updatedExisting).catch(() => {});
       triggerDebouncedFullBackupToSheets(300);
       return existingDoc.id;
     }
 
     const newId = `ref-${Date.now().toString().slice(-4)}`;
-    const isSuperAdmin = currentRole === 'SUPER_ADMIN';
+    const isSuperAdmin = currentRole === 'SUPER_ADMIN' || currentUser?.role === 'SUPER_ADMIN';
     const newDoc: ReferringDoctor = {
       ...docData,
       qualification: docData.qualification?.trim() || '',
@@ -3425,8 +3609,13 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       status: docData.status || (isSuperAdmin ? 'APPROVED' : 'PENDING_APPROVAL'),
       approvedAt: (docData.status === 'APPROVED' || isSuperAdmin) ? new Date().toISOString() : undefined
     };
-    setReferrers(prev => deduplicateAndCleanReferrers([newDoc, ...prev]));
-    pushCurrentStateToCloud({ referrers: [newDoc, ...referrers] });
+    markReferrerDirty(newDoc);
+    setReferrers(prev => {
+      const next = deduplicateAndCleanReferrers([newDoc, ...prev]);
+      referrersRef.current = next;
+      return next;
+    });
+    pushCurrentStateToCloud({ referrers: [newDoc, ...referrersRef.current] });
     syncReferringDoctorToGoogleSheets(newDoc).catch(() => {});
     triggerDebouncedFullBackupToSheets(300);
     logActivity('DOCTOR_REGISTERED', `Added doctor partner ${newDoc.name} (${newDoc.hospital || newDoc.organizationName || 'Independent'})`, {
@@ -3437,84 +3626,104 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const approveReferringDoctor = (id: string, commissionPct?: number, updatedFields?: Partial<ReferringDoctor>) => {
-    const safeCommissionPct = Math.min(100, Math.max(0, Number(commissionPct) || 0));
-    setReferrers(prev => {
-      const targetDoc = prev.find(d => d.id === id);
-      const targetNormName = normalizeDocNameKey(updatedFields?.name || targetDoc?.name);
+    const hasExplicitPct = commissionPct !== undefined && commissionPct !== null;
+    const baseDocs = referrersRef.current;
+    const targetDoc = baseDocs.find(d => d.id === id);
+    const targetNormName = normalizeDocNameKey(updatedFields?.name || targetDoc?.name);
 
-      const next: ReferringDoctor[] = [];
-      let primaryMerged: ReferringDoctor | null = null;
+    const next: ReferringDoctor[] = [];
+    let primaryMerged: ReferringDoctor | null = null;
 
-      prev.forEach(doc => {
-        const isSameName = targetNormName.length >= 3 && normalizeDocNameKey(doc.name) === targetNormName;
-        if (doc.id === id) {
-          const mergedDoc: ReferringDoctor = {
-            ...doc,
-            ...(updatedFields || {}),
-            status: 'APPROVED',
-            commissionPct: safeCommissionPct,
-            approvedAt: new Date().toISOString()
-          };
-          primaryMerged = mergedDoc;
-          next.push(mergedDoc);
-        } else if (isSameName) {
-          // Skip duplicate pending record for the same doctor name
-          return;
-        } else {
-          next.push(doc);
-        }
-      });
-
-      if (primaryMerged) {
-        const approvedToSync: ReferringDoctor = primaryMerged;
-        syncReferringDoctorToGoogleSheets(approvedToSync).catch(() => {});
-        logActivity('DOCTOR_APPROVED', `Approved doctor ${approvedToSync.name} into roster`, { doctorId: id });
+    baseDocs.forEach(doc => {
+      const isSameName = targetNormName.length >= 3 && normalizeDocNameKey(doc.name) === targetNormName;
+      if (doc.id === id) {
+        const finalPct = hasExplicitPct
+          ? Math.min(100, Math.max(0, Number(commissionPct) || 0))
+          : (updatedFields?.commissionPct ?? doc.commissionPct ?? 0);
+        const mergedDoc: ReferringDoctor = {
+          ...doc,
+          ...(updatedFields || {}),
+          status: 'APPROVED',
+          commissionPct: finalPct,
+          approvedAt: new Date().toISOString()
+        };
+        primaryMerged = mergedDoc;
+        next.push(mergedDoc);
+      } else if (isSameName) {
+        return;
+      } else {
+        next.push(doc);
       }
+    });
 
+    if (primaryMerged) {
+      const approvedToSync: ReferringDoctor = primaryMerged;
+      markReferrerDirty(approvedToSync);
+      referrersRef.current = next;
+      setReferrers(next);
       try {
         localStorage.setItem(`${STORAGE_PREFIX}REFERRERS`, JSON.stringify(next));
       } catch {}
+      syncReferringDoctorToGoogleSheets(approvedToSync).catch(() => {});
+      logActivity('DOCTOR_APPROVED', `Approved doctor ${approvedToSync.name} into roster`, { doctorId: id });
       pushCurrentStateToCloud({ referrers: next });
       triggerDebouncedFullBackupToSheets(300);
-      return next;
-    });
+    }
   };
 
   const updateReferringDoctor = (id: string, updatedFields: Partial<ReferringDoctor>) => {
-    setReferrers(prev => {
-      const next = prev.map(doc => {
-        if (doc.id === id) {
-          const mergedDoc: ReferringDoctor = {
-            ...doc,
-            ...updatedFields
-          };
-          syncReferringDoctorToGoogleSheets(mergedDoc).catch(() => {});
-          logActivity('DOCTOR_REGISTERED', `Updated details for doctor ${mergedDoc.name}`, { doctorId: id });
-          return mergedDoc;
-        }
-        return doc;
-      });
+    let updatedDocToSync: ReferringDoctor | null = null;
+    const next = referrersRef.current.map(doc => {
+      if (doc.id === id) {
+        const mergedDoc: ReferringDoctor = {
+          ...doc,
+          ...updatedFields
+        };
+        updatedDocToSync = mergedDoc;
+        markReferrerDirty(doc);
+        markReferrerDirty(mergedDoc);
+        return mergedDoc;
+      }
+      return doc;
+    });
+
+    if (updatedDocToSync) {
+      referrersRef.current = next;
+      setReferrers(next);
       try {
         localStorage.setItem(`${STORAGE_PREFIX}REFERRERS`, JSON.stringify(next));
       } catch {}
+      syncReferringDoctorToGoogleSheets(updatedDocToSync).catch(() => {});
+      logActivity('DOCTOR_REGISTERED', `Updated details for doctor ${(updatedDocToSync as ReferringDoctor).name}`, { doctorId: id });
       pushCurrentStateToCloud({ referrers: next });
       triggerDebouncedFullBackupToSheets(300);
-      return next;
-    });
+    }
   };
 
   const rejectReferringDoctor = (id: string) => {
-    setReferrers(prev => prev.map(doc => {
+    let rejectedDoc: ReferringDoctor | null = null;
+    const next = referrersRef.current.map(doc => {
       if (doc.id === id) {
-        logActivity('DOCTOR_APPROVED', `Rejected doctor approval for ${doc.name}`, { doctorId: id });
-        return { ...doc, status: 'REJECTED' };
+        rejectedDoc = { ...doc, status: 'REJECTED' };
+        markReferrerDirty(rejectedDoc);
+        return rejectedDoc;
       }
       return doc;
-    }));
+    });
+    if (rejectedDoc) {
+      referrersRef.current = next;
+      setReferrers(next);
+      try {
+        localStorage.setItem(`${STORAGE_PREFIX}REFERRERS`, JSON.stringify(next));
+      } catch {}
+      syncReferringDoctorToGoogleSheets(rejectedDoc).catch(() => {});
+      logActivity('DOCTOR_APPROVED', `Rejected doctor approval for ${(rejectedDoc as ReferringDoctor).name}`, { doctorId: id });
+    }
   };
 
   const deleteReferringDoctor = (id: string) => {
-    const match = referrers.find(d => d.id === id);
+    const match = referrersRef.current.find(d => d.id === id);
+    if (match) clearReferrerDirty(match);
     const idsToBlacklist: string[] = [id];
     if (match?.name) idsToBlacklist.push(match.name);
     if (match?.phone) idsToBlacklist.push(match.phone);
@@ -3525,15 +3734,14 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       localStorage.setItem(`${STORAGE_PREFIX}DELETED_REFERRER_IDS`, JSON.stringify(newDeleted));
     } catch (e) {}
 
-    setReferrers(prev => {
-      const next = prev.filter(d => !idsToBlacklist.includes(d.id) && (!match?.name || d.name !== match.name));
-      try {
-        localStorage.setItem(`${STORAGE_PREFIX}REFERRERS`, JSON.stringify(next));
-      } catch (e) {}
-      pushCurrentStateToCloud({ referrers: next });
-      logActivity('DELETION_APPROVED', `Deleted referring doctor ${match?.name || id}`, { doctorId: id });
-      return next;
-    });
+    const next = referrersRef.current.filter(d => !idsToBlacklist.includes(d.id) && (!match?.name || d.name !== match.name));
+    referrersRef.current = next;
+    setReferrers(next);
+    try {
+      localStorage.setItem(`${STORAGE_PREFIX}REFERRERS`, JSON.stringify(next));
+    } catch (e) {}
+    pushCurrentStateToCloud({ referrers: next });
+    logActivity('DELETION_APPROVED', `Deleted referring doctor ${match?.name || id}`, { doctorId: id });
 
     const docDelTask: PendingDeleteTask = {
       key: `DOCTOR_DELETE:${String(id).trim().toLowerCase()}`,
@@ -3549,23 +3757,45 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const updateDoctorCommission = (id: string, newPct: number) => {
     const safePct = Math.min(100, Math.max(0, Number(newPct) || 0));
-    setReferrers(prev => prev.map(doc => {
+    let updatedDoc: ReferringDoctor | null = null;
+    const next = referrersRef.current.map(doc => {
       if (doc.id === id) {
-        logActivity('DOCTOR_APPROVED', `Updated commission for ${doc.name} to ${safePct}%`, { doctorId: id });
-        return { ...doc, commissionPct: safePct };
+        updatedDoc = { ...doc, commissionPct: safePct };
+        markReferrerDirty(updatedDoc);
+        return updatedDoc;
       }
       return doc;
-    }));
+    });
+    if (updatedDoc) {
+      referrersRef.current = next;
+      setReferrers(next);
+      try {
+        localStorage.setItem(`${STORAGE_PREFIX}REFERRERS`, JSON.stringify(next));
+      } catch {}
+      syncReferringDoctorToGoogleSheets(updatedDoc).catch(() => {});
+      logActivity('DOCTOR_APPROVED', `Updated commission for ${(updatedDoc as ReferringDoctor).name} to ${safePct}%`, { doctorId: id });
+    }
   };
 
   const recordDoctorPayout = (id: string, amount: number) => {
-    setReferrers(prev => prev.map(doc => {
+    let updatedDoc: ReferringDoctor | null = null;
+    const next = referrersRef.current.map(doc => {
       if (doc.id === id) {
-        logActivity('PAYMENT_RECEIVED', `Recorded payout of ₹${amount.toLocaleString()} to ${doc.name}`, { doctorId: id, amount });
-        return { ...doc, payoutPaid: (doc.payoutPaid || 0) + amount };
+        updatedDoc = { ...doc, payoutPaid: (doc.payoutPaid || 0) + amount };
+        markReferrerDirty(updatedDoc);
+        return updatedDoc;
       }
       return doc;
-    }));
+    });
+    if (updatedDoc) {
+      referrersRef.current = next;
+      setReferrers(next);
+      try {
+        localStorage.setItem(`${STORAGE_PREFIX}REFERRERS`, JSON.stringify(next));
+      } catch {}
+      syncReferringDoctorToGoogleSheets(updatedDoc).catch(() => {});
+      logActivity('PAYMENT_RECEIVED', `Recorded payout of ₹${amount.toLocaleString()} to ${(updatedDoc as ReferringDoctor).name}`, { doctorId: id, amount });
+    }
   };
 
   const getPatientInitials = (name: string): string => {
@@ -4496,8 +4726,9 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const numAmount = Math.max(0, Number(refundAmount) || 0);
     if (!numAmount || !refundReason.trim()) return;
 
-    setAllOrders(prev => prev.map(ord => {
-      if (ord.id === orderId) {
+    let updatedRefundOrder: DiagnosticOrder | undefined;
+    const next = ordersRef.current.map(ord => {
+      if (ord.id === orderId || ord.invoiceNumber === orderId) {
         const existingRefund = ord.refundAmount || 0;
         const totalRefund = Math.min(ord.paidAmount, existingRefund + numAmount);
         const isFull = totalRefund >= ord.paidAmount;
@@ -4510,21 +4741,39 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           refundedAt: new Date().toISOString(),
           refundedByStaffName: currentUser?.name || 'Authorized Staff',
           isRefunded: true,
-          refundStatus: isFull ? 'FULL_REFUND' : 'PARTIAL_REFUND'
+          refundStatus: isFull ? 'FULL_REFUND' : 'PARTIAL_REFUND',
+          syncedToGoogleSheets: false
         };
-
-        logActivity(
-          'ORDER_REFUNDED',
-          `Processed ${isFull ? 'full' : 'partial'} refund of ₹${numAmount} for Order #${ord.invoiceNumber} (${ord.patient.name}). Reason: ${refundReason.trim()} [Mode: ${refundMode}]`,
-          { orderId, refundAmount: numAmount, refundReason, refundMode, refundedBy: currentUser?.name }
-        );
-
-        syncOrderToGoogleSheets(updated, selectedCenter.code, true);
-        triggerDebouncedFullBackupToSheets(1000);
+        (updated as any).updatedAt = new Date().toISOString();
+        markOrderDirty(updated);
+        updatedRefundOrder = updated;
         return updated;
       }
       return ord;
-    }));
+    });
+
+    if (updatedRefundOrder) {
+      ordersRef.current = next;
+      setAllOrders(next);
+      try {
+        localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(next));
+      } catch {}
+      logActivity(
+        'ORDER_REFUNDED',
+        `Processed ${updatedRefundOrder.refundStatus === 'FULL_REFUND' ? 'full' : 'partial'} refund of ₹${numAmount} for Order #${updatedRefundOrder.invoiceNumber} (${updatedRefundOrder.patient.name}). Reason: ${refundReason.trim()} [Mode: ${refundMode}]`,
+        { orderId, refundAmount: numAmount, refundReason, refundMode, refundedBy: currentUser?.name }
+      );
+      syncOrderToGoogleSheets(updatedRefundOrder, updatedRefundOrder.centerCode || selectedCenter.code, true).then(res => {
+        if (res.success && res.verified === true) {
+          setAllOrders(prev => {
+            const mapped = prev.map(o => (o.id === updatedRefundOrder?.id ? { ...o, syncedToGoogleSheets: true } : o));
+            try { localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(mapped)); } catch {}
+            return mapped;
+          });
+        }
+      });
+      triggerDebouncedFullBackupToSheets(1000);
+    }
   };
 
   const markSampleCollected = (orderId: string, staffName?: string) => {
@@ -4574,122 +4823,129 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const updateOrder = (orderId: string, updates: Partial<DiagnosticOrder>) => {
     let updatedOrderRecord: DiagnosticOrder | undefined;
-    setAllOrders(prev => {
-      const next = prev.map(ord => {
-        if (ord.id === orderId || ord.invoiceNumber === orderId) {
-          const subtotal = updates.tests
-            ? updates.tests.reduce((acc, t) => acc + (Number(t.price) || 0), 0)
-            : (updates.subtotal !== undefined ? updates.subtotal : ord.subtotal);
-          
-          const discountPct = updates.discountPct !== undefined ? updates.discountPct : ord.discountPct;
-          const discountAmount = updates.discountAmount !== undefined
-            ? Math.round(updates.discountAmount)
-            : Math.round(subtotal * (discountPct / 100));
-          
-          const totalAmount = updates.totalAmount !== undefined
-            ? Math.round(updates.totalAmount)
-            : Math.max(0, subtotal - discountAmount);
-          
-          const rawPaid = updates.paidAmount !== undefined ? updates.paidAmount : ord.paidAmount;
-          const paidAmount = Math.round(Number(rawPaid) || 0);
-          const dueAmount = Math.max(0, totalAmount - paidAmount);
-          const paymentStatus = dueAmount === 0 ? 'PAID' : paidAmount > 0 ? 'PARTIAL' : 'DUE';
+    const isSuperAdmin = currentRole === 'SUPER_ADMIN' || currentUser?.role === 'SUPER_ADMIN';
+    const next = ordersRef.current.map(ord => {
+      if (ord.id === orderId || ord.invoiceNumber === orderId) {
+        const subtotal = updates.tests
+          ? updates.tests.reduce((acc, t) => acc + (Number(t.price) || 0), 0)
+          : (updates.subtotal !== undefined ? updates.subtotal : ord.subtotal);
 
-          const isSuperAdmin = currentUser?.role === 'SUPER_ADMIN';
-          const canEditDoctor = isSuperAdmin || !ord.referringDoctorName;
+        const discountPct = updates.discountPct !== undefined ? updates.discountPct : ord.discountPct;
+        const discountAmount = updates.discountAmount !== undefined
+          ? Math.round(updates.discountAmount)
+          : Math.round(subtotal * (discountPct / 100));
 
-          const finalReferringDoctorId = canEditDoctor
-            ? (updates.referringDoctorId !== undefined ? updates.referringDoctorId : ord.referringDoctorId)
-            : ord.referringDoctorId;
-          const finalReferringDoctorName = canEditDoctor
-            ? (updates.referringDoctorName !== undefined ? updates.referringDoctorName : ord.referringDoctorName)
-            : ord.referringDoctorName;
-          const finalCommissionBeneficiaryId = canEditDoctor
-            ? (updates.commissionBeneficiaryId !== undefined ? updates.commissionBeneficiaryId : ord.commissionBeneficiaryId)
-            : ord.commissionBeneficiaryId;
-          const finalCommissionBeneficiaryName = canEditDoctor
-            ? (updates.commissionBeneficiaryName !== undefined ? updates.commissionBeneficiaryName : ord.commissionBeneficiaryName)
-            : ord.commissionBeneficiaryName;
+        const totalAmount = updates.totalAmount !== undefined
+          ? Math.round(updates.totalAmount)
+          : Math.max(0, subtotal - discountAmount);
 
-          const resolvedPatient: Patient = updates.patient
-            ? {
-                ...ord.patient,
-                ...updates.patient,
-                referringDoctorId: canEditDoctor ? (updates.patient.referringDoctorId ?? ord.patient?.referringDoctorId) : ord.patient?.referringDoctorId,
-                referringDoctorName: canEditDoctor ? (updates.patient.referringDoctorName ?? ord.patient?.referringDoctorName) : ord.patient?.referringDoctorName,
-                commissionBeneficiaryId: canEditDoctor ? (updates.patient.commissionBeneficiaryId ?? ord.patient?.commissionBeneficiaryId) : ord.patient?.commissionBeneficiaryId,
-                commissionBeneficiaryName: canEditDoctor ? (updates.patient.commissionBeneficiaryName ?? ord.patient?.commissionBeneficiaryName) : ord.patient?.commissionBeneficiaryName,
-              }
-            : ord.patient;
+        const rawPaid = updates.paidAmount !== undefined ? updates.paidAmount : ord.paidAmount;
+        const paidAmount = Math.round(Number(rawPaid) || 0);
+        const dueAmount = Math.max(0, totalAmount - paidAmount);
+        const paymentStatus = dueAmount === 0 ? 'PAID' : paidAmount > 0 ? 'PARTIAL' : 'DUE';
 
-          const effectiveApptDate = updates.appointmentDate
-            ? (normalizeToYYYYMMDD(updates.appointmentDate) || updates.appointmentDate)
-            : (updates.createdAt ? normalizeToYYYYMMDD(updates.createdAt) : (ord.appointmentDate || normalizeToYYYYMMDD(ord.createdAt)));
+        const canEditDoctor = isSuperAdmin || !ord.referringDoctorName;
 
-          const targetCreatedAt = updates.createdAt
-            ? parseDateToISO(updates.createdAt)
-            : (updates.appointmentDate
-                ? buildSafeISOFromLocalDateAndTime(effectiveApptDate, updates.appointmentTime || ord.appointmentTime, ord.createdAt)
-                : ord.createdAt);
+        const finalReferringDoctorId = canEditDoctor
+          ? (updates.referringDoctorId !== undefined ? updates.referringDoctorId : ord.referringDoctorId)
+          : ord.referringDoctorId;
+        const finalReferringDoctorName = canEditDoctor
+          ? (updates.referringDoctorName !== undefined ? updates.referringDoctorName : ord.referringDoctorName)
+          : ord.referringDoctorName;
+        const finalCommissionBeneficiaryId = canEditDoctor
+          ? (updates.commissionBeneficiaryId !== undefined ? updates.commissionBeneficiaryId : ord.commissionBeneficiaryId)
+          : ord.commissionBeneficiaryId;
+        const finalCommissionBeneficiaryName = canEditDoctor
+          ? (updates.commissionBeneficiaryName !== undefined ? updates.commissionBeneficiaryName : ord.commissionBeneficiaryName)
+          : ord.commissionBeneficiaryName;
 
-          updatedOrderRecord = {
-            ...ord,
-            ...updates,
-            createdAt: targetCreatedAt,
-            appointmentDate: effectiveApptDate || ord.appointmentDate,
-            referringDoctorId: finalReferringDoctorId,
-            referringDoctorName: finalReferringDoctorName,
-            commissionBeneficiaryId: finalCommissionBeneficiaryId,
-            commissionBeneficiaryName: finalCommissionBeneficiaryName,
-            patient: resolvedPatient,
-            subtotal,
-            discountPct,
-            discountAmount,
-            totalAmount,
-            paidAmount,
-            dueAmount,
-            paymentStatus,
-            paymentMode: updates.paymentMode || ord.paymentMode || 'Cash',
-            syncedToGoogleSheets: false
-          };
-          (updatedOrderRecord as any).updatedAt = new Date().toISOString();
-          markOrderDirty(updatedOrderRecord);
-          return updatedOrderRecord;
-        }
-        return ord;
-      });
+        const resolvedPatient: Patient = updates.patient
+          ? {
+              ...ord.patient,
+              ...updates.patient,
+              referringDoctorId: canEditDoctor ? (updates.patient.referringDoctorId ?? ord.patient?.referringDoctorId) : ord.patient?.referringDoctorId,
+              referringDoctorName: canEditDoctor ? (updates.patient.referringDoctorName ?? ord.patient?.referringDoctorName) : ord.patient?.referringDoctorName,
+              commissionBeneficiaryId: canEditDoctor ? (updates.patient.commissionBeneficiaryId ?? ord.patient?.commissionBeneficiaryId) : ord.patient?.commissionBeneficiaryId,
+              commissionBeneficiaryName: canEditDoctor ? (updates.patient.commissionBeneficiaryName ?? ord.patient?.commissionBeneficiaryName) : ord.patient?.commissionBeneficiaryName,
+            }
+          : ord.patient;
+
+        const effectiveApptDate = updates.appointmentDate
+          ? (normalizeToYYYYMMDD(updates.appointmentDate) || updates.appointmentDate)
+          : (updates.createdAt ? normalizeToYYYYMMDD(updates.createdAt) : (ord.appointmentDate || normalizeToYYYYMMDD(ord.createdAt)));
+
+        const targetCreatedAt = updates.createdAt
+          ? parseDateToISO(updates.createdAt)
+          : (updates.appointmentDate
+              ? buildSafeISOFromLocalDateAndTime(effectiveApptDate, updates.appointmentTime || ord.appointmentTime, ord.createdAt)
+              : ord.createdAt);
+
+        updatedOrderRecord = {
+          ...ord,
+          ...updates,
+          createdAt: targetCreatedAt,
+          appointmentDate: effectiveApptDate || ord.appointmentDate,
+          referringDoctorId: finalReferringDoctorId,
+          referringDoctorName: finalReferringDoctorName,
+          commissionBeneficiaryId: finalCommissionBeneficiaryId,
+          commissionBeneficiaryName: finalCommissionBeneficiaryName,
+          patient: resolvedPatient,
+          subtotal,
+          discountPct,
+          discountAmount,
+          totalAmount,
+          paidAmount,
+          dueAmount,
+          paymentStatus,
+          paymentMode: updates.paymentMode || ord.paymentMode || 'Cash',
+          syncedToGoogleSheets: false
+        };
+        (updatedOrderRecord as any).updatedAt = new Date().toISOString();
+        markOrderDirty(updatedOrderRecord);
+        return updatedOrderRecord;
+      }
+      return ord;
+    });
+
+    if (updatedOrderRecord) {
       const sortedNext = sortOrdersChronologicallyDescending(next);
+      ordersRef.current = sortedNext;
+      setAllOrders(sortedNext);
       try {
         localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(sortedNext));
       } catch (e) {
         console.warn(e);
       }
       pushCurrentStateToCloud({ orders: sortedNext });
-      return sortedNext;
-    });
 
-    if (updatedOrderRecord) {
       logActivity(
         'ORDER_MODIFIED',
-        `Admin edited Bill #${updatedOrderRecord.invoiceNumber} for ${updatedOrderRecord.patient.name} (Total: ₹${updatedOrderRecord.totalAmount}, Tests: ${updatedOrderRecord.tests.map(t => t.name).join(', ')})`,
+        `Admin edited Bill #${updatedOrderRecord.invoiceNumber} for ${updatedOrderRecord.patient.name} (Total: ₹${updatedOrderRecord.totalAmount}, Doctor: ${updatedOrderRecord.referringDoctorName || 'Walk-in'}, Beneficiary: ${updatedOrderRecord.commissionBeneficiaryName || 'Walk-in'}, Tests: ${updatedOrderRecord.tests.map(t => t.name).join(', ')})`,
         { orderId, invoiceNumber: updatedOrderRecord.invoiceNumber, updates }
       );
       syncOrderToGoogleSheets(updatedOrderRecord, updatedOrderRecord.centerCode || selectedCenter.code, true).then(res => {
-        if (res.success) {
+        if (res.success && res.verified === true) {
           setAllOrders(prev => {
-            const next = prev.map(o => (o.id === updatedOrderRecord?.id ? { ...o, syncedToGoogleSheets: true } : o));
+            const syncedNext = prev.map(o => (o.id === updatedOrderRecord?.id ? { ...o, syncedToGoogleSheets: true } : o));
             try {
-              localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(next));
+              localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(syncedNext));
             } catch (e) {}
-            return next;
+            return syncedNext;
           });
         }
       });
       triggerDebouncedFullBackupToSheets(1000);
 
-      // If patient details changed, update patient record in patients state as well
+      // If patient details changed, update patient record in patients state and sync to Patients_Master
       if (updates.patient && updatedOrderRecord.patientId) {
-        setPatients(prev => prev.map(p => p.id === updatedOrderRecord?.patientId ? { ...p, ...updates.patient } : p));
+        setPatients(prev => prev.map(p => {
+          if (p.id === updatedOrderRecord?.patientId) {
+            const nextPat = { ...p, ...updates.patient, syncedToGoogleSheets: false };
+            syncPatientToGoogleSheets(nextPat).catch(() => {});
+            return nextPat;
+          }
+          return p;
+        }));
       }
     }
   };
@@ -5370,6 +5626,8 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setReports([]);
     reportsRef.current = [];
     dirtyReportUpdatesRef.current.clear();
+    dirtyOrderUpdatesRef.current.clear();
+    dirtyReferrerUpdatesRef.current.clear();
     setStaff(CLEAN_STAFF);
     setAllExpenses([]);
     setCenters(INITIAL_CENTERS);

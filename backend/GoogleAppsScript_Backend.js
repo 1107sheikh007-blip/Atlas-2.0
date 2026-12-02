@@ -25,7 +25,7 @@
 // ==========================================
 
 var APP_NAME = "Atlas Diagnostics Center";
-var APP_VERSION = "5.8.0";
+var APP_VERSION = "5.9.0";
 
 var SHEET_NAMES = {
   MASTER_TESTS: "Master_Test_Catalog",
@@ -189,6 +189,36 @@ function doGet(e) {
       });
     }
 
+    // Action: GET_AUDIT_LOGS (Returns recent activity audit trail)
+    if (action === "GET_AUDIT_LOGS") {
+      var audSheet = ss.getSheetByName(SHEET_NAMES.AUDIT_LOGS);
+      var audLogs = [];
+      if (audSheet && audSheet.getLastRow() > 1) {
+        var audData = audSheet.getDataRange().getValues();
+        var startIdx = Math.max(1, audData.length - 500);
+        for (var ai = audData.length - 1; ai >= startIdx; ai--) {
+          var aRow = audData[ai];
+          if (aRow[0] || aRow[6]) {
+            audLogs.push({
+              id: String(aRow[0] || "").trim(),
+              timestamp: String(aRow[1] || "").trim(),
+              actionType: String(aRow[2] || "").trim(),
+              actorName: String(aRow[3] || "").trim(),
+              actorRole: String(aRow[4] || "").trim(),
+              centerCode: String(aRow[5] || "").trim(),
+              details: String(aRow[6] || "").trim()
+            });
+          }
+        }
+      }
+      return createJsonResponse({
+        status: "SUCCESS",
+        count: audLogs.length,
+        activities: audLogs,
+        timestamp: new Date().toISOString()
+      });
+    }
+
     // Action: GET_ALL_DATA (Complete Full-System Snapshot across all entities)
     if (action === "GET_ALL_DATA" || action === "FULL_SNAPSHOT") {
       var tombstones = fetchDeletedTombstones(ss);
@@ -339,10 +369,32 @@ function doPost(e) {
       var targetUhid = ord.patientId || (ord.patient ? (ord.patient.uhid || ord.patient.id) : "");
       var targetName = ord.patient ? (ord.patient.name || "") : (ord.patientName || "");
       var existingRow = collisionResolved ? -1 : findOrderRowIndex(orderSheet, ord.id, ord.invoiceNumber, targetUhid, targetName);
+
+      // If this is an explicit update and the order wasn't found in the requested center sheet, scan other Orders_* sheets before creating a new row
+      if (existingRow <= 0 && isUpdateAction) {
+        var allOrderSheets = ss.getSheets();
+        for (var osIdx = 0; osIdx < allOrderSheets.length; osIdx++) {
+          var candSheet = allOrderSheets[osIdx];
+          var candName = candSheet.getName();
+          if (candName.indexOf("Orders_") === 0 && candName !== sheetName) {
+            var crossMatchRow = findOrderRowIndex(candSheet, ord.id, ord.invoiceNumber, targetUhid, targetName);
+            if (crossMatchRow > 0) {
+              orderSheet = candSheet;
+              sheetName = candName;
+              headers = ensureOrdersSheetIntegrity(orderSheet);
+              existingRow = crossMatchRow;
+              break;
+            }
+          }
+        }
+      }
+
       var rowData = buildOrderRowFromHeaders(headers, ord);
+      var updatedTargetRow = -1;
 
       if (existingRow > 0) {
         orderSheet.getRange(existingRow, 1, 1, rowData.length).setValues([rowData]);
+        updatedTargetRow = existingRow;
       } else {
         // Double-check if invoice already exists for same order in sheet when not a collision reassignment
         var foundExistingInvRow = -1;
@@ -358,7 +410,7 @@ function doPost(e) {
           if (colInvIdx >= 0 && ord.invoiceNumber) {
             var allSheetData = orderSheet.getDataRange().getValues();
             var targetInvClean = String(ord.invoiceNumber).trim().toUpperCase();
-            for (var ar = 1; ar < allSheetData.length; ar++) {
+            for (var ar = allSheetData.length - 1; ar >= 1; ar--) {
               if (String(allSheetData[ar][colInvIdx] || "").trim().toUpperCase() === targetInvClean) {
                 foundExistingInvRow = ar + 1;
                 break;
@@ -368,8 +420,32 @@ function doPost(e) {
         }
         if (foundExistingInvRow > 0) {
           orderSheet.getRange(foundExistingInvRow, 1, 1, rowData.length).setValues([rowData]);
+          updatedTargetRow = foundExistingInvRow;
         } else {
           orderSheet.appendRow(rowData);
+          updatedTargetRow = orderSheet.getLastRow();
+        }
+      }
+
+      // When updating an order, remove any older duplicate rows sharing the same exact invoice number so GET_ALL_DATA never reads back stale rows
+      if (isUpdateAction && updatedTargetRow > 1 && ord.invoiceNumber) {
+        var dupColInv = -1;
+        for (var dh = 0; dh < headers.length; dh++) {
+          var dhn = String(headers[dh] || "").toLowerCase().trim();
+          if (dhn.indexOf("invoice") >= 0 || dhn === "inv" || dhn.indexOf("bill no") >= 0) {
+            dupColInv = dh;
+            break;
+          }
+        }
+        if (dupColInv >= 0) {
+          var invNormTarget = String(ord.invoiceNumber).trim().toUpperCase();
+          var checkRows = orderSheet.getDataRange().getValues();
+          for (var dr = checkRows.length - 1; dr >= 1; dr--) {
+            if (dr + 1 === updatedTargetRow) continue;
+            if (String(checkRows[dr][dupColInv] || "").trim().toUpperCase() === invNormTarget) {
+              orderSheet.deleteRow(dr + 1);
+            }
+          }
         }
       }
 
@@ -1124,6 +1200,27 @@ function doPost(e) {
       });
     }
 
+    // 24. SYNC AUDIT ACTIVITY LOG
+    if (action === "SYNC_ACTIVITY" || action === "LOG_ACTIVITY") {
+      var act = payload.activity;
+      if (act && (act.details || act.actionType)) {
+        var auditLogSheet = getOrCreateSheet(ss, SHEET_NAMES.AUDIT_LOGS, getAuditHeader());
+        auditLogSheet.appendRow([
+          act.id || ("act-" + Date.now()),
+          act.timestamp || new Date().toISOString(),
+          act.actionType || "INFO",
+          act.actorName || "System Operator",
+          act.actorRole || "",
+          act.centerCode || "ATL-MAIN",
+          act.details || ""
+        ]);
+      }
+      return createJsonResponse({
+        status: "SUCCESS",
+        message: "Audit activity log recorded."
+      });
+    }
+
     return createJsonResponse({
       status: "SUCCESS",
       message: "Action [" + action + "] acknowledged."
@@ -1444,10 +1541,10 @@ function buildOrderRowFromHeaders(headers, ord) {
       row.push(pPhone || "");
     } else if (h.indexOf("test") >= 0 || h.indexOf("investigation") >= 0) {
       row.push(testsSummary || "Diagnostic Test");
+    } else if (h.indexOf("beneficiary") >= 0) {
+      row.push(ord.commissionBeneficiaryName !== undefined && ord.commissionBeneficiaryName !== null ? ord.commissionBeneficiaryName : "");
     } else if (h.indexOf("doctor") >= 0 || h.indexOf("referr") >= 0) {
       row.push(ord.referringDoctorName || "Direct Walk-in");
-    } else if (h.indexOf("beneficiary") >= 0) {
-      row.push(ord.commissionBeneficiaryName || "");
     } else if (h.indexOf("subtotal") >= 0 || h.indexOf("mrp") >= 0 || h.indexOf("gross") >= 0) {
       row.push(Number(ord.subtotal) || 0);
     } else if (h.indexOf("discount reason") >= 0 || h.indexOf("discount note") >= 0 || h.indexOf("concession note") >= 0 || h.indexOf("concession reason") >= 0) {
@@ -1455,9 +1552,11 @@ function buildOrderRowFromHeaders(headers, ord) {
     } else if (h.indexOf("discount") >= 0) {
       row.push(Number(ord.discountAmount) || 0);
     } else if (h.indexOf("net") >= 0 || h.indexOf("total") >= 0) {
-      row.push(Number(ord.totalAmount) || ((Number(ord.subtotal) || 0) - (Number(ord.discountAmount) || 0)));
+      var explicitTotal = ord.totalAmount !== undefined && ord.totalAmount !== null ? Number(ord.totalAmount) : NaN;
+      row.push(!isNaN(explicitTotal) ? explicitTotal : ((Number(ord.subtotal) || 0) - (Number(ord.discountAmount) || 0)));
     } else if (h.indexOf("paid") >= 0) {
-      row.push(Number(ord.paidAmount) !== undefined && !isNaN(Number(ord.paidAmount)) ? Number(ord.paidAmount) : (Number(ord.totalAmount) || 0));
+      var explicitPaid = ord.paidAmount !== undefined && ord.paidAmount !== null ? Number(ord.paidAmount) : NaN;
+      row.push(!isNaN(explicitPaid) ? explicitPaid : (Number(ord.totalAmount) || 0));
     } else if (h.indexOf("due") >= 0 || h.indexOf("balance") >= 0) {
       row.push(Number(ord.dueAmount) || 0);
     } else if ((h.indexOf("mode") >= 0 || h === "payment mode" || h === "pay mode") && h.indexOf("status") < 0) {
@@ -1636,16 +1735,29 @@ function findDoctorRowIndex(sheet, targetId, targetName, targetPhone) {
   var normTName = String(targetName || "").toLowerCase().replace(/^(dr\.?|mr\.?|mrs\.?|ms\.?)\s+/i, '').replace(/[^a-z0-9]/g, '').trim();
   var normTPhone = String(targetPhone || "").replace(/[^0-9]/g, '');
 
-  // Search bottom-to-top to immediately find and update the latest active ledger entry
-  for (var i = data.length - 1; i >= 1; i--) {
-    var row = data[i];
-    var rId = String(row[cId] || "").trim().toLowerCase();
-    var rName = String(row[cName] || "").toLowerCase().replace(/^(dr\.?|mr\.?|mrs\.?|ms\.?)\s+/i, '').replace(/[^a-z0-9]/g, '').trim();
-    var rPhone = String(row[cPhone] || "").replace(/[^0-9]/g, '');
+  // Pass 1: Strict exact Doctor ID match (prevents cross-doctor overwrite when editing names or similar names like IRFAN vs IRFAN THYRO CARE)
+  if (normTId) {
+    for (var i = data.length - 1; i >= 1; i--) {
+      var rId = String(data[i][cId] || "").trim().toLowerCase();
+      if (rId && rId === normTId) return i + 1;
+    }
+  }
 
-    if (normTId && rId && normTId === rId) return i + 1;
-    if (normTName && rName && normTName.length >= 3 && rName.length >= 3 && (normTName === rName || normTName.indexOf(rName) >= 0 || rName.indexOf(normTName) >= 0)) return i + 1;
-    if (normTPhone && rPhone && normTPhone.length >= 10 && rPhone.length >= 10 && normTPhone.slice(-10) === rPhone.slice(-10)) return i + 1;
+  // Pass 2: Strict exact normalized name match (never substring indexOf match)
+  if (normTName && normTName.length >= 2) {
+    for (var j = data.length - 1; j >= 1; j--) {
+      var rName = String(data[j][cName] || "").toLowerCase().replace(/^(dr\.?|mr\.?|mrs\.?|ms\.?)\s+/i, '').replace(/[^a-z0-9]/g, '').trim();
+      if (rName && rName === normTName) return j + 1;
+    }
+  }
+
+  // Pass 3: Exact 10-digit phone match
+  if (normTPhone && normTPhone.length >= 10) {
+    var target10 = normTPhone.slice(-10);
+    for (var p = data.length - 1; p >= 1; p--) {
+      var rPhone = String(data[p][cPhone] || "").replace(/[^0-9]/g, '');
+      if (rPhone.length >= 10 && rPhone.slice(-10) === target10) return p + 1;
+    }
   }
   return -1;
 }
@@ -1687,29 +1799,32 @@ function upsertDoctorRecord(ss, doc) {
   setCol("Registration No", doc.registrationNo || "");
   setCol("Phone", doc.phone || "");
   setCol("Email", doc.email || "");
-  setCol("Commission (%)", doc.commissionPct || 0);
+  setCol("Commission (%)", doc.commissionPct !== undefined && doc.commissionPct !== null ? Number(doc.commissionPct) || 0 : 0);
   setCol("Affiliation Type", doc.affiliationType || "SELF");
   setCol("Organization Name", doc.organizationName || "");
   setCol("Status", doc.status || "APPROVED");
   setCol("Total Referrals", doc.totalReferralsCount || 0);
   setCol("Revenue Generated (₹)", doc.totalRevenueGenerated || 0);
   setCol("Commission Earned (₹)", doc.totalCommissionEarned || 0);
-  setCol("Payout Paid (₹)", doc.payoutPaid || 0);
+  setCol("Payout Paid (₹)", doc.payoutPaid !== undefined && doc.payoutPaid !== null ? Number(doc.payoutPaid) || 0 : 0);
   setCol("Last Updated", new Date().toISOString());
 
   var dIndex = findDoctorRowIndex(docS, doc.id, doc.name, doc.phone);
   if (dIndex > 0) {
     docS.getRange(dIndex, 1, 1, dRowData.length).setValues([dRowData]);
 
-    // Clean up any remaining duplicate rows for the same doctor
+    // Clean up any remaining duplicate rows with exact same ID or exact same normalized name
+    var normTargetDocId = String(doc.id || "").trim().toLowerCase();
     var normName = String(doc.name || "").toLowerCase().replace(/^(dr\.?|mr\.?|mrs\.?|ms\.?)\s+/i, '').replace(/[^a-z0-9]/g, '').trim();
-    if (normName.length >= 3) {
+    if (normName.length >= 3 || normTargetDocId) {
       var allRows = docS.getDataRange().getValues();
+      var cIdIdx = colMap["doctor id"] !== undefined ? colMap["doctor id"] : 0;
       var cNameIdx = colMap["doctor name"] !== undefined ? colMap["doctor name"] : 1;
       for (var rIdx = allRows.length - 1; rIdx >= 1; rIdx--) {
         if (rIdx + 1 === dIndex) continue;
+        var rowDocId = String(allRows[rIdx][cIdIdx] || "").trim().toLowerCase();
         var rowDocName = String(allRows[rIdx][cNameIdx] || "").toLowerCase().replace(/^(dr\.?|mr\.?|mrs\.?|ms\.?)\s+/i, '').replace(/[^a-z0-9]/g, '').trim();
-        if (rowDocName && rowDocName === normName) {
+        if ((normTargetDocId && rowDocId === normTargetDocId) || (normName.length >= 3 && rowDocName && rowDocName === normName)) {
           docS.deleteRow(rIdx + 1);
         }
       }
@@ -2029,7 +2144,7 @@ function fetchDoctorsFromSheet(docSheet) {
     var docName = String(getVal("Doctor Name", 1, dRow[1] || dRow[0] || "")).trim();
     if (!docName) continue;
 
-    var rawStatus = String(getVal("Status", 7, "")).trim().toUpperCase();
+    var rawStatus = String(getVal("Status", 11, "")).trim().toUpperCase();
     var finalStatus = "APPROVED";
     if (rawStatus === "PENDING_APPROVAL" || rawStatus === "PENDING") {
       finalStatus = "PENDING_APPROVAL";
@@ -2037,14 +2152,14 @@ function fetchDoctorsFromSheet(docSheet) {
       finalStatus = "REJECTED";
     }
 
-    var docId = String(getVal("Doctor ID", 16, dRow[16] || ("ref-" + d))).trim();
+    var docId = String(getVal("Doctor ID", 0, dRow[0] || ("ref-" + d))).trim();
     if (!docId) docId = "ref-" + d;
 
-    var rawPhone = String(getVal("Phone", 4, "")).trim();
+    var rawPhone = String(getVal("Phone", 6, "")).trim();
     if (rawPhone === docName || rawPhone === "SELF" || rawPhone === "ORGANIZATION" || rawPhone === "PENDING_APPROVAL") {
       rawPhone = "";
     }
-    var rawRegNo = String(getVal("Registration No", 14, "")).trim();
+    var rawRegNo = String(getVal("Registration No", 5, "")).trim();
     if (rawRegNo === "SELF" || rawRegNo === "ORGANIZATION" || rawRegNo === "PENDING_APPROVAL") {
       rawRegNo = "";
     }
@@ -2052,20 +2167,20 @@ function fetchDoctorsFromSheet(docSheet) {
     var item = {
       id: docId,
       name: docName,
-      qualification: String(getVal("Degree / Qualification", 13, "")).trim(),
-      specialty: String(getVal("Specialty / Department", 2, "")).trim(),
-      hospital: String(getVal("Hospital / Clinic Name", 3, "")).trim(),
+      qualification: String(getVal("Degree / Qualification", 2, "")).trim(),
+      specialty: String(getVal("Specialty / Department", 3, "")).trim(),
+      hospital: String(getVal("Hospital / Clinic Name", 4, "")).trim(),
       registrationNo: rawRegNo,
       phone: rawPhone,
-      email: String(getVal("Email", 17, "")).trim(),
-      commissionPct: Number(getVal("Commission (%)", 15, 0)) || 0,
-      affiliationType: String(getVal("Affiliation Type", 5, "SELF")).trim(),
-      organizationName: String(getVal("Organization Name", 6, "")).trim(),
+      email: String(getVal("Email", 7, "")).trim(),
+      commissionPct: Number(getVal("Commission (%)", 8, 0)) || 0,
+      affiliationType: String(getVal("Affiliation Type", 9, "SELF")).trim(),
+      organizationName: String(getVal("Organization Name", 10, "")).trim(),
       status: finalStatus,
-      totalReferralsCount: Number(getVal("Total Referrals", 8, 0)) || 0,
-      totalRevenueGenerated: Number(getVal("Revenue Generated (₹)", 9, 0)) || 0,
-      totalCommissionEarned: Number(getVal("Commission Earned (₹)", 10, 0)) || 0,
-      payoutPaid: Number(getVal("Payout Paid (₹)", 11, 0)) || 0
+      totalReferralsCount: Number(getVal("Total Referrals", 12, 0)) || 0,
+      totalRevenueGenerated: Number(getVal("Revenue Generated (₹)", 13, 0)) || 0,
+      totalCommissionEarned: Number(getVal("Commission Earned (₹)", 14, 0)) || 0,
+      payoutPaid: Number(getVal("Payout Paid (₹)", 15, 0)) || 0
     };
 
     var normNameKey = docName.toLowerCase().replace(/^(dr\.?|mr\.?|mrs\.?|ms\.?)\s+/i, '').replace(/[^a-z0-9]/g, '').trim();
@@ -2472,8 +2587,8 @@ function fetchAllOrdersFromSheets(ss) {
         else if (h.indexOf("payment status") >= 0 || h.indexOf("pay status") >= 0) colPayStatus = c;
         else if (h.indexOf("whatsapp sent") >= 0 || (h.indexOf("whatsapp") >= 0 && h.indexOf("sent") >= 0)) colWhatsApp = c;
         else if ((h === "status" || h.indexOf("diagnostic status") >= 0) && h.indexOf("payment") < 0 && h.indexOf("remark") < 0) colStatus = c;
-        else if (h.indexOf("doctor") >= 0 || h.indexOf("referr") >= 0) colDoc = c;
         else if (h.indexOf("beneficiary") >= 0) colBeneficiary = c;
+        else if (h.indexOf("doctor") >= 0 || h.indexOf("referr") >= 0) colDoc = c;
         else if (h.indexOf("billed by") >= 0 || h.indexOf("staff") >= 0 || h.indexOf("operator") >= 0 || h.indexOf("created by") >= 0) colStaff = c;
         else if (h.indexOf("barcode") >= 0) colBarcode = c;
         else if (h.indexOf("remark") >= 0 || h.indexOf("intake") >= 0) colRemark = c;
