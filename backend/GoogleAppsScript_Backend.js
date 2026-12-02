@@ -25,7 +25,7 @@
 // ==========================================
 
 var APP_NAME = "Atlas Diagnostics Center";
-var APP_VERSION = "5.9.0";
+var APP_VERSION = "5.9.1";
 
 var SHEET_NAMES = {
   MASTER_TESTS: "Master_Test_Catalog",
@@ -1721,25 +1721,40 @@ function findDoctorRowIndex(sheet, targetId, targetName, targetPhone) {
     }
     for (var k2 = 0; k2 < keys.length; k2++) {
       for (var colKey in colMap) {
+        if (!colKey || colKey.length < 2) continue;
         if (colKey.indexOf(keys[k2]) >= 0 || keys[k2].indexOf(colKey) >= 0) return colMap[colKey];
       }
     }
     return fallbackIdx;
   }
 
-  var cId = getC(["doctor id", "id"], 0);
+  var idCols = [];
+  if (colMap["doctor id"] !== undefined) idCols.push(colMap["doctor id"]);
+  if (colMap["id"] !== undefined && idCols.indexOf(colMap["id"]) < 0) idCols.push(colMap["id"]);
+  var cIdFallback = getC(["doctor id", "id"], 0);
+  if (cIdFallback >= 0 && idCols.indexOf(cIdFallback) < 0) idCols.push(cIdFallback);
+  if (idCols.indexOf(0) < 0) idCols.push(0);
+  var col16Header = headers.length > 16 ? String(headers[16] || "").trim().toLowerCase() : "";
+  if (headers.length > 16 && col16Header !== "last updated" && idCols.indexOf(16) < 0) {
+    idCols.push(16);
+  }
   var cName = getC(["doctor name", "name"], 1);
-  var cPhone = getC(["phone", "mobile"], 6);
+  var cPhone = getC(["phone", "mobile", "contact"], 4);
 
   var normTId = String(targetId || "").trim().toLowerCase();
   var normTName = String(targetName || "").toLowerCase().replace(/^(dr\.?|mr\.?|mrs\.?|ms\.?)\s+/i, '').replace(/[^a-z0-9]/g, '').trim();
   var normTPhone = String(targetPhone || "").replace(/[^0-9]/g, '');
 
-  // Pass 1: Strict exact Doctor ID match (prevents cross-doctor overwrite when editing names or similar names like IRFAN vs IRFAN THYRO CARE)
+  // Pass 1: Strict exact Doctor ID match across all candidate ID columns (prevents cross-doctor overwrite)
   if (normTId) {
     for (var i = data.length - 1; i >= 1; i--) {
-      var rId = String(data[i][cId] || "").trim().toLowerCase();
-      if (rId && rId === normTId) return i + 1;
+      for (var ic = 0; ic < idCols.length; ic++) {
+        var idxCol = idCols[ic];
+        if (idxCol >= 0 && idxCol < data[i].length) {
+          var rId = String(data[i][idxCol] || "").trim().toLowerCase();
+          if (rId && rId === normTId) return i + 1;
+        }
+      }
     }
   }
 
@@ -1770,61 +1785,85 @@ function upsertDoctorRecord(ss, doc) {
   var headers = docS.getRange(1, 1, 1, Math.max(docS.getLastColumn(), 1)).getValues()[0];
   var colMap = {};
   for (var h = 0; h < headers.length; h++) {
-    colMap[String(headers[h] || "").trim().toLowerCase()] = h;
+    var hdrKey = String(headers[h] || "").trim().toLowerCase();
+    if (hdrKey && colMap[hdrKey] === undefined) {
+      colMap[hdrKey] = h;
+    }
   }
 
-  var dRowData = new Array(headers.length);
-  for (var i = 0; i < headers.length; i++) dRowData[i] = "";
+  var dIndex = findDoctorRowIndex(docS, doc.id, doc.name, doc.phone);
+  var dRowData = dIndex > 0
+    ? docS.getRange(dIndex, 1, 1, headers.length).getValues()[0]
+    : new Array(headers.length);
+  if (dIndex <= 0) {
+    for (var i = 0; i < headers.length; i++) dRowData[i] = "";
+  }
 
-  var setCol = function(name, val) {
-    var lower = name.toLowerCase();
-    if (colMap[lower] !== undefined) {
-      dRowData[colMap[lower]] = val;
-      return;
-    }
-    for (var k in colMap) {
-      if (k.indexOf(lower) >= 0 || lower.indexOf(k) >= 0) {
-        dRowData[colMap[k]] = val;
-        return;
+  var setCol = function(nameOrAliases, val) {
+    var aliases = Array.isArray(nameOrAliases) ? nameOrAliases : [nameOrAliases];
+    for (var a = 0; a < aliases.length; a++) {
+      var lower = String(aliases[a] || "").toLowerCase().trim();
+      if (!lower) continue;
+      if (colMap[lower] !== undefined) {
+        dRowData[colMap[lower]] = val;
+        return true;
       }
     }
+    for (var a2 = 0; a2 < aliases.length; a2++) {
+      var lower2 = String(aliases[a2] || "").toLowerCase().trim();
+      if (lower2.length < 3) continue;
+      for (var k in colMap) {
+        if (!k || k.length < 2) continue;
+        if (k.indexOf(lower2) >= 0 || lower2.indexOf(k) >= 0) {
+          dRowData[colMap[k]] = val;
+          return true;
+        }
+      }
+    }
+    return false;
   };
 
-  setCol("Doctor ID", doc.id || ("ref-" + Date.now().toString().slice(-4)));
-  setCol("Doctor Name", doc.name || "");
-  setCol("Degree / Qualification", doc.qualification || "");
-  setCol("Qualification", doc.qualification || "");
-  setCol("Specialty / Department", doc.specialty || "");
-  setCol("Hospital / Clinic Name", doc.hospital || "");
-  setCol("Registration No", doc.registrationNo || "");
-  setCol("Phone", doc.phone || "");
-  setCol("Email", doc.email || "");
-  setCol("Commission (%)", doc.commissionPct !== undefined && doc.commissionPct !== null ? Number(doc.commissionPct) || 0 : 0);
-  setCol("Affiliation Type", doc.affiliationType || "SELF");
-  setCol("Organization Name", doc.organizationName || "");
-  setCol("Status", doc.status || "APPROVED");
-  setCol("Total Referrals", doc.totalReferralsCount || 0);
-  setCol("Revenue Generated (₹)", doc.totalRevenueGenerated || 0);
-  setCol("Commission Earned (₹)", doc.totalCommissionEarned || 0);
-  setCol("Payout Paid (₹)", doc.payoutPaid !== undefined && doc.payoutPaid !== null ? Number(doc.payoutPaid) || 0 : 0);
-  setCol("Last Updated", new Date().toISOString());
+  var finalDocId = String(doc.id || "").trim() || ("ref-" + Date.now().toString().slice(-4));
+  var idWritten = setCol(["Doctor ID", "ID"], finalDocId);
+  if (!idWritten && dRowData.length > 0) {
+    dRowData[0] = finalDocId;
+  }
+  setCol(["Doctor Name", "Name"], doc.name || "");
+  setCol(["Degree / Qualification", "Qualification", "Degree"], doc.qualification || "");
+  setCol(["Specialty / Department", "Specialty", "Department"], doc.specialty || "");
+  setCol(["Hospital / Clinic Name", "Hospital", "Clinic Name"], doc.hospital || "");
+  setCol(["Registration No", "Reg No", "Registration"], doc.registrationNo || "");
+  setCol(["Phone", "Mobile", "Contact"], doc.phone || "");
+  setCol(["Email", "Email Address"], doc.email || "");
+  setCol(["Commission (%)", "Commission %", "Commission"], doc.commissionPct !== undefined && doc.commissionPct !== null ? Number(doc.commissionPct) || 0 : 0);
+  setCol(["Affiliation Type", "Affiliation"], doc.affiliationType || "SELF");
+  setCol(["Organization Name", "Organization"], doc.organizationName || "");
+  setCol(["Status", "Approval Status"], doc.status || "APPROVED");
+  setCol(["Total Referrals", "Referrals"], doc.totalReferralsCount || 0);
+  setCol(["Revenue Generated (₹)", "Revenue Generated", "Revenue"], doc.totalRevenueGenerated || 0);
+  setCol(["Commission Earned (₹)", "Commission Earned"], doc.totalCommissionEarned || 0);
+  setCol(["Payout Paid (₹)", "Payout Paid", "Payout"], doc.payoutPaid !== undefined && doc.payoutPaid !== null ? Number(doc.payoutPaid) || 0 : 0);
+  setCol(["Last Updated", "Updated At"], new Date().toISOString());
 
-  var dIndex = findDoctorRowIndex(docS, doc.id, doc.name, doc.phone);
   if (dIndex > 0) {
     docS.getRange(dIndex, 1, 1, dRowData.length).setValues([dRowData]);
 
     // Clean up any remaining duplicate rows with exact same ID or exact same normalized name
-    var normTargetDocId = String(doc.id || "").trim().toLowerCase();
+    var normTargetDocId = finalDocId.toLowerCase();
     var normName = String(doc.name || "").toLowerCase().replace(/^(dr\.?|mr\.?|mrs\.?|ms\.?)\s+/i, '').replace(/[^a-z0-9]/g, '').trim();
     if (normName.length >= 3 || normTargetDocId) {
       var allRows = docS.getDataRange().getValues();
-      var cIdIdx = colMap["doctor id"] !== undefined ? colMap["doctor id"] : 0;
-      var cNameIdx = colMap["doctor name"] !== undefined ? colMap["doctor name"] : 1;
+      var cIdIdx = colMap["doctor id"] !== undefined ? colMap["doctor id"] : (colMap["id"] !== undefined ? colMap["id"] : 0);
+      var cNameIdx = colMap["doctor name"] !== undefined ? colMap["doctor name"] : (colMap["name"] !== undefined ? colMap["name"] : 1);
+      var hasCol16Id = allRows[0] && allRows[0].length > 16 && String(allRows[0][16] || "").trim().toLowerCase() !== "last updated";
       for (var rIdx = allRows.length - 1; rIdx >= 1; rIdx--) {
         if (rIdx + 1 === dIndex) continue;
         var rowDocId = String(allRows[rIdx][cIdIdx] || "").trim().toLowerCase();
+        var rowDocId0 = String(allRows[rIdx][0] || "").trim().toLowerCase();
+        var rowDocId16 = hasCol16Id ? String(allRows[rIdx][16] || "").trim().toLowerCase() : "";
         var rowDocName = String(allRows[rIdx][cNameIdx] || "").toLowerCase().replace(/^(dr\.?|mr\.?|mrs\.?|ms\.?)\s+/i, '').replace(/[^a-z0-9]/g, '').trim();
-        if ((normTargetDocId && rowDocId === normTargetDocId) || (normName.length >= 3 && rowDocName && rowDocName === normName)) {
+        var matchesId = normTargetDocId && (rowDocId === normTargetDocId || rowDocId0 === normTargetDocId || rowDocId16 === normTargetDocId);
+        if (matchesId || (normName.length >= 3 && rowDocName && rowDocName === normName)) {
           docS.deleteRow(rIdx + 1);
         }
       }
@@ -2119,32 +2158,40 @@ function fetchDoctorsFromSheet(docSheet) {
   var headers = dData[0];
   var colMap = {};
   for (var h = 0; h < headers.length; h++) {
-    colMap[String(headers[h] || "").trim().toLowerCase()] = h;
+    var hdrKey = String(headers[h] || "").trim().toLowerCase();
+    if (hdrKey && colMap[hdrKey] === undefined) {
+      colMap[hdrKey] = h;
+    }
   }
 
   var docMap = {};
+  var lastUpdatedCol = colMap["last updated"];
 
   for (var d = 1; d < dData.length; d++) {
     var dRow = dData[d];
-    var getVal = function(name, defaultIdx, defaultVal) {
-      var lower = name.toLowerCase();
-      // Strict exact column match first
-      if (colMap[lower] !== undefined && dRow[colMap[lower]] !== undefined && dRow[colMap[lower]] !== "") {
-        return dRow[colMap[lower]];
-      }
-      // Specific exact match patterns
-      for (var k in colMap) {
-        if (k === lower && dRow[colMap[k]] !== undefined && dRow[colMap[k]] !== "") {
-          return dRow[colMap[k]];
+    var getVal = function(nameOrAliases, defaultIdx, defaultVal) {
+      var aliases = Array.isArray(nameOrAliases) ? nameOrAliases : [nameOrAliases];
+      // 1. Exact column header match: if column EXISTS in header row, never leak another column's defaultIdx when cell is blank
+      for (var a = 0; a < aliases.length; a++) {
+        var lower = String(aliases[a] || "").toLowerCase().trim();
+        if (lower && colMap[lower] !== undefined) {
+          var cellVal = dRow[colMap[lower]];
+          return (cellVal !== undefined && cellVal !== null && String(cellVal).trim() !== "") ? cellVal : defaultVal;
         }
       }
-      return defaultIdx >= 0 && defaultIdx < dRow.length && dRow[defaultIdx] !== undefined && dRow[defaultIdx] !== "" ? dRow[defaultIdx] : defaultVal;
+      // 2. Legacy positional fallback ONLY when none of the header aliases exist in the sheet
+      return (defaultIdx >= 0 && defaultIdx < dRow.length && dRow[defaultIdx] !== undefined && dRow[defaultIdx] !== null && String(dRow[defaultIdx]).trim() !== "")
+        ? dRow[defaultIdx]
+        : defaultVal;
     };
 
-    var docName = String(getVal("Doctor Name", 1, dRow[1] || dRow[0] || "")).trim();
+    var docName = String(getVal(["Doctor Name", "Name"], 1, "")).trim();
+    if (!docName && colMap["doctor name"] === undefined && colMap["name"] === undefined) {
+      docName = String(dRow[1] || dRow[0] || "").trim();
+    }
     if (!docName) continue;
 
-    var rawStatus = String(getVal("Status", 11, "")).trim().toUpperCase();
+    var rawStatus = String(getVal(["Status", "Approval Status"], 7, "")).trim().toUpperCase();
     var finalStatus = "APPROVED";
     if (rawStatus === "PENDING_APPROVAL" || rawStatus === "PENDING") {
       finalStatus = "PENDING_APPROVAL";
@@ -2152,14 +2199,29 @@ function fetchDoctorsFromSheet(docSheet) {
       finalStatus = "REJECTED";
     }
 
-    var docId = String(getVal("Doctor ID", 0, dRow[0] || ("ref-" + d))).trim();
+    // Recover Doctor ID accurately across header-mapped column, legacy Col 0, or legacy Col 16 (ref-xxxx / doc-xxxx)
+    var docId = "";
+    if (colMap["doctor id"] !== undefined && dRow[colMap["doctor id"]] !== undefined) {
+      docId = String(dRow[colMap["doctor id"]] || "").trim();
+    }
+    if (!docId && colMap["id"] !== undefined && dRow[colMap["id"]] !== undefined) {
+      docId = String(dRow[colMap["id"]] || "").trim();
+    }
+    if (!docId && dRow[0] !== undefined) {
+      var col0Str = String(dRow[0] || "").trim();
+      if (col0Str && col0Str !== docName) docId = col0Str;
+    }
+    if (!docId && dRow.length > 16 && lastUpdatedCol !== 16 && dRow[16] !== undefined) {
+      var col16Str = String(dRow[16] || "").trim();
+      if (/^(ref|doc)-/i.test(col16Str)) docId = col16Str;
+    }
     if (!docId) docId = "ref-" + d;
 
-    var rawPhone = String(getVal("Phone", 6, "")).trim();
+    var rawPhone = String(getVal(["Phone", "Mobile", "Contact"], 4, "")).trim();
     if (rawPhone === docName || rawPhone === "SELF" || rawPhone === "ORGANIZATION" || rawPhone === "PENDING_APPROVAL") {
       rawPhone = "";
     }
-    var rawRegNo = String(getVal("Registration No", 5, "")).trim();
+    var rawRegNo = String(getVal(["Registration No", "Reg No", "Registration"], 14, "")).trim();
     if (rawRegNo === "SELF" || rawRegNo === "ORGANIZATION" || rawRegNo === "PENDING_APPROVAL") {
       rawRegNo = "";
     }
@@ -2167,20 +2229,20 @@ function fetchDoctorsFromSheet(docSheet) {
     var item = {
       id: docId,
       name: docName,
-      qualification: String(getVal("Degree / Qualification", 2, "")).trim(),
-      specialty: String(getVal("Specialty / Department", 3, "")).trim(),
-      hospital: String(getVal("Hospital / Clinic Name", 4, "")).trim(),
+      qualification: String(getVal(["Degree / Qualification", "Qualification", "Degree"], 13, "")).trim(),
+      specialty: String(getVal(["Specialty / Department", "Specialty", "Department"], 2, "")).trim(),
+      hospital: String(getVal(["Hospital / Clinic Name", "Hospital", "Clinic Name"], 3, "")).trim(),
       registrationNo: rawRegNo,
       phone: rawPhone,
-      email: String(getVal("Email", 7, "")).trim(),
-      commissionPct: Number(getVal("Commission (%)", 8, 0)) || 0,
-      affiliationType: String(getVal("Affiliation Type", 9, "SELF")).trim(),
-      organizationName: String(getVal("Organization Name", 10, "")).trim(),
+      email: String(getVal(["Email", "Email Address"], 17, "")).trim(),
+      commissionPct: Number(getVal(["Commission (%)", "Commission %", "Commission"], 15, 0)) || 0,
+      affiliationType: String(getVal(["Affiliation Type", "Affiliation"], 5, "SELF")).trim(),
+      organizationName: String(getVal(["Organization Name", "Organization"], 6, "")).trim(),
       status: finalStatus,
-      totalReferralsCount: Number(getVal("Total Referrals", 12, 0)) || 0,
-      totalRevenueGenerated: Number(getVal("Revenue Generated (₹)", 13, 0)) || 0,
-      totalCommissionEarned: Number(getVal("Commission Earned (₹)", 14, 0)) || 0,
-      payoutPaid: Number(getVal("Payout Paid (₹)", 15, 0)) || 0
+      totalReferralsCount: Number(getVal(["Total Referrals", "Referrals"], 8, 0)) || 0,
+      totalRevenueGenerated: Number(getVal(["Revenue Generated (₹)", "Revenue Generated", "Revenue"], 9, 0)) || 0,
+      totalCommissionEarned: Number(getVal(["Commission Earned (₹)", "Commission Earned"], 10, 0)) || 0,
+      payoutPaid: Number(getVal(["Payout Paid (₹)", "Payout Paid", "Payout"], 11, 0)) || 0
     };
 
     var normNameKey = docName.toLowerCase().replace(/^(dr\.?|mr\.?|mrs\.?|ms\.?)\s+/i, '').replace(/[^a-z0-9]/g, '').trim();
