@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   formatSafeDate,
   formatSafeTime,
+  formatPatientAgeDisplay,
   parseSafeDate,
   buildSafeISOFromLocalDateAndTime,
   getLocalYYYYMMDD,
@@ -15,12 +16,13 @@ import {
 } from '../../utils/dateUtils';
 import {
   normalizeEntityKey,
-  buildConsolidatedBeneficiaries
+  buildConsolidatedBeneficiaries,
+  calculateOrderCommission,
+  getEffectiveCommissionRate
 } from '../../utils/entityMatching';
 import {
   dispatchReportPdfAndWhatsApp,
-  downloadOrderReportPdf,
-  resolveReportForOrder
+  downloadOrderReportPdf
 } from '../../utils/reportPdfGenerator';
 import {
   Crown,
@@ -96,6 +98,7 @@ import {
   DiagnosticCategory,
   TestSampleType,
   DiagnosticOrder,
+  DiagnosticReport,
   PaymentMode,
   OrderStatus,
   PatientAppointment,
@@ -229,12 +232,14 @@ export const AdminDashboard: React.FC = () => {
     approveDeleteAppointment,
     rejectDeleteAppointment,
     getReportByOrderId,
+    getReportsByOrderId,
     dispatchReportViaWhatsApp,
     requestDeleteOrder,
     processOrderRefund,
     markPaymentReceived,
     updateOrder,
     startEditingOrder,
+    hasPermission,
     isOnline,
     unsyncedOrdersCount,
     syncOfflineQueue,
@@ -345,15 +350,29 @@ export const AdminDashboard: React.FC = () => {
 
   // Orders Tab Filters & Modals
   const [orderSearch, setOrderSearch] = useState('');
-  const [orderCenterFilter, setOrderCenterFilter] = useState('ALL');
+  const [orderCenterFilter, setOrderCenterFilter] = useState(isSuperAdmin ? 'ALL' : selectedCenter.id);
   const [orderDateRange, setOrderDateRange] = useState<DatePresetType>('ALL');
   const [orderStartDate, setOrderStartDate] = useState<string>('');
   const [orderEndDate, setOrderEndDate] = useState<string>('');
   const [orderPaymentFilter, setOrderPaymentFilter] = useState<'ALL' | 'PAID' | 'DUE'>('ALL');
   const [invoiceModalOrder, setInvoiceModalOrder] = useState<DiagnosticOrder | null>(null);
-  const [reportPrintModalOrder, setReportPrintModalOrder] = useState<DiagnosticOrder | null>(null);
+  const [reportPrintModalItem, setReportPrintModalItem] = useState<{ order: DiagnosticOrder; report: DiagnosticReport } | null>(null);
   const [whatsappBusyOrderId, setWhatsappBusyOrderId] = useState<string | null>(null);
   const [pdfBusyOrderId, setPdfBusyOrderId] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    variant?: 'danger' | 'primary';
+    onConfirm: () => void;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!isSuperAdmin && selectedCenter?.id) {
+      setOrderCenterFilter(selectedCenter.id);
+      setMisCenterFilter(selectedCenter.id);
+    }
+  }, [isSuperAdmin, selectedCenter?.id]);
 
   // Add Center Branch Modal State
   const [isAddCenterModalOpen, setIsAddCenterModalOpen] = useState(false);
@@ -410,6 +429,9 @@ export const AdminDashboard: React.FC = () => {
   // Record Payout Modal
   const [payoutDoctor, setPayoutDoctor] = useState<ReferringDoctor | null>(null);
   const [payoutAmount, setPayoutAmount] = useState<number>(0);
+  const [payoutMode, setPayoutMode] = useState<OperatingExpense['paymentMode']>('Bank Transfer');
+  const [payoutNotes, setPayoutNotes] = useState<string>('');
+  const [payoutRecordExpense, setPayoutRecordExpense] = useState<boolean>(false);
 
   // Add & Filter Expense Modal
   const [isAddExpenseModalOpen, setIsAddExpenseModalOpen] = useState(false);
@@ -693,6 +715,9 @@ export const AdminDashboard: React.FC = () => {
       
       const elapsedHours = Math.floor(elapsedMinutes / 60);
       const elapsedRemainMins = elapsedMinutes % 60;
+      const remainingTotalMins = Math.max(0, quotaMinutes - elapsedMinutes);
+      const remainingHours = Math.floor(remainingTotalMins / 60);
+      const remainingRemainMins = remainingTotalMins % 60;
       const isOvertime = isOnline && (elapsedMinutes > quotaMinutes);
       const overtimeTotalMins = isOvertime ? (elapsedMinutes - quotaMinutes) : 0;
       const overtimeHours = Math.floor(overtimeTotalMins / 60);
@@ -713,6 +738,8 @@ export const AdminDashboard: React.FC = () => {
         elapsedMinutes,
         elapsedHours,
         elapsedRemainMins,
+        remainingHours,
+        remainingRemainMins,
         isOvertime,
         overtimeTotalMins,
         overtimeHours,
@@ -722,6 +749,7 @@ export const AdminDashboard: React.FC = () => {
         monthlyProgressPct,
         monthlyOvertimeHours,
         formattedActive: `${elapsedHours}h ${elapsedRemainMins}m`,
+        formattedRemaining: `${remainingHours}h ${remainingRemainMins}m`,
         formattedOvertime: `+${overtimeHours}h ${overtimeRemainMins}m`
       };
     });
@@ -734,6 +762,7 @@ export const AdminDashboard: React.FC = () => {
       if (nameL.includes('anjali') || nameL.includes('siddharth')) return false;
 
       if (!isSuperAdmin) {
+        if (emp.assignedCenterId && emp.assignedCenterId !== selectedCenter.id) return false;
         if (
           emp.id === 'admin-01' ||
           (emp.role as string) === 'Center Director' ||
@@ -747,16 +776,17 @@ export const AdminDashboard: React.FC = () => {
       }
       return true;
     });
-  }, [staff, isSuperAdmin]);
+  }, [staff, isSuperAdmin, selectedCenter.id]);
 
   const onlineStaffList = useMemo(() => {
     return staffAttendanceCalculations.filter(s => {
       const nameL = (s.name || '').toLowerCase();
       if (nameL.includes('anjali') || nameL.includes('siddharth')) return false;
+      if (!isSuperAdmin && s.assignedCenterId && s.assignedCenterId !== selectedCenter.id) return false;
 
       return s.isOnline;
     });
-  }, [staffAttendanceCalculations]);
+  }, [staffAttendanceCalculations, isSuperAdmin, selectedCenter.id]);
 
   const overtimeStaffList = useMemo(() => {
     return staffAttendanceCalculations.filter(s => {
@@ -869,16 +899,14 @@ export const AdminDashboard: React.FC = () => {
   // Dashboard Aggregated Financial & Activity Metrics
   const dashboardMetrics = useMemo(() => {
     const totalMRP = dashboardFilteredOrders.reduce((sum, o) => sum + (o.subtotal || o.totalAmount || 0), 0);
-    const totalPaid = dashboardFilteredOrders.reduce((sum, o) => sum + (o.paidAmount || 0), 0);
+    const totalPaid = dashboardFilteredOrders.reduce((sum, o) => sum + getOrderPaymentSplit(o).netCollected, 0);
     const totalCash = dashboardFilteredOrders.reduce((sum, o) => {
       const split = getOrderPaymentSplit(o);
-      const refund = o.refundMode === 'Cash' ? (o.refundAmount || 0) : 0;
-      return sum + Math.max(0, split.cash - refund);
+      return sum + split.netCash;
     }, 0);
     const totalOnline = dashboardFilteredOrders.reduce((sum, o) => {
       const split = getOrderPaymentSplit(o);
-      const refund = o.refundMode && o.refundMode !== 'Cash' ? (o.refundAmount || 0) : 0;
-      return sum + Math.max(0, split.online - refund);
+      return sum + split.netOnline;
     }, 0);
     const totalDue = dashboardFilteredOrders.reduce((sum, o) => sum + (o.dueAmount || 0), 0);
     const totalExp = dashboardFilteredExpenses.reduce((sum, e) => sum + (e.amount || 0), 0);
@@ -913,6 +941,7 @@ export const AdminDashboard: React.FC = () => {
   const misFilteredOrders = useMemo(() => {
     return allOrders.filter(o => {
       if (o.isDeleted || o.deletionPendingApproval) return false;
+      if (!isSuperAdmin && o.centerId && o.centerId !== selectedCenter.id) return false;
       if (misCenterFilter !== 'ALL' && o.centerId !== misCenterFilter) return false;
       return (
         isDateInSelectedRange(o.createdAt, misDateRange, misStartDate, misEndDate) ||
@@ -921,36 +950,35 @@ export const AdminDashboard: React.FC = () => {
           : false)
       );
     });
-  }, [allOrders, misCenterFilter, misDateRange, misStartDate, misEndDate]);
+  }, [allOrders, isSuperAdmin, selectedCenter.id, misCenterFilter, misDateRange, misStartDate, misEndDate]);
 
   // Filtered Expenses for Financial MIS Overview
   const misFilteredExpenses = useMemo(() => {
     return allExpenses.filter(e => {
       if (e.isDeleted || e.deletionPendingApproval) return false;
+      if (!isSuperAdmin && e.centerId && e.centerId !== selectedCenter.id) return false;
       if (misCenterFilter !== 'ALL' && e.centerId !== misCenterFilter) return false;
       const expenseDate = e.date;
       return isDateInSelectedRange(expenseDate, misDateRange, misStartDate, misEndDate);
     });
-  }, [allExpenses, misCenterFilter, misDateRange, misStartDate, misEndDate]);
+  }, [allExpenses, isSuperAdmin, selectedCenter.id, misCenterFilter, misDateRange, misStartDate, misEndDate]);
 
   // Dynamically computed MIS Financial Metrics based on selected date filter
   const dynamicMisSummary = useMemo(() => {
     const grossRevenue = misFilteredOrders.reduce((sum, o) => sum + (o.subtotal || o.totalAmount), 0);
     const discountsGiven = misFilteredOrders.reduce((sum, o) => sum + (o.discountAmount || 0), 0);
     const netRevenue = grossRevenue - discountsGiven;
-    const collectedAmount = misFilteredOrders.reduce((sum, o) => sum + (o.paidAmount || 0), 0);
+    const collectedAmount = misFilteredOrders.reduce((sum, o) => sum + getOrderPaymentSplit(o).netCollected, 0);
     const pendingDueAmount = misFilteredOrders.reduce((sum, o) => sum + (o.dueAmount || 0), 0);
 
     const cashIncome = misFilteredOrders.reduce((sum, o) => {
       const split = getOrderPaymentSplit(o);
-      const refund = o.refundMode === 'Cash' ? (o.refundAmount || 0) : 0;
-      return sum + Math.max(0, split.cash - refund);
+      return sum + split.netCash;
     }, 0);
 
     const onlineIncome = misFilteredOrders.reduce((sum, o) => {
       const split = getOrderPaymentSplit(o);
-      const refund = o.refundMode && o.refundMode !== 'Cash' ? (o.refundAmount || 0) : 0;
-      return sum + Math.max(0, split.online - refund);
+      return sum + split.netOnline;
     }, 0);
 
     const totalOperatingExpenses = misFilteredExpenses.reduce((sum, e) => sum + e.amount, 0);
@@ -1161,11 +1189,38 @@ export const AdminDashboard: React.FC = () => {
   };
 
   const handleConfirmPayout = () => {
-    if (!payoutDoctor || payoutAmount <= 0) return;
-    recordDoctorPayout(payoutDoctor.id, payoutAmount);
-    showToast(`Recorded payout of ₹${payoutAmount.toLocaleString()} to ${payoutDoctor.name}`);
+    if (!payoutDoctor) return;
+    const safeAmt = Math.round(Number(payoutAmount) || 0);
+    if (safeAmt <= 0) {
+      showToast('Enter a valid settlement amount greater than ₹0.');
+      return;
+    }
+    const maxPayable = Math.max(0, (payoutDoctor.totalCommissionEarned || 0) - (payoutDoctor.payoutPaid || 0));
+    if (maxPayable > 0 && safeAmt > maxPayable) {
+      showToast(`Payout cannot exceed pending commission balance of ₹${maxPayable.toLocaleString()}.`);
+      return;
+    }
+    recordDoctorPayout(payoutDoctor.id, safeAmt, {
+      mode: payoutMode,
+      notes: payoutNotes.trim() || undefined
+    });
+    if (payoutRecordExpense) {
+      addExpense({
+        title: `Referral Payout - ${payoutDoctor.name}`,
+        category: 'Miscellaneous',
+        amount: safeAmt,
+        date: getLocalYYYYMMDD(),
+        centerId: selectedCenter.id,
+        paidTo: payoutDoctor.name,
+        paymentMode: payoutMode,
+        receiptNo: `PAYOUT-${Date.now().toString().slice(-5)}`
+      });
+    }
+    showToast(`Recorded payout of ₹${safeAmt.toLocaleString()} (${payoutMode}) to ${payoutDoctor.name}`);
     setPayoutDoctor(null);
     setPayoutAmount(0);
+    setPayoutNotes('');
+    setPayoutRecordExpense(false);
   };
 
   const handlePrintMISReport = async () => {
@@ -1297,7 +1352,7 @@ export const AdminDashboard: React.FC = () => {
         tableBody.push([
           {
             content: 'No referred diagnostic investigations found matching the selected filters.',
-            colSpan: 7,
+            colSpan: 8,
             styles: { halign: 'center', textColor: [148, 163, 184], fontStyle: 'italic', cellPadding: 8 }
           } as any
         ]);
@@ -1448,7 +1503,7 @@ export const AdminDashboard: React.FC = () => {
       title: expTitle,
       category: expCategory,
       amount: Number(expAmount),
-      date: new Date().toISOString().split('T')[0],
+      date: getLocalYYYYMMDD(),
       centerId: expCenterId,
       paidTo: expPaidTo,
       paymentMode: expMode,
@@ -1583,6 +1638,10 @@ export const AdminDashboard: React.FC = () => {
         setLoggingHoursStaff(null);
         setAdminRefundModalOrder(null);
         setIsPrintMISModalOpen(false);
+        setReportPrintModalItem(null);
+        setInvoiceModalOrder(null);
+        setConfirmAction(null);
+        setSelectedPatientForEdit(null);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -1704,7 +1763,7 @@ export const AdminDashboard: React.FC = () => {
           hospital: item.hospital || item.organizationName || 'Partner Center',
           phone: item.phone || '',
           email: item.email || '',
-          commissionPct: item.commissionPct ?? 30,
+          commissionPct: item.commissionPct ?? 0,
           affiliationType: item.affiliationType,
           organizationName: item.organizationName,
           status: item.status,
@@ -1926,8 +1985,11 @@ export const AdminDashboard: React.FC = () => {
           isOrderBeneficiaryMatching(o, r) &&
           isDateInSelectedRange(o.createdAt, referralDateRange, referralStartDate, referralEndDate)
         );
-        const periodRevenue = beneficiaryOrders.reduce((sum, o) => sum + (o.subtotal || o.totalAmount || 0), 0);
-        const periodCommission = Math.round(beneficiaryOrders.reduce((sum, o) => sum + (o.totalAmount * ((r.commissionPct || 15) / 100)), 0));
+        const ratePct = getEffectiveCommissionRate(r.commissionPct, 0);
+        const periodRevenue = beneficiaryOrders.reduce((sum, o) => sum + getOrderPaymentSplit(o).netCollected, 0);
+        const periodCommission = Math.round(
+          beneficiaryOrders.reduce((sum, o) => sum + calculateOrderCommission(o, ratePct), 0)
+        );
         const periodCount = beneficiaryOrders.length;
         return {
           ...r,
@@ -2218,22 +2280,31 @@ export const AdminDashboard: React.FC = () => {
   const misGrossRevenue = misTotalMRP;
   const misTotalCommission = misTestRows.reduce((sum, item) => sum + item.commEarned, 0);
   const misTotalPaidOut = useMemo(() => {
+    const getPaidOutForDoc = (doc: ReferringDoctor) => {
+      if (doc.payoutHistory && doc.payoutHistory.length > 0) {
+        return doc.payoutHistory
+          .filter(p => isDateInSelectedRange(p.date, referralDateRange, referralStartDate, referralEndDate))
+          .reduce((s, p) => s + (Number(p.amount) || 0), 0);
+      }
+      return referralDateRange === 'ALL' ? (doc.payoutPaid || 0) : 0;
+    };
+
     if (referralBeneficiaryFilter !== 'ALL') {
       const doc = referrers.find(
         r => r.name.toLowerCase() === referralBeneficiaryFilter.toLowerCase() ||
              (r.organizationName && r.organizationName.toLowerCase() === referralBeneficiaryFilter.toLowerCase()) ||
              r.id === referralBeneficiaryFilter
       );
-      if (doc) return doc.payoutPaid || 0;
+      if (doc) return getPaidOutForDoc(doc);
     }
     if (referralDoctorFilter !== 'ALL') {
       const doc = referrers.find(
         r => r.name.toLowerCase() === referralDoctorFilter.toLowerCase() || r.id === referralDoctorFilter
       );
-      if (doc) return doc.payoutPaid || 0;
+      if (doc) return getPaidOutForDoc(doc);
     }
-    return referrers.reduce((s, r) => s + (r.payoutPaid || 0), 0);
-  }, [referrers, referralDoctorFilter, referralBeneficiaryFilter]);
+    return referrers.reduce((s, r) => s + getPaidOutForDoc(r), 0);
+  }, [referrers, referralDoctorFilter, referralBeneficiaryFilter, referralDateRange, referralStartDate, referralEndDate]);
   const misBalancePayable = Math.max(0, misTotalCommission - misTotalPaidOut);
 
   // Filtered Activities with Employee/Role, Staff Member, Date Selection, Action Type, and Search
@@ -2343,10 +2414,11 @@ export const AdminDashboard: React.FC = () => {
     });
   }, [tests, testCategoryFilter, testSubDepartmentFilter, testSearch]);
 
-  // Filtered Orders for Patient Orders Tab (Excludes quarantined deletions)
+  // Filtered Orders for Patient Orders Tab (Excludes quarantined deletions & enforces Center isolation for Center Managers)
   const filteredAdminOrders = useMemo(() => {
     const filtered = allOrders.filter(ord => {
       if (ord.isDeleted || ord.deletionPendingApproval) return false;
+      if (!isSuperAdmin && ord.centerId && ord.centerId !== selectedCenter.id) return false;
       if (orderCenterFilter !== 'ALL' && ord.centerId !== orderCenterFilter) return false;
       if (orderPaymentFilter === 'PAID' && ord.dueAmount > 0) return false;
       if (orderPaymentFilter === 'DUE' && ord.dueAmount <= 0) return false;
@@ -2376,7 +2448,7 @@ export const AdminDashboard: React.FC = () => {
     });
 
     return sortOrdersChronologicallyDescending(filtered);
-  }, [allOrders, orderCenterFilter, orderPaymentFilter, orderDateRange, orderStartDate, orderEndDate, orderSearch]);
+  }, [allOrders, isSuperAdmin, selectedCenter.id, orderCenterFilter, orderPaymentFilter, orderDateRange, orderStartDate, orderEndDate, orderSearch]);
 
   const totalAdminOrdersMRP = Math.round(
     filteredAdminOrders.reduce(
@@ -2385,21 +2457,13 @@ export const AdminDashboard: React.FC = () => {
     )
   );
   const totalAdminOrdersDiscount = Math.round(filteredAdminOrders.reduce((sum, o) => sum + (o.discountAmount || 0), 0));
-  const totalAdminOrdersPaid = Math.round(filteredAdminOrders.reduce((sum, o) => sum + (o.paidAmount || 0), 0));
+  const totalAdminOrdersPaid = Math.round(filteredAdminOrders.reduce((sum, o) => sum + getOrderPaymentSplit(o).netCollected, 0));
   const totalAdminOrdersDue = Math.round(filteredAdminOrders.reduce((sum, o) => sum + (o.dueAmount || 0), 0));
   const totalAdminOrdersCash = Math.round(
-    filteredAdminOrders.reduce((sum, o) => {
-      const split = getOrderPaymentSplit(o);
-      const refund = o.refundMode === 'Cash' ? (o.refundAmount || 0) : 0;
-      return sum + Math.max(0, split.cash - refund);
-    }, 0)
+    filteredAdminOrders.reduce((sum, o) => sum + getOrderPaymentSplit(o).netCash, 0)
   );
   const totalAdminOrdersOnline = Math.round(
-    filteredAdminOrders.reduce((sum, o) => {
-      const split = getOrderPaymentSplit(o);
-      const refund = o.refundMode && o.refundMode !== 'Cash' ? (o.refundAmount || 0) : 0;
-      return sum + Math.max(0, split.online - refund);
-    }, 0)
+    filteredAdminOrders.reduce((sum, o) => sum + getOrderPaymentSplit(o).netOnline, 0)
   );
   const totalAdminOrdersRefunds = Math.round(filteredAdminOrders.reduce((sum, o) => sum + (o.refundAmount || 0), 0));
 
@@ -2452,7 +2516,10 @@ export const AdminDashboard: React.FC = () => {
       <div className="flex flex-wrap items-center gap-1.5 p-1.5 bg-white border border-slate-200 rounded-2xl shadow-xs">
         {[
           { id: 'DASHBOARD', label: 'Dashboard' },
-          { id: 'ALL_ORDERS', label: `Patient Orders (${allOrders.length})` },
+          {
+            id: 'ALL_ORDERS',
+            label: `Patient Orders (${allOrders.filter(o => !o.isDeleted && !o.deletionPendingApproval && (isSuperAdmin || !o.centerId || o.centerId === selectedCenter.id)).length})`
+          },
           { 
             id: 'DOCTOR_ROSTER', 
             label: `Doctor's Roster (${doctorRoster?.length ?? 0})`,
@@ -3034,17 +3101,21 @@ export const AdminDashboard: React.FC = () => {
                 </button>
 
 
-                <span className="text-xs text-slate-500 font-bold ml-1">Filter Center:</span>
-                <select
-                  value={orderCenterFilter}
-                  onChange={e => setOrderCenterFilter(e.target.value)}
-                  className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-800 font-bold focus:outline-none focus:ring-2 focus:ring-sky-500"
-                >
-                  <option value="ALL">All Branches ({centers.length})</option>
-                  {centers.map(c => (
-                    <option key={c.id} value={c.id}>{c.name} ({c.code})</option>
-                  ))}
-                </select>
+                {isSuperAdmin && (
+                  <>
+                    <span className="text-xs text-slate-500 font-bold ml-1">Filter Center:</span>
+                    <select
+                      value={orderCenterFilter}
+                      onChange={e => setOrderCenterFilter(e.target.value)}
+                      className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-800 font-bold focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    >
+                      <option value="ALL">All Branches ({centers.length})</option>
+                      {centers.map(c => (
+                        <option key={c.id} value={c.id}>{c.name} ({c.code})</option>
+                      ))}
+                    </select>
+                  </>
+                )}
               </div>
             </div>
 
@@ -3122,9 +3193,10 @@ export const AdminDashboard: React.FC = () => {
                     </tr>
                   ) : (
                     filteredAdminOrders.map(ord => {
-                      const rep = getReportByOrderId(ord.id);
-                      const isReadyToDispatch = rep?.status === 'AUTHORIZED' || ord.status === 'VERIFIED' || ord.status === 'DISPATCHED';
-                      const hasSubmittedReport = Boolean(rep || isReadyToDispatch);
+                      const orderReports = getReportsByOrderId(ord.id);
+                      const rep = orderReports[0] || getReportByOrderId(ord.id);
+                      const isReadyToDispatch = orderReports.some(r => r.status === 'AUTHORIZED') || rep?.status === 'AUTHORIZED' || ord.status === 'VERIFIED' || ord.status === 'DISPATCHED';
+                      const hasSubmittedReport = orderReports.length > 0 || Boolean(rep);
                       const mrpValue = ord.subtotal || ord.tests.reduce((s, t) => s + t.price, 0);
 
                       return (
@@ -3168,7 +3240,7 @@ export const AdminDashboard: React.FC = () => {
                               )}
                             </span>
                             <span className="text-[11px] text-slate-500 block">
-                              {ord.patient.gender[0]}/{ord.patient.age}y • {ord.patient.phone}
+                              {ord.patient.gender[0]}/{formatPatientAgeDisplay(ord.patient.age, ord.patient.ageMonths, ord.patient.ageDays)} • {ord.patient.phone}
                             </span>
                             <span className="text-[10px] font-mono text-sky-600 block mt-0.5">
                               UHID: {ord.patientId}
@@ -3390,47 +3462,95 @@ export const AdminDashboard: React.FC = () => {
                               <span>{ord.isRefunded ? 'Refund More' : 'Refund'}</span>
                             </button>
 
-                            {/* View Report & Direct PDF Download whenever Lab Tech submitted a report */}
-                            {hasSubmittedReport && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => setReportPrintModalOrder(ord)}
-                                  title="View & Print Official Medical Report"
-                                  className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl transition-colors inline-flex items-center gap-1 text-xs font-bold shadow-xs cursor-pointer"
-                                >
-                                  <Eye className="w-3.5 h-3.5 text-indigo-600" />
-                                  <span>{rep?.status === 'DRAFT' && !isReadyToDispatch ? 'View Draft' : 'View Report'}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={pdfBusyOrderId === ord.id}
-                                  onClick={async () => {
-                                    setPdfBusyOrderId(ord.id);
-                                    try {
-                                      const ordCenter = centers.find(c => c.id === ord.centerId) || selectedCenter;
-                                      await downloadOrderReportPdf({
-                                        order: ord,
-                                        report: rep || getReportByOrderId(ord.id),
-                                        center: ordCenter,
-                                        includeLetterhead: true,
-                                        onStatus: (msg) => showToast(msg),
-                                      });
-                                    } catch (err) {
-                                      console.error('Admin PDF download failed', err);
-                                      showToast('Could not generate PDF directly. Opening View Report...');
-                                      setReportPrintModalOrder(ord);
-                                    } finally {
-                                      setPdfBusyOrderId(null);
-                                    }
-                                  }}
-                                  title="Download Official Medical Report PDF (With Letterhead)"
-                                  className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-white border border-slate-800 rounded-xl transition-colors inline-flex items-center gap-1 text-xs font-bold shadow-xs cursor-pointer"
-                                >
-                                  <Download className="w-3.5 h-3.5" />
-                                  <span>{pdfBusyOrderId === ord.id ? 'PDF...' : 'Download PDF'}</span>
-                                </button>
-                              </>
+                            {/* View Report & Direct PDF Download whenever Lab Tech/Doctor saved or submitted a report */}
+                            {hasSubmittedReport && rep ? (
+                              orderReports.length > 1 ? (
+                                orderReports.map((subRep, rIdx) => (
+                                  <React.Fragment key={subRep.id}>
+                                    <button
+                                      type="button"
+                                      onClick={() => setReportPrintModalItem({ order: ord, report: subRep })}
+                                      title={`View & Print ${subRep.testName || `Report ${rIdx + 1}`}`}
+                                      className="px-2 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl transition-colors inline-flex items-center gap-1 text-[11px] font-bold shadow-xs cursor-pointer"
+                                    >
+                                      <Eye className="w-3 h-3 text-indigo-600" />
+                                      <span>{subRep.testName?.split(' ')[0] || `R${rIdx + 1}`}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={pdfBusyOrderId === `${ord.id}_${subRep.id}`}
+                                      onClick={async () => {
+                                        setPdfBusyOrderId(`${ord.id}_${subRep.id}`);
+                                        try {
+                                          const ordCenter = centers.find(c => c.id === ord.centerId) || selectedCenter;
+                                          await downloadOrderReportPdf({
+                                            order: ord,
+                                            report: subRep,
+                                            center: ordCenter,
+                                            includeLetterhead: true,
+                                            onStatus: (msg) => showToast(msg),
+                                          });
+                                        } catch (err) {
+                                          console.error('Admin PDF download failed', err);
+                                          showToast('Could not generate PDF directly. Opening View Report...');
+                                          setReportPrintModalItem({ order: ord, report: subRep });
+                                        } finally {
+                                          setPdfBusyOrderId(null);
+                                        }
+                                      }}
+                                      title="Download Official Medical Report PDF (With Letterhead)"
+                                      className="px-2 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-white border border-slate-800 rounded-xl transition-colors inline-flex items-center gap-1 text-[11px] font-bold shadow-xs cursor-pointer"
+                                    >
+                                      <Download className="w-3 h-3" />
+                                      <span>PDF</span>
+                                    </button>
+                                  </React.Fragment>
+                                ))
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => setReportPrintModalItem({ order: ord, report: rep })}
+                                    title="View & Print Official Medical Report"
+                                    className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl transition-colors inline-flex items-center gap-1 text-xs font-bold shadow-xs cursor-pointer"
+                                  >
+                                    <Eye className="w-3.5 h-3.5 text-indigo-600" />
+                                    <span>{rep.status === 'DRAFT' && !isReadyToDispatch ? 'View Draft' : 'View Report'}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={pdfBusyOrderId === ord.id}
+                                    onClick={async () => {
+                                      setPdfBusyOrderId(ord.id);
+                                      try {
+                                        const ordCenter = centers.find(c => c.id === ord.centerId) || selectedCenter;
+                                        await downloadOrderReportPdf({
+                                          order: ord,
+                                          report: rep,
+                                          center: ordCenter,
+                                          includeLetterhead: true,
+                                          onStatus: (msg) => showToast(msg),
+                                        });
+                                      } catch (err) {
+                                        console.error('Admin PDF download failed', err);
+                                        showToast('Could not generate PDF directly. Opening View Report...');
+                                        setReportPrintModalItem({ order: ord, report: rep });
+                                      } finally {
+                                        setPdfBusyOrderId(null);
+                                      }
+                                    }}
+                                    title="Download Official Medical Report PDF (With Letterhead)"
+                                    className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-white border border-slate-800 rounded-xl transition-colors inline-flex items-center gap-1 text-xs font-bold shadow-xs cursor-pointer"
+                                  >
+                                    <Download className="w-3.5 h-3.5" />
+                                    <span>{pdfBusyOrderId === ord.id ? 'PDF...' : 'Download PDF'}</span>
+                                  </button>
+                                </>
+                              )
+                            ) : (
+                              <span className="px-2 py-1 text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg inline-block">
+                                Not Drafted
+                              </span>
                             )}
 
                             {/* WhatsApp Dispatch (Generates Official Letterhead PDF + Opens WhatsApp) */}
@@ -3438,12 +3558,16 @@ export const AdminDashboard: React.FC = () => {
                               type="button"
                               onClick={async () => {
                                 const waUrl = dispatchReportViaWhatsApp(ord.id, ord.patient.phone);
+                                if (!rep) {
+                                  window.open(waUrl, '_blank');
+                                  showToast(`WhatsApp link opened for ${ord.patient.name} (no saved report draft attached).`);
+                                  return;
+                                }
                                 setWhatsappBusyOrderId(ord.id);
                                 try {
-                                  const resolvedRep = resolveReportForOrder(ord, rep || getReportByOrderId(ord.id));
                                   const ordCenter = centers.find(c => c.id === ord.centerId) || selectedCenter;
                                   await dispatchReportPdfAndWhatsApp({
-                                    report: resolvedRep,
+                                    report: rep,
                                     order: ord,
                                     center: ordCenter,
                                     whatsappUrl: waUrl,
@@ -3480,10 +3604,24 @@ export const AdminDashboard: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => {
-                                if (confirm(`Permanently remove Order #${ord.invoiceNumber} (${ord.patient.name}) from database?`)) {
-                                  approveDeleteOrder(ord.id);
-                                  showToast(`Removed order #${ord.invoiceNumber}`);
-                                }
+                                const canApproveDel = isSuperAdmin || hasPermission('canApproveDeletions');
+                                setConfirmAction({
+                                  title: canApproveDel ? `Delete Order #${ord.invoiceNumber}` : `Request Order Deletion`,
+                                  message: canApproveDel
+                                    ? `Permanently remove Order #${ord.invoiceNumber} (${ord.patient.name}) from database?`
+                                    : `Send Order #${ord.invoiceNumber} (${ord.patient.name}) to Super Admin Deletion Approval Gate?`,
+                                  confirmLabel: canApproveDel ? 'Delete Permanently' : 'Send to Deletion Gate',
+                                  variant: 'danger',
+                                  onConfirm: () => {
+                                    if (canApproveDel) {
+                                      approveDeleteOrder(ord.id);
+                                      showToast(`Removed order #${ord.invoiceNumber}`);
+                                    } else {
+                                      requestDeleteOrder(ord.id, 'Requested by Center Manager from Order Registry');
+                                      showToast(`Deletion request for #${ord.invoiceNumber} submitted to Super Admin`);
+                                    }
+                                  }
+                                });
                               }}
                               title="Delete Order"
                               className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl transition-colors inline-flex cursor-pointer"
@@ -3990,7 +4128,7 @@ export const AdminDashboard: React.FC = () => {
                           ) : (
                             <div className="flex items-center justify-between text-[11px] text-emerald-800 font-semibold pt-0.5">
                               <span className="flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Within Shift Quota</span>
-                              <span>{Math.max(0, 8 - emp.elapsedHours)}h {Math.max(0, 60 - emp.elapsedRemainMins)}m remaining</span>
+                              <span>{emp.formattedRemaining} remaining</span>
                             </div>
                           )}
                         </div>
@@ -4001,10 +4139,16 @@ export const AdminDashboard: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => {
-                            if (confirm(`Terminate active session for ${emp.name} at ${emp.center?.name}? This will record their logout timestamp.`)) {
-                              forceLogoutStaff(emp.id);
-                              showToast(`Active session ended for ${emp.name}. Logout time recorded.`);
-                            }
+                            setConfirmAction({
+                              title: 'Force Sign-Out Staff Session',
+                              message: `Terminate active session for ${emp.name} at ${emp.center?.name || 'center'}? This will record their logout timestamp.`,
+                              confirmLabel: 'End Session',
+                              variant: 'danger',
+                              onConfirm: () => {
+                                forceLogoutStaff(emp.id);
+                                showToast(`Active session ended for ${emp.name}. Logout time recorded.`);
+                              }
+                            });
                           }}
                           className="w-full py-2 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 font-bold rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
                         >
@@ -4171,7 +4315,7 @@ export const AdminDashboard: React.FC = () => {
                             Staff is currently active for <strong>{emp.formattedActive}</strong> ({emp.formattedOvertime} beyond allocated 8h shift timeslot).
                           </p>
                           <p className="text-[10px] text-rose-600 italic">
-                            Verify if staff is actively working or left account logged in without signing out (Iman Champaran Chhodi).
+                            Verify whether staff is actively working or forgot to sign out at end of shift.
                           </p>
                         </div>
                       ) : (
@@ -4205,10 +4349,16 @@ export const AdminDashboard: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => {
-                            if (confirm(`Close session for ${emp.name}?`)) {
-                              forceLogoutStaff(emp.id);
-                              showToast(`Logged out ${emp.name}`);
-                            }
+                            setConfirmAction({
+                              title: 'Force Close Staff Session',
+                              message: `Close active session for ${emp.name}?`,
+                              confirmLabel: 'Close Session',
+                              variant: 'danger',
+                              onConfirm: () => {
+                                forceLogoutStaff(emp.id);
+                                showToast(`Logged out ${emp.name}`);
+                              }
+                            });
                           }}
                           className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold rounded-xl text-xs transition-colors flex items-center gap-1 cursor-pointer"
                           title="Force End Stale Session"
@@ -4350,10 +4500,16 @@ export const AdminDashboard: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    if (confirm(`Force close session for ${log.staffName}?`)) {
-                                      forceLogoutStaff(log.staffId);
-                                      showToast(`Ended session for ${log.staffName}`);
-                                    }
+                                    setConfirmAction({
+                                      title: 'Force Close Session',
+                                      message: `Force close session for ${log.staffName}?`,
+                                      confirmLabel: 'End Session',
+                                      variant: 'danger',
+                                      onConfirm: () => {
+                                        forceLogoutStaff(log.staffId);
+                                        showToast(`Ended session for ${log.staffName}`);
+                                      }
+                                    });
                                   }}
                                   className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold rounded-lg text-xs transition-colors cursor-pointer inline-flex items-center gap-1"
                                 >
@@ -4365,10 +4521,16 @@ export const AdminDashboard: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    if (confirm(`Permanently delete attendance record #${log.id}?`)) {
-                                      deleteAttendanceLog(log.id);
-                                      showToast(`Deleted attendance record #${log.id}`);
-                                    }
+                                    setConfirmAction({
+                                      title: 'Delete Attendance Record',
+                                      message: `Permanently delete attendance record #${log.id} (${log.staffName})?`,
+                                      confirmLabel: 'Delete Record',
+                                      variant: 'danger',
+                                      onConfirm: () => {
+                                        deleteAttendanceLog(log.id);
+                                        showToast(`Deleted attendance record #${log.id}`);
+                                      }
+                                    });
                                   }}
                                   className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
                                   title="Delete Attendance Log"
@@ -4403,7 +4565,7 @@ export const AdminDashboard: React.FC = () => {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {isSuperAdmin ? (
+              {(isSuperAdmin || hasPermission('canEditCatalog')) ? (
                 <>
                   <button
                     type="button"
@@ -4417,7 +4579,7 @@ export const AdminDashboard: React.FC = () => {
                     }}
                     disabled={isPushingRates}
                     className="flex items-center gap-1.5 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-bold rounded-2xl transition-all cursor-pointer disabled:opacity-60"
-                    title="Push all 1,170 test rates to Google Sheets [Master_Test_Catalog]"
+                    title={`Push all ${tests.length.toLocaleString()} test rates to Google Sheets [Master_Test_Catalog]`}
                   >
                     <UploadCloud className={`w-3.5 h-3.5 text-indigo-600 ${isPushingRates ? 'animate-bounce' : ''}`} />
                     <span>{isPushingRates ? 'Pushing Rates...' : 'Push to Google Sheets'}</span>
@@ -4634,7 +4796,7 @@ export const AdminDashboard: React.FC = () => {
                         <td className="p-3.5 font-mono text-slate-800">{t.tatHours} hrs</td>
                         <td className="p-3.5 font-black text-sky-700 text-sm">₹{t.price.toLocaleString()}</td>
                         <td className="p-3.5 text-right space-x-1.5">
-                          {isSuperAdmin ? (
+                          {(isSuperAdmin || hasPermission('canEditCatalog')) ? (
                             <>
                               <button
                                 onClick={() => {
@@ -4653,13 +4815,20 @@ export const AdminDashboard: React.FC = () => {
                                 Edit Price
                               </button>
                               <button
+                                type="button"
                                 onClick={() => {
-                                  if (confirm(`Remove test "${t.name}" from catalog?`)) {
-                                    deleteTest(t.id);
-                                    showToast(`Removed test ${t.name}`);
-                                  }
+                                  setConfirmAction({
+                                    title: 'Remove Catalog Test',
+                                    message: `Remove test "${t.name}" (${t.code}) from diagnostic catalog?`,
+                                    confirmLabel: 'Remove Test',
+                                    variant: 'danger',
+                                    onConfirm: () => {
+                                      deleteTest(t.id);
+                                      showToast(`Removed test ${t.name}`);
+                                    }
+                                  });
                                 }}
-                                className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl"
+                                className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -5144,13 +5313,19 @@ export const AdminDashboard: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => {
-                              if (confirm(`Permanently delete ${item.title} from entire database?`)) {
-                                if (item.entityType === 'ORDER') approveDeleteOrder(item.id);
-                                else if (item.entityType === 'PATIENT') approveDeletePatient(item.id);
-                                else if (item.entityType === 'EXPENSE') approveDeleteExpense(item.id);
-                                else if (item.entityType === 'APPOINTMENT') approveDeleteAppointment(item.id);
-                                showToast(`Permanently deleted ${item.title}`);
-                              }
+                              setConfirmAction({
+                                title: 'Approve Permanent Deletion',
+                                message: `Permanently delete ${item.title} from entire database? This cannot be undone.`,
+                                confirmLabel: 'Approve Delete',
+                                variant: 'danger',
+                                onConfirm: () => {
+                                  if (item.entityType === 'ORDER') approveDeleteOrder(item.id);
+                                  else if (item.entityType === 'PATIENT') approveDeletePatient(item.id);
+                                  else if (item.entityType === 'EXPENSE') approveDeleteExpense(item.id);
+                                  else if (item.entityType === 'APPOINTMENT') approveDeleteAppointment(item.id);
+                                  showToast(`Permanently deleted ${item.title}`);
+                                }
+                              });
                             }}
                             className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs transition-colors inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
                           >
@@ -5438,10 +5613,16 @@ export const AdminDashboard: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => {
-                                if (window.confirm(`Permanently delete registration for ${doc.name}?`)) {
-                                  deleteReferringDoctor?.(doc.id);
-                                  showToast(`Deleted ${doc.name}`);
-                                }
+                                setConfirmAction({
+                                  title: 'Delete Pending Doctor Registration',
+                                  message: `Permanently delete registration for ${doc.name}?`,
+                                  confirmLabel: 'Delete Permanently',
+                                  variant: 'danger',
+                                  onConfirm: () => {
+                                    deleteReferringDoctor?.(doc.id);
+                                    showToast(`Deleted ${doc.name}`);
+                                  }
+                                });
                               }}
                               className="px-3 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold rounded-xl cursor-pointer flex items-center gap-1 transition-colors"
                               title="Permanently Delete Doctor Registration"
@@ -5577,10 +5758,16 @@ export const AdminDashboard: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    if (window.confirm(`Are you sure you want to permanently remove Dr. ${doc.name} from approved doctors?`)) {
-                                      deleteReferringDoctor?.(doc.id);
-                                      showToast(`Removed Dr. ${doc.name} from approved doctors.`);
-                                    }
+                                    setConfirmAction({
+                                      title: 'Remove Referring Doctor',
+                                      message: `Are you sure you want to permanently remove Dr. ${doc.name} from approved doctors?`,
+                                      confirmLabel: 'Remove Doctor',
+                                      variant: 'danger',
+                                      onConfirm: () => {
+                                        deleteReferringDoctor?.(doc.id);
+                                        showToast(`Removed Dr. ${doc.name} from approved doctors.`);
+                                      }
+                                    });
                                   }}
                                   className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                                   title="Permanently Delete Doctor"
@@ -5994,12 +6181,26 @@ export const AdminDashboard: React.FC = () => {
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      if (confirm(`Permanently remove Order #${ord.invoiceNumber} (${ord.patient.name}) from database?`)) {
-                                        approveDeleteOrder(ord.id);
-                                        showToast(`Removed order #${ord.invoiceNumber}`);
-                                      }
+                                      const canApproveDel = isSuperAdmin || hasPermission('canApproveDeletions');
+                                      setConfirmAction({
+                                        title: canApproveDel ? `Delete Order #${ord.invoiceNumber}` : 'Request Order Deletion',
+                                        message: canApproveDel
+                                          ? `Permanently remove Order #${ord.invoiceNumber} (${ord.patient.name}) from database?`
+                                          : `Submit Order #${ord.invoiceNumber} (${ord.patient.name}) for Super Admin deletion approval?`,
+                                        confirmLabel: canApproveDel ? 'Delete Permanently' : 'Request Delete',
+                                        variant: 'danger',
+                                        onConfirm: () => {
+                                          if (canApproveDel) {
+                                            approveDeleteOrder(ord.id);
+                                            showToast(`Removed order #${ord.invoiceNumber}`);
+                                          } else {
+                                            requestDeleteOrder(ord.id, 'Requested from Referral MIS Registry');
+                                            showToast(`Deletion request queued for #${ord.invoiceNumber}`);
+                                          }
+                                        }
+                                      });
                                     }}
-                                    title="Permanently Delete Order"
+                                    title="Delete Order"
                                     className="p-1 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-lg transition-colors inline-flex cursor-pointer shadow-2xs align-middle"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
@@ -6156,12 +6357,26 @@ export const AdminDashboard: React.FC = () => {
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      if (confirm(`Permanently remove Order #${ord.invoiceNumber} (${ord.patient.name}) from database?`)) {
-                                        approveDeleteOrder(ord.id);
-                                        showToast(`Removed order #${ord.invoiceNumber}`);
-                                      }
+                                      const canApproveDel = isSuperAdmin || hasPermission('canApproveDeletions');
+                                      setConfirmAction({
+                                        title: canApproveDel ? `Delete Order #${ord.invoiceNumber}` : 'Request Order Deletion',
+                                        message: canApproveDel
+                                          ? `Permanently remove Order #${ord.invoiceNumber} (${ord.patient.name}) from database?`
+                                          : `Submit Order #${ord.invoiceNumber} (${ord.patient.name}) for Super Admin deletion approval?`,
+                                        confirmLabel: canApproveDel ? 'Delete Permanently' : 'Request Delete',
+                                        variant: 'danger',
+                                        onConfirm: () => {
+                                          if (canApproveDel) {
+                                            approveDeleteOrder(ord.id);
+                                            showToast(`Removed order #${ord.invoiceNumber}`);
+                                          } else {
+                                            requestDeleteOrder(ord.id, 'Requested from Referral MIS Itemized Ledger');
+                                            showToast(`Deletion request queued for #${ord.invoiceNumber}`);
+                                          }
+                                        }
+                                      });
                                     }}
-                                    title="Permanently Delete Order"
+                                    title="Delete Order"
                                     className="p-1 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-lg transition-colors inline-flex cursor-pointer shadow-2xs align-middle"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
@@ -6372,11 +6587,12 @@ export const AdminDashboard: React.FC = () => {
                 >
                   <option value="ALL">All Categories</option>
                   <option value="Electricity & Utilities">Electricity & Utilities</option>
-                  <option value="Reagents & Lab Consumables">Reagents & Consumables</option>
-                  <option value="Machine AMC & Maintenance">Machine AMC & Maintenance</option>
-                  <option value="Clinic Rent & Rates">Clinic Rent & Rates</option>
-                  <option value="Marketing & Outreach">Marketing & Outreach</option>
-                  <option value="Admin & Miscellaneous">Admin & Misc</option>
+                  <option value="Center Rent">Center Rent</option>
+                  <option value="Lab Reagents & Chemicals">Lab Reagents & Chemicals</option>
+                  <option value="Equipment AMC & Maintenance">Equipment AMC & Maintenance</option>
+                  <option value="Staff Payroll">Staff Payroll</option>
+                  <option value="Stationery & IT">Stationery & IT</option>
+                  <option value="Miscellaneous">Miscellaneous</option>
                 </select>
 
                 {/* Payment Mode Selector */}
@@ -6466,10 +6682,20 @@ export const AdminDashboard: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => {
-                              if (confirm(`Remove expense voucher "${exp.title}" (₹${exp.amount})?`)) {
-                                approveDeleteExpense(exp.id);
-                                showToast(`Removed expense voucher`);
+                              if (!isSuperAdmin && !hasPermission('canApproveDeletions')) {
+                                showToast('Super Admin approval is required to remove expense vouchers.');
+                                return;
                               }
+                              setConfirmAction({
+                                title: 'Remove Expense Voucher',
+                                message: `Remove expense voucher "${exp.title}" (₹${exp.amount.toLocaleString()})?`,
+                                confirmLabel: 'Remove Voucher',
+                                variant: 'danger',
+                                onConfirm: () => {
+                                  approveDeleteExpense(exp.id);
+                                  showToast('Removed expense voucher');
+                                }
+                              });
                             }}
                             className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg transition-colors inline-flex cursor-pointer"
                           >
@@ -6642,10 +6868,16 @@ export const AdminDashboard: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => {
-                                if (window.confirm(`Are you sure you want to delete ${emp.name}?`)) {
-                                  deleteStaff?.(emp.id);
-                                  showToast(`${emp.name} deleted.`);
-                                }
+                                setConfirmAction({
+                                  title: 'Delete Staff Member',
+                                  message: `Are you sure you want to delete ${emp.name} (${emp.role})? This revokes their access immediately.`,
+                                  confirmLabel: 'Delete Staff',
+                                  variant: 'danger',
+                                  onConfirm: () => {
+                                    deleteStaff?.(emp.id);
+                                    showToast(`${emp.name} deleted.`);
+                                  }
+                                });
                               }}
                               className="px-2 py-1.5 ml-1 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl transition-colors cursor-pointer"
                               title="Delete Staff Member"
@@ -7803,30 +8035,100 @@ export const AdminDashboard: React.FC = () => {
 
       {/* MODAL: Record Doctor Payout */}
       {payoutDoctor && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-          <div className="relative w-full max-w-sm bg-white border border-slate-200 rounded-3xl p-6 space-y-4 shadow-2xl">
-            <h3 className="font-bold text-slate-900 text-sm">
-              Record Referral Settlement: {payoutDoctor.name}
-            </h3>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4"
+          onClick={e => {
+            if (e.target === e.currentTarget) {
+              setPayoutDoctor(null);
+              setPayoutNotes('');
+              setPayoutRecordExpense(false);
+            }
+          }}
+        >
+          <div className="relative w-full max-w-md bg-white border border-slate-200 rounded-3xl p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+              <div>
+                <h3 className="font-bold text-slate-900 text-sm">
+                  Record Referral Settlement: {payoutDoctor.name}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Earned: ₹{(payoutDoctor.totalCommissionEarned || 0).toLocaleString()} • Paid: ₹{(payoutDoctor.payoutPaid || 0).toLocaleString()} • Pending: ₹{Math.max(0, (payoutDoctor.totalCommissionEarned || 0) - (payoutDoctor.payoutPaid || 0)).toLocaleString()}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPayoutDoctor(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Payout Amount (₹) *</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={Math.max(1, (payoutDoctor.totalCommissionEarned || 0) - (payoutDoctor.payoutPaid || 0) || 1000000)}
+                  value={payoutAmount}
+                  onChange={e => setPayoutAmount(Number(e.target.value))}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-emerald-700 font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Settlement Mode</label>
+                <select
+                  value={payoutMode}
+                  onChange={e => setPayoutMode(e.target.value as OperatingExpense['paymentMode'])}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-800 font-semibold"
+                >
+                  <option value="Bank Transfer">Bank Transfer</option>
+                  <option value="UPI">UPI</option>
+                  <option value="Cash">Cash</option>
+                  <option value="Cheque">Cheque</option>
+                  <option value="Card">Card</option>
+                </select>
+              </div>
+            </div>
+
             <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">Payout Amount (₹)</label>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Settlement Reference / Notes</label>
               <input
-                type="number"
-                value={payoutAmount}
-                onChange={e => setPayoutAmount(Number(e.target.value))}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-emerald-700 font-bold"
+                type="text"
+                value={payoutNotes}
+                onChange={e => setPayoutNotes(e.target.value)}
+                placeholder="UTR / Cheque no / Month period"
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-800"
               />
             </div>
+
+            <label className="flex items-center gap-2 text-xs text-slate-700 font-semibold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={payoutRecordExpense}
+                onChange={e => setPayoutRecordExpense(e.target.checked)}
+                className="w-4 h-4 text-emerald-600 rounded border-slate-300"
+              />
+              <span>Also log as Operating Expense voucher for clinic P&amp;L outflow</span>
+            </label>
+
             <div className="flex gap-2 pt-2">
               <button
+                type="button"
                 onClick={handleConfirmPayout}
-                className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl"
+                className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl cursor-pointer"
               >
                 Record Payout
               </button>
               <button
-                onClick={() => setPayoutDoctor(null)}
-                className="px-3 py-2 bg-slate-100 text-slate-700 text-xs font-bold rounded-xl"
+                type="button"
+                onClick={() => {
+                  setPayoutDoctor(null);
+                  setPayoutNotes('');
+                  setPayoutRecordExpense(false);
+                }}
+                className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer"
               >
                 Cancel
               </button>
@@ -7865,6 +8167,7 @@ export const AdminDashboard: React.FC = () => {
                     <option value="Center Rent">Center Rent</option>
                     <option value="Lab Reagents & Chemicals">Lab Reagents & Chemicals</option>
                     <option value="Equipment AMC & Maintenance">Equipment AMC & Maintenance</option>
+                    <option value="Staff Payroll">Staff Payroll</option>
                     <option value="Stationery & IT">Stationery & IT</option>
                     <option value="Miscellaneous">Miscellaneous</option>
                   </select>
@@ -8456,12 +8759,12 @@ export const AdminDashboard: React.FC = () => {
       )}
 
       {/* Report Print View Modal */}
-      {reportPrintModalOrder && (
+      {reportPrintModalItem && (
         <ReportPrintView
-          report={resolveReportForOrder(reportPrintModalOrder, getReportByOrderId(reportPrintModalOrder.id))}
-          order={reportPrintModalOrder}
-          center={centers.find(c => c.id === reportPrintModalOrder.centerId) || selectedCenter}
-          onClose={() => setReportPrintModalOrder(null)}
+          report={reportPrintModalItem.report}
+          order={reportPrintModalItem.order}
+          center={centers.find(c => c.id === reportPrintModalItem.order.centerId) || selectedCenter}
+          onClose={() => setReportPrintModalItem(null)}
         />
       )}
 
@@ -9317,11 +9620,12 @@ export const AdminDashboard: React.FC = () => {
                     >
                       <option value="ORDER_PLACED">Order Placed (Sample Pending)</option>
                       <option value="SAMPLE_COLLECTED">Sample Collected (In Lab / Scanning)</option>
-                      <option value="PROCESSING">Processing / Analysis</option>
-                      <option value="RESULT_ENTERED">Result Entered (Doctor Review)</option>
+                      <option value="IN_PROGRESS">In Progress / Processing</option>
+                      <option value="REPORT_DRAFTED">Report Drafted (Doctor Review)</option>
                       <option value="VERIFIED">Verified & Authorized (Report Ready)</option>
                       <option value="DISPATCHED">Dispatched to Patient</option>
-                      <option value="COMPLETED">Completed</option>
+                      <option value="SAMPLE_REJECTED">Sample Rejected</option>
+                      <option value="RECOLLECTION_REQUIRED">Recollection Required</option>
                       <option value="CANCELLED">Cancelled</option>
                     </select>
                   </div>
@@ -9545,7 +9849,7 @@ export const AdminDashboard: React.FC = () => {
                 {/* Staff Grid */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                   {staff.map(member => {
-                    const isMemberOnline = member.status === 'Active' || onlineStaffList.some(o => o.id === member.id);
+                    const isMemberOnline = onlineStaffList.some(o => o.id === member.id) || Boolean(member.isLoggedIn);
                     const memberCenter = centers.find(c => c.id === member.assignedCenterId);
 
                     return (
@@ -9621,7 +9925,7 @@ export const AdminDashboard: React.FC = () => {
               (() => {
                 const member = selectedDrilldownStaff;
                 const memberCenter = centers.find(c => c.id === member.assignedCenterId);
-                const isMemberOnline = member.status === 'Active' || onlineStaffList.some(o => o.id === member.id);
+                const isMemberOnline = onlineStaffList.some(o => o.id === member.id) || Boolean(member.isLoggedIn);
 
                 // Orders created by this staff member
                 const staffOrders = sortOrdersChronologicallyDescending(
@@ -9630,7 +9934,7 @@ export const AdminDashboard: React.FC = () => {
                   )
                 );
                 const staffBilledGross = staffOrders.reduce((s, o) => s + (o.subtotal || o.totalAmount), 0);
-                const staffPaidTotal = staffOrders.reduce((s, o) => s + (o.paidAmount || 0), 0);
+                const staffPaidTotal = staffOrders.reduce((s, o) => s + getOrderPaymentSplit(o).netCollected, 0);
 
                 // Find staff's latest login timestamp
                 const staffLoginAct = activities.find(
@@ -10294,7 +10598,7 @@ export const AdminDashboard: React.FC = () => {
                                   {patientName}
                                 </span>
                                 <span className="text-[11px] text-slate-500 block">
-                                  {ord.patient?.gender ? `${ord.patient.gender}, ` : ''}{ord.patient?.age ? `${ord.patient.age}Y • ` : ''}
+                                  {ord.patient?.gender ? `${ord.patient.gender}, ` : ''}{ord.patient?.age !== undefined ? `${formatPatientAgeDisplay(ord.patient.age, ord.patient.ageMonths, ord.patient.ageDays)} • ` : ''}
                                   UHID: {ord.patient?.id || (ord as any).uhid || 'N/A'}
                                 </span>
                                 {ord.invoiceNumber && (
@@ -10365,6 +10669,67 @@ export const AdminDashboard: React.FC = () => {
           </div>
         );
       })()}
+
+      {/* Custom Accessible Confirmation Modal (Replaces Native window.confirm) */}
+      {confirmAction && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-fade-in"
+          onClick={e => {
+            if (e.target === e.currentTarget) setConfirmAction(null);
+          }}
+        >
+          <div className="relative w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-2xl space-y-4 animate-scale-up">
+            <div className="flex items-start gap-3">
+              <div className={`p-2.5 rounded-2xl shrink-0 ${
+                confirmAction.variant === 'danger'
+                  ? 'bg-rose-100 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400'
+                  : 'bg-sky-100 text-sky-600 dark:bg-sky-950/60 dark:text-sky-400'
+              }`}>
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="flex-1">
+                <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                  {confirmAction.title}
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+                  {confirmAction.message}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmAction(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setConfirmAction(null)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const fn = confirmAction.onConfirm;
+                  setConfirmAction(null);
+                  fn();
+                }}
+                className={`px-4 py-2 rounded-xl text-xs font-bold text-white shadow-sm cursor-pointer ${
+                  confirmAction.variant === 'danger'
+                    ? 'bg-rose-600 hover:bg-rose-500'
+                    : 'bg-sky-600 hover:bg-sky-500'
+                }`}
+              >
+                {confirmAction.confirmLabel || 'Confirm'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

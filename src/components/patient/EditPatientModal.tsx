@@ -54,9 +54,13 @@ export const EditPatientModal: React.FC<EditPatientModalProps> = ({
     patient.commissionBeneficiaryId || patient.referringDoctorId || patient.beneficiaryId || ''
   );
 
-  const patientOrdersCount = (allOrders || []).filter(
-    o => o.patientId === patient.id || (o.patient?.phone && o.patient.phone === patient.phone)
-  ).length;
+  const patientDigits = (patient.phone || '').replace(/\D/g, '').slice(-10);
+  const patientOrdersCount = (allOrders || []).filter(o => {
+    if (o.isDeleted) return false;
+    if (o.patientId === patient.id) return true;
+    const ordDigits = (o.patient?.phone || '').replace(/\D/g, '').slice(-10);
+    return Boolean(patientDigits && ordDigits && patientDigits === ordDigits);
+  }).length;
   
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -80,63 +84,73 @@ export const EditPatientModal: React.FC<EditPatientModalProps> = ({
     const trimmedLast = lastName.trim();
     const combinedName = [title, trimmedFirst, trimmedLast].filter(Boolean).join(' ').trim();
     const trimmedPhone = phone.trim();
-    const numAge = Number(age) || 0;
-    const numMonths = Number(ageMonths) || 0;
-    const numDays = Number(ageDays) || 0;
+    const rawDigits = trimmedPhone.replace(/\D/g, '');
+    const normalizedPhone = rawDigits.length >= 10 ? rawDigits.slice(-10) : rawDigits;
+    const normalizedAge = normalizeAgeCalendar(age, ageMonths, ageDays);
+    const numAge = Number(normalizedAge.years) || 0;
+    const numMonths = Number(normalizedAge.months) || 0;
+    const numDays = Number(normalizedAge.days) || 0;
 
     if (!trimmedFirst) {
       setError('Patient First Name is required.');
       return;
     }
 
-    if (numAge < 0 || numAge > 130 || (numAge === 0 && numMonths === 0 && numDays === 0)) {
-      setError('Please provide a valid age in years, months, or days.');
+    if ((title === 'Mr.' || title === 'Mast.') && gender === 'Female') {
+      setError(`Title "${title}" conflicts with Female gender. Please align Title and Gender.`);
+      return;
+    }
+    if ((title === 'Mrs.' || title === 'Ms.') && gender === 'Male') {
+      setError(`Title "${title}" conflicts with Male gender. Please align Title and Gender.`);
       return;
     }
 
-    if (!trimmedPhone || trimmedPhone.replace(/\D/g, '').length < 8) {
-      setError('Please provide a valid primary phone number (at least 8 digits).');
+    if (numAge < 0 || numAge > 130 || (numAge === 0 && numMonths === 0 && numDays === 0)) {
+      setError('Please provide a valid age between 1 day and 130 years.');
+      return;
+    }
+
+    if (normalizedPhone.length !== 10 || !/^[6-9]\d{9}$/.test(normalizedPhone)) {
+      setError('Please provide a valid 10-digit Indian mobile number starting with 6-9.');
       return;
     }
 
     setIsSaving(true);
-    setTimeout(() => {
-      const selectedDoc = approvedReferrers.find(r => r.id === referringDoctorId);
-      const docName = selectedDoc ? selectedDoc.name : (referringDoctorId ? 'Direct Walk-in' : undefined);
+    const selectedDoc = approvedReferrers.find(r => r.id === referringDoctorId);
+    const docName = selectedDoc ? selectedDoc.name : (referringDoctorId ? 'Direct Walk-in' : undefined);
 
-      const effectiveBenId = isBeneficiaryDifferent ? commissionBeneficiaryId : referringDoctorId;
-      const selectedBen = approvedReferrers.find(r => r.id === effectiveBenId);
-      let benName: string | undefined = undefined;
-      if (selectedBen) {
-        benName = selectedBen.organizationName || selectedBen.name;
-      } else if (docName) {
-        benName = selectedDoc?.organizationName || docName;
-      }
+    const effectiveBenId = isBeneficiaryDifferent ? commissionBeneficiaryId : referringDoctorId;
+    const selectedBen = approvedReferrers.find(r => r.id === effectiveBenId);
+    let benName: string | undefined = undefined;
+    if (selectedBen) {
+      benName = selectedBen.organizationName || selectedBen.name;
+    } else if (docName) {
+      benName = selectedDoc?.organizationName || docName;
+    }
 
-      onSave({
-        name: combinedName,
-        title,
-        firstName: trimmedFirst,
-        lastName: trimmedLast,
-        age: numAge,
-        ageMonths: numMonths,
-        ageDays: numDays,
-        ageDisplay: [numAge > 0 ? `${numAge}Y` : '', numMonths > 0 ? `${numMonths}M` : '', numDays > 0 ? `${numDays}D` : ''].filter(Boolean).join(' ') || `${numAge}Y`,
-        gender,
-        phone: trimmedPhone,
-        email: email.trim(),
-        address: address.trim(),
-        bloodGroup: bloodGroup.trim() || undefined,
-        abhaId: abhaId.trim() || undefined,
-        referringDoctorId: referringDoctorId || undefined,
-        referringDoctorName: docName,
-        commissionBeneficiaryId: effectiveBenId || undefined,
-        commissionBeneficiaryName: benName,
-        beneficiaryId: effectiveBenId || referringDoctorId || undefined
-      });
-      setIsSaving(false);
-      onClose();
-    }, 200);
+    onSave({
+      name: combinedName,
+      title,
+      firstName: trimmedFirst,
+      lastName: trimmedLast,
+      age: numAge,
+      ageMonths: numMonths,
+      ageDays: numDays,
+      ageDisplay: [numAge > 0 ? `${numAge}Y` : '', numMonths > 0 ? `${numMonths}M` : '', numDays > 0 ? `${numDays}D` : ''].filter(Boolean).join(' ') || `${numAge}Y`,
+      gender,
+      phone: normalizedPhone,
+      email: email.trim(),
+      address: address.trim(),
+      bloodGroup: bloodGroup.trim() || undefined,
+      abhaId: abhaId.trim() || undefined,
+      referringDoctorId: referringDoctorId || undefined,
+      referringDoctorName: docName,
+      commissionBeneficiaryId: effectiveBenId || undefined,
+      commissionBeneficiaryName: benName,
+      beneficiaryId: effectiveBenId || referringDoctorId || undefined
+    });
+    setIsSaving(false);
+    onClose();
   };
 
   return (

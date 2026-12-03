@@ -85,6 +85,27 @@ export const DoctorRosterTab: React.FC = () => {
   const [refDocAffiliation, setRefDocAffiliation] = useState<'SELF' | 'ORGANIZATION'>('SELF');
   const [refDocOrgName, setRefDocOrgName] = useState('');
   const [refDocNotes, setRefDocNotes] = useState('');
+  const [refDocCommissionPct, setRefDocCommissionPct] = useState<number>(0);
+  const [confirmDeleteModal, setConfirmDeleteModal] = useState<{
+    title: string;
+    message: string;
+    onConfirm: () => void;
+  } | null>(null);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPartnerDoctorModal(null);
+        setEditingDoctor(null);
+        setIsAddModalOpen(false);
+        setWhatsAppDoctor(null);
+        setWhatsAppPartner(null);
+        setConfirmDeleteModal(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   const openPartnerDoctorModal = (doc: ReferringDoctor, isApprove: boolean) => {
     setPartnerDoctorModal({ doc, isApproveMode: isApprove });
@@ -98,12 +119,14 @@ export const DoctorRosterTab: React.FC = () => {
     setRefDocAffiliation(doc.affiliationType || 'SELF');
     setRefDocOrgName(doc.organizationName || '');
     setRefDocNotes(doc.notes || '');
+    setRefDocCommissionPct(Number(doc.commissionPct) || 0);
   };
 
   const handleSavePartnerDoctor = (e: React.FormEvent) => {
     e.preventDefault();
     if (!partnerDoctorModal) return;
     const { doc, isApproveMode } = partnerDoctorModal;
+    const safeCommPct = Math.min(100, Math.max(0, Number(refDocCommissionPct) || 0));
     const updatedData: Partial<ReferringDoctor> = {
       name: refDocName.trim() || doc.name,
       qualification: refDocQual.trim(),
@@ -114,11 +137,12 @@ export const DoctorRosterTab: React.FC = () => {
       registrationNo: refDocRegNo.trim() || undefined,
       affiliationType: refDocAffiliation,
       organizationName: refDocAffiliation === 'ORGANIZATION' ? refDocOrgName.trim() : undefined,
-      notes: refDocNotes.trim() || undefined
+      notes: refDocNotes.trim() || undefined,
+      ...(isSuperAdmin ? { commissionPct: safeCommPct } : {})
     };
 
     if (isApproveMode) {
-      approveReferringDoctor(doc.id, 0, updatedData);
+      approveReferringDoctor(doc.id, isSuperAdmin ? safeCommPct : (Number(doc.commissionPct) || 0), updatedData);
       showToast(`${refDocName || doc.name} approved & added to roster!`);
     } else {
       if (updateReferringDoctor) {
@@ -915,10 +939,14 @@ export const DoctorRosterTab: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => {
-                            if (window.confirm(`Remove ${doc.name} from the active Doctor Roster?`)) {
-                              deleteDoctorFromRoster(doc.id);
-                              showToast(`Removed ${doc.name} from roster`);
-                            }
+                            setConfirmDeleteModal({
+                              title: 'Remove Doctor from Roster',
+                              message: `Remove ${doc.name} from the active Doctor Roster?`,
+                              onConfirm: () => {
+                                deleteDoctorFromRoster(doc.id);
+                                showToast(`Removed ${doc.name} from roster`);
+                              }
+                            });
                           }}
                           className="p-2 bg-slate-100 hover:bg-rose-50 dark:bg-slate-800 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 rounded-xl transition-all cursor-pointer"
                           title="Remove Doctor from Roster"
@@ -1052,10 +1080,14 @@ export const DoctorRosterTab: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    if (window.confirm(`Remove ${doc.name} from the active Doctor Roster?`)) {
-                                      deleteDoctorFromRoster(doc.id);
-                                      showToast(`Removed ${doc.name} from roster`);
-                                    }
+                                    setConfirmDeleteModal({
+                                      title: 'Remove Doctor from Roster',
+                                      message: `Remove ${doc.name} from the active Doctor Roster?`,
+                                      onConfirm: () => {
+                                        deleteDoctorFromRoster(doc.id);
+                                        showToast(`Removed ${doc.name} from roster`);
+                                      }
+                                    });
                                   }}
                                   className="p-1.5 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:text-rose-700 rounded-xl transition-all cursor-pointer"
                                   title="Remove Doctor from Roster"
@@ -1279,12 +1311,16 @@ export const DoctorRosterTab: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  if (window.confirm(`Permanently remove ${ref.name} from referring doctors network?`)) {
-                                    if (deleteReferringDoctor) {
-                                      deleteReferringDoctor(ref.id);
+                                  setConfirmDeleteModal({
+                                    title: 'Remove Referring Doctor',
+                                    message: `Permanently remove ${ref.name} from referring doctors network?`,
+                                    onConfirm: () => {
+                                      if (deleteReferringDoctor) {
+                                        deleteReferringDoctor(ref.id);
+                                      }
+                                      showToast(`Removed referring doctor ${ref.name}`);
                                     }
-                                    showToast(`Removed referring doctor ${ref.name}`);
-                                  }
+                                  });
                                 }}
                                 className="p-2 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl cursor-pointer transition-colors"
                                 title="Delete Referring Doctor"
@@ -1753,7 +1789,7 @@ export const DoctorRosterTab: React.FC = () => {
           </div>
         </div>
       )}
-      {/* MODAL 4: APPROVE / EDIT REFERRING PARTNER DOCTOR (COMMISSION REMOVED) */}
+      {/* MODAL 4: APPROVE / EDIT REFERRING PARTNER DOCTOR */}
       {partnerDoctorModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-fade-in overflow-y-auto">
           <div className="fixed inset-0" onClick={() => setPartnerDoctorModal(null)} />
@@ -1900,15 +1936,34 @@ export const DoctorRosterTab: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">Operational Notes / Specialization Remarks</label>
-                <input
-                  type="text"
-                  value={refDocNotes}
-                  onChange={e => setRefDocNotes(e.target.value)}
-                  placeholder="e.g. Morning OPD referrals, Emergency Sonography"
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">Operational Notes / Specialization Remarks</label>
+                  <input
+                    type="text"
+                    value={refDocNotes}
+                    onChange={e => setRefDocNotes(e.target.value)}
+                    placeholder="e.g. Morning OPD referrals, Emergency Sonography"
+                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  />
+                </div>
+                {isSuperAdmin && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">Commission Share (%)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={refDocCommissionPct}
+                      onChange={e => {
+                        const val = Number(e.target.value);
+                        setRefDocCommissionPct(Math.min(100, Math.max(0, isNaN(val) ? 0 : val)));
+                      }}
+                      placeholder="0 - 100"
+                      className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="flex justify-end gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
@@ -1941,6 +1996,59 @@ export const DoctorRosterTab: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Custom Delete Confirmation Modal */}
+      {confirmDeleteModal && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-fade-in"
+          onClick={e => {
+            if (e.target === e.currentTarget) setConfirmDeleteModal(null);
+          }}
+        >
+          <div className="relative w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-2xl bg-rose-100 text-rose-600 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="flex-1">
+                <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                  {confirmDeleteModal.title}
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                  {confirmDeleteModal.message}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteModal(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteModal(null)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const fn = confirmDeleteModal.onConfirm;
+                  setConfirmDeleteModal(null);
+                  fn();
+                }}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+              >
+                Confirm Delete
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -21,15 +21,28 @@ import {
   Scissors,
   FlaskConical,
   Droplets,
-  X
+  X,
+  QrCode,
+  AlertTriangle,
+  Clock
 } from 'lucide-react';
 import { useDiagnostic } from '../../context/DiagnosticContext';
 import { CLINICAL_TEMPLATES, findTemplateForTest } from '../../data/templates';
-import { DiagnosticOrder, DiagnosticReport, DiagnosticTestItem } from '../../types';
+import { DiagnosticOrder, DiagnosticReport } from '../../types';
 import { ReportPrintView } from '../common/ReportPrintView';
 import { PdfCropTranscribeModal } from '../common/PdfCropTranscribeModal';
+import { BarcodeSlipModal } from '../common/BarcodeSlipModal';
 import { DateRangeFilter, DatePresetType, isDateInSelectedRange } from '../common/DateRangeFilter';
 import { WordStyleReportEditor } from './WordStyleReportEditor';
+import { stripHtmlToText } from '../../utils/htmlSanitizer';
+import { formatPatientAgeDisplay } from '../../utils/dateUtils';
+import {
+  getStructuredPanelForTest,
+  evaluateParameterFlag,
+  buildStructuredHtmlTable,
+  calculateTatStatus,
+  StructuredParameterValue
+} from '../../utils/pathologyEngine';
 
 export interface AvailableDoctorItem {
   id: string;
@@ -60,6 +73,13 @@ export const AVAILABLE_DOCTORS: AvailableDoctorItem[] = [
     qualification: 'MBBS MD Radiodiagnosis',
     specialty: 'MBBS MD Radiodiagnosis',
     regNo: 'MP 30138'
+  },
+  {
+    id: 'doc-bhavna-path',
+    name: 'Dr. Bhavna Singhal',
+    qualification: 'MBBS MD Pathology',
+    specialty: 'Consultant Pathologist',
+    regNo: 'MPMC / 58492 / 2018'
   }
 ];
 
@@ -73,17 +93,22 @@ export const DoctorWorkstation: React.FC = () => {
     currentStaff,
     currentUser,
     currentRole,
+    hasPermission,
+    getReportsByOrderId,
     saveReportDraft,
     authorizeReport,
+    amendReport,
     markSampleCollected,
+    rejectSample,
   } = useDiagnostic();
 
+  const canAuthorize = hasPermission('canAuthorizeReports');
   const isLabTech = currentRole === 'LAB_TECHNICIAN' || currentStaff?.role === 'Lab Technician' || currentUser?.designation === 'Lab Technician';
 
   // Active selected order & test for reporting
   const [selectedOrderId, setSelectedOrderId] = useState<string>(orders[0]?.id || '');
   const [selectedTestId, setSelectedTestId] = useState<string>('');
-  const [filterModality, setFilterModality] = useState<'ALL' | 'Radiology' | 'Pathology'>(() => {
+  const [filterModality, setFilterModality] = useState<'ALL' | 'Radiology' | 'Pathology' | 'OVERDUE'>(() => {
     return (currentRole === 'LAB_TECHNICIAN' || currentStaff?.role === 'Lab Technician') ? 'Pathology' : 'ALL';
   });
   const [searchQuery, setSearchQuery] = useState('');
@@ -115,6 +140,16 @@ export const DoctorWorkstation: React.FC = () => {
   const [previewReport, setPreviewReport] = useState<DiagnosticReport | null>(null);
   const [isSimulatingAnalyzer, setIsSimulatingAnalyzer] = useState(false);
   const [isPdfCropModalOpen, setIsPdfCropModalOpen] = useState(false);
+  const [showBarcodeModal, setShowBarcodeModal] = useState(false);
+  const [showRejectSampleModal, setShowRejectSampleModal] = useState(false);
+  const [rejectSampleReason, setRejectSampleReason] = useState('');
+  const [showAmendModal, setShowAmendModal] = useState(false);
+  const [amendmentReason, setAmendmentReason] = useState('');
+  const [amendmentImpression, setAmendmentImpression] = useState('');
+  const [amendmentHtml, setAmendmentHtml] = useState('');
+  const [showResetTemplateConfirm, setShowResetTemplateConfirm] = useState(false);
+  const [structuredPanelRows, setStructuredPanelRows] = useState<StructuredParameterValue[]>([]);
+  const [showStructuredGrid, setShowStructuredGrid] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Template Searcher state
@@ -228,6 +263,14 @@ export const DoctorWorkstation: React.FC = () => {
     editorContentRef.current = matchedTpl.htmlContent;
     setImpression(matchedTpl.defaultImpression);
     setRecommendations(matchedTpl.defaultRecommendations);
+
+    const panelRows = getStructuredPanelForTest(
+      activeTest?.name || catalogTest?.name || '',
+      ord?.patient?.age ?? 30,
+      ord?.patient?.gender || 'Male'
+    );
+    setStructuredPanelRows(panelRows);
+    setShowStructuredGrid(panelRows.length > 0);
   }, [orders, reports, tests, isLabTech]);
 
   useEffect(() => {
@@ -239,7 +282,7 @@ export const DoctorWorkstation: React.FC = () => {
   const handleEditorChange = useCallback((html: string) => {
     editorContentRef.current = html;
     setEditorContent(html);
-    if (selectedOrderId && selectedTestId) {
+    if (selectedOrderId && selectedTestId && loadedReportKeyRef.current === `${selectedOrderId}___${selectedTestId}`) {
       localStorage.setItem(`atlas_draft_${selectedOrderId}_${selectedTestId}`, JSON.stringify({
         findingsHtml: html,
         impression,
@@ -251,9 +294,16 @@ export const DoctorWorkstation: React.FC = () => {
     }
   }, [selectedOrderId, selectedTestId, impression, recommendations, editorFontSize, editorLineHeight]);
 
-  // Persist font size / line height / impression / recommendations changes into active draft
+  // Persist font size / line height / impression / recommendations only when draft matches active loaded report key
   useEffect(() => {
-    if (!selectedOrderId || !selectedTestId || !editorContentRef.current) return;
+    if (
+      !selectedOrderId ||
+      !selectedTestId ||
+      !editorContentRef.current ||
+      loadedReportKeyRef.current !== `${selectedOrderId}___${selectedTestId}`
+    ) {
+      return;
+    }
     localStorage.setItem(`atlas_draft_${selectedOrderId}_${selectedTestId}`, JSON.stringify({
       findingsHtml: editorContentRef.current,
       impression,
@@ -285,59 +335,89 @@ export const DoctorWorkstation: React.FC = () => {
     }
   };
 
+  const handleUpdateStructuredRow = (key: string, nextValue: string) => {
+    setStructuredPanelRows(prev =>
+      prev.map(row => {
+        if (row.key !== key) return row;
+        return {
+          ...row,
+          value: nextValue,
+          flag: evaluateParameterFlag(nextValue, row.min, row.max, row.criticalLow, row.criticalHigh)
+        };
+      })
+    );
+  };
+
+  const handleSyncStructuredTableToReport = () => {
+    if (!activeTest || structuredPanelRows.length === 0) return;
+    const htmlTable = buildStructuredHtmlTable(structuredPanelRows, activeTest.name);
+    setEditorContent(htmlTable);
+    editorContentRef.current = htmlTable;
+    const criticals = structuredPanelRows.filter(r => r.flag === 'CRITICAL_LOW' || r.flag === 'CRITICAL_HIGH');
+    const abnormals = structuredPanelRows.filter(r => r.flag === 'LOW' || r.flag === 'HIGH');
+    if (criticals.length > 0) {
+      setImpression(
+        `CRITICAL ALERT: ${criticals.map(c => `${c.name}: ${c.value} ${c.unit} (${c.flag})`).join('; ')}. Immediate clinician notification recommended.`
+      );
+    } else if (abnormals.length > 0) {
+      setImpression(
+        `Abnormal findings: ${abnormals.map(a => `${a.name}: ${a.value} ${a.unit} (${a.flag})`).join(', ')}. Correlate clinically.`
+      );
+    } else if (structuredPanelRows.some(r => r.value.trim() !== '')) {
+      setImpression('All measured hematology / biochemistry parameters are within biological reference intervals.');
+    }
+    showToast('Synced structured parameter grid into formatted report');
+  };
+
   const handleSimulateAnalyzerData = () => {
+    if (!activeTest || activeTest.category !== 'Pathology') {
+      showToast('Analyzer demo data applies only to Pathology / Hematology / Biochemistry panels.');
+      return;
+    }
     setIsSimulatingAnalyzer(true);
     setTimeout(() => {
       setIsSimulatingAnalyzer(false);
-      const randomHb = (13.5 + Math.random() * 2).toFixed(1);
-      const randomWbc = Math.floor(6000 + Math.random() * 3000);
-      const randomPlatelet = Math.floor(220000 + Math.random() * 80000);
+      const demoValues: Record<string, string> = {
+        hb: (13.2 + Math.random() * 2.2).toFixed(1),
+        tlc: String(Math.floor(5800 + Math.random() * 3200)),
+        platelets: String(Math.floor(210000 + Math.random() * 90000)),
+        rbc: (4.4 + Math.random() * 0.8).toFixed(2),
+        pcv: (39 + Math.random() * 6).toFixed(1),
+        mcv: (84 + Math.random() * 8).toFixed(1),
+        fbs: String(Math.floor(82 + Math.random() * 25)),
+        hba1c: (5.2 + Math.random() * 0.8).toFixed(1),
+        tsh: (1.8 + Math.random() * 1.5).toFixed(2)
+      };
+      if (structuredPanelRows.length > 0) {
+        const nextRows = structuredPanelRows.map(r => {
+          const v = demoValues[r.key] ?? r.value;
+          return {
+            ...r,
+            value: v,
+            flag: v ? evaluateParameterFlag(v, r.min, r.max, r.criticalLow, r.criticalHigh) : r.flag
+          };
+        });
+        setStructuredPanelRows(nextRows);
+        const tableHtml = buildStructuredHtmlTable(nextRows, `${activeTest.name} (Analyzer Demo)`);
+        setEditorContent(tableHtml);
+        editorContentRef.current = tableHtml;
+      }
+      showToast('Demo analyzer parameters populated into parameter grid');
+    }, 450);
+  };
 
-      const analyzerTableHtml = `
-        <div style="background-color: #f0fdf4; border: 1px solid #86efac; border-radius: 8px; padding: 12px; margin-bottom: 15px;">
-          <h4 style="color: #166534; margin-top: 0; font-size: 13px; font-weight: bold;">AUTOMATED ANALYZER DIRECT INGESTION (Uni-directional Interfacing)</h4>
-          <p style="font-size: 11px; color: #15803d; margin-bottom: 8px;">Device: Sysmex XN-550 Hematology Analyzer • Ingestion Time: ${new Date().toLocaleTimeString()} • Calibration Passed</p>
-          <table style="width: 100%; border: 1px solid #cbd5e1; font-size: 12px;">
-            <tr style="background: #e2e8f0; font-weight: bold;">
-              <th style="padding: 6px; border: 1px solid #cbd5e1;">Analyzer Parameter</th>
-              <th style="padding: 6px; border: 1px solid #cbd5e1;">Measured Value</th>
-              <th style="padding: 6px; border: 1px solid #cbd5e1;">Flag</th>
-              <th style="padding: 6px; border: 1px solid #cbd5e1;">Normal Reference</th>
-            </tr>
-            <tr>
-              <td style="padding: 5px; border: 1px solid #cbd5e1;">Hemoglobin (Hb)</td>
-              <td style="padding: 5px; border: 1px solid #cbd5e1; font-weight: bold; color: #0369a1;">${randomHb} g/dL</td>
-              <td style="padding: 5px; border: 1px solid #cbd5e1; color: #16a34a; font-weight: bold;">NORMAL</td>
-              <td style="padding: 5px; border: 1px solid #cbd5e1;">13.0 - 17.0 g/dL</td>
-            </tr>
-            <tr>
-              <td style="padding: 5px; border: 1px solid #cbd5e1;">Total Leucocyte Count (TLC)</td>
-              <td style="padding: 5px; border: 1px solid #cbd5e1; font-weight: bold;">${randomWbc.toLocaleString()} cells/cumm</td>
-              <td style="padding: 5px; border: 1px solid #cbd5e1; color: #16a34a; font-weight: bold;">NORMAL</td>
-              <td style="padding: 5px; border: 1px solid #cbd5e1;">4,000 - 11,000</td>
-            </tr>
-            <tr>
-              <td style="padding: 5px; border: 1px solid #cbd5e1;">Platelet Count</td>
-              <td style="padding: 5px; border: 1px solid #cbd5e1; font-weight: bold;">${randomPlatelet.toLocaleString()} /cumm</td>
-              <td style="padding: 5px; border: 1px solid #cbd5e1; color: #16a34a; font-weight: bold;">NORMAL</td>
-              <td style="padding: 5px; border: 1px solid #cbd5e1;">150,000 - 450,000</td>
-            </tr>
-          </table>
-        </div>
-      `;
-
-      setEditorContent(prev => {
-        const next = analyzerTableHtml + prev;
-        editorContentRef.current = next;
-        return next;
-      });
-      showToast('Machine data successfully ingested from Lab Analyzer!');
-    }, 700);
+  const findExactStaffSignatory = (docName: string) => {
+    const cleanTarget = String(docName || '').trim().toLowerCase();
+    return staff.find(s => (s.name || '').trim().toLowerCase() === cleanTarget);
   };
 
   const handleSaveDraft = () => {
     if (!selectedOrderId || !selectedTestId) return;
-    const docStaff = staff.find(s => s.name === selectedDoctorName || s.role === 'Radiologist' || s.role === 'Pathologist');
+    if (isAuthorized) {
+      showToast('Authorized reports are locked. Use "Issue Addendum / Amendment" instead.');
+      return;
+    }
+    const docStaff = findExactStaffSignatory(selectedDoctorName);
     const content = editorContentRef.current || editorContent;
     saveReportDraft({
       orderId: selectedOrderId,
@@ -351,6 +431,14 @@ export const DoctorWorkstation: React.FC = () => {
       doctorSignatureUrl: docStaff?.signatureUrl,
       doctorSealUrl: docStaff?.sealUrl,
       status: 'DRAFT',
+      structuredResults: structuredPanelRows.filter(r => r.value.trim() !== '').map(r => ({
+        key: r.key,
+        name: r.name,
+        value: r.value,
+        unit: r.unit,
+        rangeLabel: r.rangeLabel,
+        flag: r.flag
+      })),
       fontSize: editorFontSize,
       lineHeight: editorLineHeight
     });
@@ -358,11 +446,39 @@ export const DoctorWorkstation: React.FC = () => {
     showToast('Report draft saved successfully');
   };
 
+  const handleSubmitForDoctorReview = () => {
+    if (!selectedOrderId || !selectedTestId) return;
+    const content = editorContentRef.current || editorContent;
+    if (stripHtmlToText(content).length < 8) {
+      showToast('Enter clinical findings before submitting for doctor verification.');
+      return;
+    }
+    handleSaveDraft();
+    showToast('Draft submitted for Consultant Doctor sign-off.');
+  };
+
   const handleAuthorizeAndSign = () => {
     if (!selectedOrderId || !selectedTestId) return;
-    const docStaff = staff.find(s => s.name === selectedDoctorName || s.role === 'Radiologist' || s.role === 'Pathologist');
+    if (!canAuthorize) {
+      showToast('Authorization requires Consultant Doctor or Super Admin privilege.');
+      return;
+    }
     const content = editorContentRef.current || editorContent;
+    const plain = stripHtmlToText(content);
+    if (plain.length < 10) {
+      showToast('Cannot authorize empty findings. Enter observations before signing.');
+      return;
+    }
+    if (!impression.trim()) {
+      showToast('Please enter a Clinical Impression / Conclusion before authorizing.');
+      return;
+    }
+    if (plain.includes('_____')) {
+      showToast('Replace blank placeholder blanks (_____) with measured values before authorizing.');
+      return;
+    }
 
+    const docStaff = findExactStaffSignatory(selectedDoctorName);
     const rep = saveReportDraft({
       orderId: selectedOrderId,
       testId: selectedTestId,
@@ -375,17 +491,29 @@ export const DoctorWorkstation: React.FC = () => {
       doctorSignatureUrl: docStaff?.signatureUrl,
       doctorSealUrl: docStaff?.sealUrl,
       status: 'AUTHORIZED',
+      structuredResults: structuredPanelRows.filter(r => r.value.trim() !== '').map(r => ({
+        key: r.key,
+        name: r.name,
+        value: r.value,
+        unit: r.unit,
+        rangeLabel: r.rangeLabel,
+        flag: r.flag
+      })),
       fontSize: editorFontSize,
       lineHeight: editorLineHeight
     });
 
-    authorizeReport(rep.id, {
+    const authRes = authorizeReport(rep.id, {
       name: selectedDoctorName,
       specialty: selectedDoctorSpecialty,
       regNo: docStaff?.registrationNo || selectedDoctorRegNo,
       signatureUrl: docStaff?.signatureUrl,
       sealUrl: docStaff?.sealUrl
     });
+    if (!authRes.success) {
+      showToast(authRes.error || 'Unable to authorize report.');
+      return;
+    }
 
     localStorage.removeItem(`atlas_draft_${selectedOrderId}_${selectedTestId}`);
 
@@ -413,13 +541,19 @@ export const DoctorWorkstation: React.FC = () => {
       isDateInSelectedRange(ord.createdAt, docDateRange, docStartDate, docEndDate) ||
       (ord.appointmentDate ? isDateInSelectedRange(ord.appointmentDate, docDateRange, docStartDate, docEndDate) : false);
     if (!dateMatches) return false;
-    const matchesSearch = 
-      ord.patient.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      ord.patientId.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (ord.invoiceNumber && ord.invoiceNumber.toLowerCase().includes(searchQuery.toLowerCase())) ||
-      ord.id.toLowerCase().includes(searchQuery.toLowerCase());
-    
+    const q = searchQuery.toLowerCase().trim();
+    const matchesSearch =
+      !q ||
+      ord.patient.name.toLowerCase().includes(q) ||
+      ord.patientId.toLowerCase().includes(q) ||
+      (ord.invoiceNumber && ord.invoiceNumber.toLowerCase().includes(q)) ||
+      (ord.barcode && ord.barcode.toLowerCase().includes(q)) ||
+      ord.id.toLowerCase().includes(q);
+
     if (!matchesSearch) return false;
+    if (filterModality === 'OVERDUE') {
+      return calculateTatStatus(ord.createdAt, ord.tests || [], ord.status).state === 'BREACHED';
+    }
     if (filterModality === 'ALL') return true;
     return ord.tests.some(t => t.category === filterModality);
   });
@@ -431,7 +565,7 @@ export const DoctorWorkstation: React.FC = () => {
   const openCurrentReportPreview = () => {
     if (!activeOrder) return;
     const rep = reports.find(r => r.orderId === selectedOrderId && r.testId === selectedTestId);
-    const docStaff = staff.find(s => s.name === selectedDoctorName || s.role === 'Radiologist' || s.role === 'Pathologist');
+    const docStaff = findExactStaffSignatory(selectedDoctorName);
     const liveHtml = editorContentRef.current || editorContent;
     setPreviewReport({
       ...(rep || {
@@ -483,14 +617,15 @@ export const DoctorWorkstation: React.FC = () => {
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-lg font-bold text-slate-900 tracking-tight">
-                Lab Technician Workstation
+                {isLabTech ? 'Lab Technician Workstation' : 'Consultant Diagnostic Workstation'}
               </h2>
               <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
-                LIMS & Clinical Diagnostic Suite
+                LIMS &amp; Clinical Diagnostic Suite
               </span>
             </div>
             <p className="text-xs text-slate-500">
-              Center: <strong>{selectedCenter.name}</strong> • Assigned Technician: <strong>{currentStaff?.name || currentUser?.name || 'Khushi Singh'}</strong>
+              Center: <strong>{selectedCenter.name}</strong> • Signed In: <strong>{currentStaff?.name || currentUser?.name || 'Clinician'}</strong>
+              {!canAuthorize && <span className="ml-2 text-amber-700 font-bold">(Draft Mode — Doctor Sign-off Required)</span>}
             </p>
           </div>
         </div>
@@ -502,17 +637,18 @@ export const DoctorWorkstation: React.FC = () => {
             className="flex items-center gap-2 px-3.5 py-2 bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-500 hover:to-cyan-500 text-white rounded-2xl text-xs font-bold transition-all shadow-xs cursor-pointer"
           >
             <Scissors className="w-4 h-4 text-cyan-200" />
-            <span>Crop & Ingest External Lab PDF</span>
+            <span>Crop &amp; Ingest External Lab PDF</span>
           </button>
 
           <button
             type="button"
             onClick={handleSimulateAnalyzerData}
-            disabled={isSimulatingAnalyzer}
-            className="flex items-center gap-2 px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 rounded-2xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+            disabled={isSimulatingAnalyzer || activeTest?.category !== 'Pathology' || isAuthorized}
+            title={activeTest?.category !== 'Pathology' ? 'Enabled only for Pathology / Blood Biochemistry investigations' : 'Populate demo analyzer sample into parameter grid'}
+            className="flex items-center gap-2 px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 border border-emerald-300 text-emerald-800 rounded-2xl text-xs font-bold transition-all shadow-xs cursor-pointer"
           >
             <Cpu className="w-4 h-4 text-emerald-600" />
-            {isSimulatingAnalyzer ? 'Ingesting Data...' : 'Pull Analyzer Data'}
+            {isSimulatingAnalyzer ? 'Ingesting...' : 'Demo Analyzer Sample'}
           </button>
 
           <div className="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200 text-xs">
@@ -550,18 +686,19 @@ export const DoctorWorkstation: React.FC = () => {
                 <Layers className="w-4 h-4 text-sky-600" />
                 Center Queue ({filteredOrders.length})
               </h3>
-              <div className="flex gap-1">
-                {(['ALL', 'Radiology', 'Pathology'] as const).map(mod => (
+              <div className="flex flex-wrap gap-1">
+                {(['ALL', 'Radiology', 'Pathology', 'OVERDUE'] as const).map(mod => (
                   <button
                     key={mod}
+                    type="button"
                     onClick={() => setFilterModality(mod)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
                       filterModality === mod
-                        ? 'bg-sky-600 text-white shadow-xs'
+                        ? mod === 'OVERDUE' ? 'bg-rose-600 text-white shadow-xs' : 'bg-sky-600 text-white shadow-xs'
                         : 'bg-slate-100 text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    {mod}
+                    {mod === 'OVERDUE' ? 'TAT Overdue' : mod}
                   </button>
                 ))}
               </div>
@@ -575,7 +712,7 @@ export const DoctorWorkstation: React.FC = () => {
                   type="text"
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
-                  placeholder="Search patient, UHID or order..."
+                  placeholder="Scan barcode or search name / UHID / bill..."
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
                 />
               </div>
@@ -602,8 +739,11 @@ export const DoctorWorkstation: React.FC = () => {
               ) : (
                 filteredOrders.map(ord => {
                   const isSelected = ord.id === selectedOrderId;
-                  const orderRep = reports.find(r => r.orderId === ord.id);
-                  const isRepAuthorized = orderRep?.status === 'AUTHORIZED';
+                  const ordReports = getReportsByOrderId(ord.id);
+                  const authCount = ordReports.filter(r => r.status === 'AUTHORIZED').length;
+                  const totalTestsCount = Math.max(1, ord.tests?.length || 1);
+                  const isAllAuthorized = authCount >= totalTestsCount && authCount > 0;
+                  const tatInfo = calculateTatStatus(ord.createdAt, ord.tests || [], ord.status);
 
                   return (
                     <div
@@ -618,29 +758,51 @@ export const DoctorWorkstation: React.FC = () => {
                           : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
-                      <div className="flex items-start justify-between">
+                      <div className="flex items-start justify-between gap-2">
                         <div>
                           <div className="flex items-center gap-1.5">
                             <span className="font-bold text-slate-900 text-xs">{ord.patient.name}</span>
                             <span className="text-[10px] text-slate-500 font-medium">
-                              ({ord.patient.gender[0]}/{ord.patient.age}y)
+                              ({ord.patient.gender[0]}/{formatPatientAgeDisplay(ord.patient.age, ord.patient.ageMonths, ord.patient.ageDays)})
                             </span>
                           </div>
                           <p className="text-[10px] font-mono text-sky-700 mt-0.5">
                             {ord.patientId} • #{ord.barcode}
                           </p>
                         </div>
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[9px] font-extrabold ${
-                            isRepAuthorized
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : ord.status === 'DOCTOR_REVIEW'
-                              ? 'bg-sky-100 text-sky-800'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {isRepAuthorized ? 'AUTHORIZED' : ord.status.replace('_', ' ')}
-                        </span>
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[9px] font-extrabold ${
+                              ord.status === 'SAMPLE_REJECTED' || ord.status === 'RECOLLECTION_REQUIRED'
+                                ? 'bg-rose-100 text-rose-800'
+                                : isAllAuthorized
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : ord.status === 'DOCTOR_REVIEW'
+                                ? 'bg-sky-100 text-sky-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {isAllAuthorized
+                              ? 'AUTHORIZED'
+                              : totalTestsCount > 1 && authCount > 0
+                              ? `${authCount}/${totalTestsCount} SIGNED`
+                              : ord.status.replace('_', ' ')}
+                          </span>
+                          {!isAllAuthorized && (
+                            <span
+                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                                tatInfo.state === 'BREACHED'
+                                  ? 'bg-rose-100 text-rose-800'
+                                  : tatInfo.state === 'DUE_SOON'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              <Clock className="w-2.5 h-2.5" />
+                              {tatInfo.label}
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       <div className="mt-2 flex items-center justify-between gap-1.5">
@@ -689,6 +851,39 @@ export const DoctorWorkstation: React.FC = () => {
                   <p className="text-xs text-slate-500 mt-1">
                     Ref: <strong>{activeOrder.referringDoctorName}</strong> • Barcode: <strong className="font-mono text-sky-700">{activeOrder.barcode}</strong>
                   </p>
+                  <div className="flex flex-wrap items-center gap-2 mt-2">
+                    {(!activeOrder.sampleCollected || activeOrder.status === 'ORDER_PLACED' || activeOrder.status === 'SAMPLE_REJECTED') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          markSampleCollected(activeOrder.id, currentUser?.name || currentStaff?.name);
+                          showToast(`Marked specimen collected for ${activeOrder.invoiceNumber}`);
+                        }}
+                        className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Droplets className="w-3 h-3" />
+                        Collect Sample
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowBarcodeModal(true)}
+                      className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <QrCode className="w-3 h-3 text-sky-600" />
+                      Tube Barcodes
+                    </button>
+                    {activeOrder.status !== 'SAMPLE_REJECTED' && !isAuthorized && (
+                      <button
+                        type="button"
+                        onClick={() => setShowRejectSampleModal(true)}
+                        className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <AlertTriangle className="w-3 h-3" />
+                        Reject Specimen
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Switch between multiple tests */}
@@ -775,6 +970,18 @@ export const DoctorWorkstation: React.FC = () => {
                 </div>
               )}
 
+              {/* Specimen Rejected Banner */}
+              {(activeOrder.status === 'SAMPLE_REJECTED' || activeOrder.status === 'RECOLLECTION_REQUIRED') && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-2xl flex items-start gap-2.5 text-xs text-rose-900">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <div>
+                    <strong>Specimen Rejected / Re-collection Required:</strong>{' '}
+                    {activeOrder.sampleRejectedReason || 'Specimen quality unacceptable (hemolyzed/clotted/insufficient volume).'}
+                    {activeOrder.sampleRejectedBy && <span className="text-rose-700 ml-1">({activeOrder.sampleRejectedBy})</span>}
+                  </div>
+                </div>
+              )}
+
               {/* Searchable Diagnostic Template Selector */}
               <div className="p-3 bg-sky-50/70 rounded-2xl border border-sky-100 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -794,13 +1001,9 @@ export const DoctorWorkstation: React.FC = () => {
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => {
-                        if (confirm('Reload the original blueprint template? Any unsaved edits will be replaced.')) {
-                          loadOrderAndTestReport(selectedOrderId, selectedTestId, true);
-                          localStorage.removeItem(`atlas_draft_${selectedOrderId}_${selectedTestId}`);
-                        }
-                      }}
-                      className="text-[11px] px-2.5 py-1 text-slate-600 hover:text-slate-900 hover:bg-white rounded-lg border border-slate-200 transition-colors flex items-center gap-1 cursor-pointer"
+                      disabled={isAuthorized}
+                      onClick={() => setShowResetTemplateConfirm(true)}
+                      className="text-[11px] px-2.5 py-1 text-slate-600 hover:text-slate-900 disabled:opacity-40 hover:bg-white rounded-lg border border-slate-200 transition-colors flex items-center gap-1 cursor-pointer"
                       title="Reset to clean template blueprint"
                     >
                       <RotateCcw className="w-3 h-3 text-slate-500" />
@@ -886,6 +1089,93 @@ export const DoctorWorkstation: React.FC = () => {
                 )}
               </div>
 
+              {/* Structured Pathology Parameter Panel (Auto H/L/Critical Flags + Reference Ranges) */}
+              {structuredPanelRows.length > 0 && (
+                <div className="border border-emerald-200 rounded-2xl bg-emerald-50/40 overflow-hidden">
+                  <div className="px-4 py-2.5 bg-emerald-50 border-b border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <FlaskConical className="w-4 h-4 text-emerald-700" />
+                      <span className="text-xs font-extrabold text-emerald-950">
+                        Structured Analyte Entry ({activeTest?.name})
+                      </span>
+                      {structuredPanelRows.some(r => r.flag === 'CRITICAL_HIGH' || r.flag === 'CRITICAL_LOW') && (
+                        <span className="px-2 py-0.5 bg-rose-600 text-white rounded-full text-[10px] font-black animate-pulse">
+                          CRITICAL ALERT
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {!isAuthorized && (
+                        <button
+                          type="button"
+                          onClick={handleSyncStructuredTableToReport}
+                          className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                        >
+                          Sync Table into Report
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowStructuredGrid(prev => !prev)}
+                        className="px-2.5 py-1 bg-white border border-slate-300 rounded-lg text-[11px] font-bold text-slate-700 cursor-pointer"
+                      >
+                        {showStructuredGrid ? 'Hide Grid' : 'Show Grid'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {showStructuredGrid && (
+                    <div className="p-3 overflow-x-auto">
+                      <table className="w-full text-xs text-left border-collapse bg-white rounded-xl overflow-hidden border border-slate-200">
+                        <thead className="bg-slate-100 text-slate-700 text-[10px] uppercase">
+                          <tr>
+                            <th className="p-2 border-b border-slate-200">Parameter</th>
+                            <th className="p-2 border-b border-slate-200 w-32">Result Value</th>
+                            <th className="p-2 border-b border-slate-200">Unit</th>
+                            <th className="p-2 border-b border-slate-200">Biological Ref ({activeOrder.patient.gender})</th>
+                            <th className="p-2 border-b border-slate-200 text-center">Flag</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {structuredPanelRows.map(row => (
+                            <tr key={row.key}>
+                              <td className="p-2 font-semibold text-slate-900">{row.name}</td>
+                              <td className="p-1.5">
+                                <input
+                                  type="text"
+                                  disabled={isAuthorized}
+                                  value={row.value}
+                                  onChange={e => handleUpdateStructuredRow(row.key, e.target.value)}
+                                  placeholder="Enter..."
+                                  className="w-full px-2 py-1 border border-slate-300 rounded-lg text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:bg-slate-100"
+                                />
+                              </td>
+                              <td className="p-2 text-slate-600">{row.unit}</td>
+                              <td className="p-2 text-slate-600 font-mono text-[11px]">{row.rangeLabel}</td>
+                              <td className="p-2 text-center">
+                                <span
+                                  className={`px-2 py-0.5 rounded font-bold text-[10px] ${
+                                    row.flag === 'CRITICAL_HIGH' || row.flag === 'CRITICAL_LOW'
+                                      ? 'bg-rose-600 text-white'
+                                      : row.flag === 'HIGH'
+                                      ? 'bg-rose-100 text-rose-800'
+                                      : row.flag === 'LOW'
+                                      ? 'bg-amber-100 text-amber-800'
+                                      : 'bg-emerald-100 text-emerald-800'
+                                  }`}
+                                >
+                                  {row.value.trim() ? row.flag.replace('_', ' ') : '—'}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Microsoft Word / Google Docs Style WYSIWYG Report Editor */}
               <div className="border border-slate-300 rounded-2xl overflow-hidden shadow-xs flex flex-col min-h-[680px] max-h-[900px]">
                 <WordStyleReportEditor
@@ -896,6 +1186,7 @@ export const DoctorWorkstation: React.FC = () => {
                   documentLineHeight={editorLineHeight}
                   onDocumentLineHeightChange={setEditorLineHeight}
                   documentTitle={activeTest?.name ? `${activeTest.name} — ${activeOrder.patient.name}` : undefined}
+                  readOnly={isAuthorized}
                   onSaveDraft={handleSaveDraft}
                   onOpenPrintPreview={openCurrentReportPreview}
                   patientPreview={(() => {
@@ -910,7 +1201,7 @@ export const DoctorWorkstation: React.FC = () => {
                         : activeOrder.patient.gender || '';
                     return {
                       patientName: activeOrder.patient.name,
-                      ageSex: `${activeOrder.patient.age} Y/${gInit}`,
+                      ageSex: `${formatPatientAgeDisplay(activeOrder.patient.age, activeOrder.patient.ageMonths, activeOrder.patient.ageDays)}/${gInit}`,
                       referredBy: activeOrder.referringDoctorName || 'Self',
                       dateStr: `${dd}/${mm}/${yyyy}`,
                       doctorName: selectedDoctorName,
@@ -1034,14 +1325,16 @@ export const DoctorWorkstation: React.FC = () => {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
-                  <button
-                    type="button"
-                    onClick={handleSaveDraft}
-                    className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-xl text-xs transition-colors cursor-pointer"
-                  >
-                    <Save className="w-4 h-4 text-slate-500" />
-                    Save Draft
-                  </button>
+                  {!isAuthorized && (
+                    <button
+                      type="button"
+                      onClick={handleSaveDraft}
+                      className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-xl text-xs transition-colors cursor-pointer"
+                    >
+                      <Save className="w-4 h-4 text-slate-500" />
+                      Save Draft
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -1052,14 +1345,40 @@ export const DoctorWorkstation: React.FC = () => {
                     Preview PDF
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={handleAuthorizeAndSign}
-                    className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-500 hover:to-cyan-500 text-white font-black rounded-xl text-xs shadow-md shadow-sky-600/20 transition-all active:scale-95 cursor-pointer"
-                  >
-                    <FileCheck className="w-4 h-4" />
-                    Authorize & Sign Report
-                  </button>
+                  {!canAuthorize ? (
+                    <button
+                      type="button"
+                      disabled={isAuthorized}
+                      onClick={handleSubmitForDoctorReview}
+                      className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-black rounded-xl text-xs shadow-md transition-all cursor-pointer"
+                    >
+                      <UserCheck className="w-4 h-4" />
+                      {isAuthorized ? 'Authorized by Doctor' : 'Submit for Doctor Sign-off'}
+                    </button>
+                  ) : isAuthorized ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAmendmentReason('');
+                        setAmendmentImpression(impression);
+                        setAmendmentHtml(editorContentRef.current || editorContent);
+                        setShowAmendModal(true);
+                      }}
+                      className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-black rounded-xl text-xs shadow-md transition-all cursor-pointer"
+                    >
+                      <Lock className="w-4 h-4" />
+                      Issue Addendum / Amendment
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleAuthorizeAndSign}
+                      className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-500 hover:to-cyan-500 text-white font-black rounded-xl text-xs shadow-md shadow-sky-600/20 transition-all active:scale-95 cursor-pointer"
+                    >
+                      <FileCheck className="w-4 h-4" />
+                      Authorize &amp; Sign Report
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -1074,6 +1393,216 @@ export const DoctorWorkstation: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Barcode Slip Modal (Real Code128B & Tube Labels) */}
+      {showBarcodeModal && activeOrder && (
+        <BarcodeSlipModal order={activeOrder} onClose={() => setShowBarcodeModal(false)} />
+      )}
+
+      {/* Specimen Rejection Modal */}
+      {showRejectSampleModal && activeOrder && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowRejectSampleModal(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-rose-200 space-y-4"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-rose-900 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600" />
+                Reject Specimen &amp; Request Re-collection
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowRejectSampleModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {['Hemolyzed Sample', 'Clotted EDTA Sample', 'Insufficient Volume', 'Unlabeled Container'].map(preset => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setRejectSampleReason(preset)}
+                  className="px-2.5 py-1 bg-slate-100 hover:bg-rose-50 border border-slate-200 text-slate-700 rounded-lg text-[11px] font-bold cursor-pointer"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+            <textarea
+              rows={3}
+              value={rejectSampleReason}
+              onChange={e => setRejectSampleReason(e.target.value)}
+              placeholder="Enter mandatory specimen rejection reason..."
+              className="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-rose-500"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowRejectSampleModal(false)}
+                className="px-4 py-2 bg-slate-100 text-slate-700 font-bold rounded-xl text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!rejectSampleReason.trim()}
+                onClick={() => {
+                  rejectSample(activeOrder.id, rejectSampleReason.trim(), currentUser?.name);
+                  setShowRejectSampleModal(false);
+                  setRejectSampleReason('');
+                  showToast('Specimen marked rejected; reception notified for recollection.');
+                }}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold rounded-xl text-xs cursor-pointer"
+              >
+                Confirm Rejection
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Report Amendment / Addendum Modal */}
+      {showAmendModal && currentSavedReport && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowAmendModal(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-amber-200 space-y-4 max-h-[90vh] overflow-y-auto"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-amber-950 flex items-center gap-2">
+                <Lock className="w-4 h-4 text-amber-600" />
+                Issue Clinical Addendum / Amendment (Audit Logged)
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowAmendModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Mandatory Amendment Reason *
+              </label>
+              <input
+                type="text"
+                value={amendmentReason}
+                onChange={e => setAmendmentReason(e.target.value)}
+                placeholder="e.g. Updated repeat platelet count / clinical clarification"
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Updated Clinical Impression
+              </label>
+              <textarea
+                rows={2}
+                value={amendmentImpression}
+                onChange={e => setAmendmentImpression(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Addendum Findings Note (HTML / Plain Text)
+              </label>
+              <textarea
+                rows={4}
+                value={amendmentHtml}
+                onChange={e => setAmendmentHtml(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAmendModal(false)}
+                className="px-4 py-2 bg-slate-100 text-slate-700 font-bold rounded-xl text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={amendmentReason.trim().length < 3}
+                onClick={() => {
+                  const res = amendReport(currentSavedReport.id, {
+                    reason: amendmentReason.trim(),
+                    impression: amendmentImpression,
+                    findingsHtml: amendmentHtml
+                  });
+                  if (res.success && res.report) {
+                    setEditorContent(res.report.findingsHtml);
+                    editorContentRef.current = res.report.findingsHtml;
+                    setImpression(res.report.impression);
+                    setShowAmendModal(false);
+                    showToast('Clinical addendum recorded and signed.');
+                  } else {
+                    showToast(res.error || 'Could not issue amendment.');
+                  }
+                }}
+                className="px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold rounded-xl text-xs cursor-pointer"
+              >
+                Save Signed Addendum
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Custom Reset Template Confirmation Dialog */}
+      {showResetTemplateConfirm && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowResetTemplateConfirm(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-200 space-y-4"
+            onClick={e => e.stopPropagation()}
+          >
+            <h3 className="text-sm font-black text-slate-900">Reload Template Blueprint?</h3>
+            <p className="text-xs text-slate-600">
+              Any unsaved edits on this test draft will be replaced by the clean template blueprint.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowResetTemplateConfirm(false)}
+                className="px-3.5 py-2 bg-slate-100 text-slate-700 font-bold rounded-xl text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowResetTemplateConfirm(false);
+                  loadOrderAndTestReport(selectedOrderId, selectedTestId, true);
+                  localStorage.removeItem(`atlas_draft_${selectedOrderId}_${selectedTestId}`);
+                }}
+                className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-xl text-xs cursor-pointer"
+              >
+                Reload Blueprint
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Report Modal */}
       {previewReport && (

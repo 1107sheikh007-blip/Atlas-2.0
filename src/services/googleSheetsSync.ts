@@ -7,8 +7,37 @@ import {
   StaffEmployee,
   Patient,
   PatientAppointment,
-  DoctorRosterItem
+  DoctorRosterItem,
+  AuthUser
 } from '../types';
+
+let inMemorySessionToken = '';
+const SESSION_TOKEN_STORAGE_KEY = 'ATLAS_AUTH_SESSION_TOKEN';
+
+/** Stores the server-issued HMAC session token for authenticated cloud calls. */
+export const setAuthSessionToken = (token?: string | null) => {
+  const clean = String(token || '').trim();
+  inMemorySessionToken = clean;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      if (clean) sessionStorage.setItem(SESSION_TOKEN_STORAGE_KEY, clean);
+      else sessionStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+    }
+  } catch {}
+};
+
+/** Returns the active server-issued session token if present. */
+export const getAuthSessionToken = (): string => {
+  if (inMemorySessionToken) return inMemorySessionToken;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const saved = sessionStorage.getItem(SESSION_TOKEN_STORAGE_KEY) || '';
+      if (saved) inMemorySessionToken = saved;
+      return saved;
+    }
+  } catch {}
+  return '';
+};
 
 export const EMBEDDED_GOOGLE_SHEETS_URL =
   'https://script.google.com/macros/s/AKfycbx7lf5tjL1_kmqGMmw2tpwaR33geHoCQECxG6tkwEAXcyBnaiu73wvOpQawusAZ8HE/exec';
@@ -62,6 +91,8 @@ export const getGoogleSheetsUrl = (): string => {
 
 export interface SyncPayload {
   action:
+    | 'AUTHENTICATE_STAFF'
+    | 'PATIENT_LOOKUP'
     | 'TEST_CONNECTION'
     | 'INITIALIZE_SHEETS'
     | 'CREATE_ORDER'
@@ -101,6 +132,10 @@ export interface SyncPayload {
     | 'PURGE_DUPLICATE_ORDERS'
     | 'PURGE_DUPLICATES'
     | 'CLEAR_ALL_DATA_EXCEPT_TESTS';
+  token?: string;
+  password?: string;
+  query?: string;
+  actor?: string;
   centerCode?: string;
   isUpdate?: boolean;
   reason?: string;
@@ -184,7 +219,14 @@ const forwardSyncResult = (
 
 export const postToGoogleAppsScript = async (payload: SyncPayload): Promise<SyncResult> => {
   const url = getGoogleSheetsUrl();
-  const body = JSON.stringify(payload);
+  const activeToken = getAuthSessionToken();
+  const enrichedPayload: SyncPayload =
+    payload.token || !activeToken || payload.action === 'AUTHENTICATE_STAFF' || payload.action === 'PATIENT_LOOKUP'
+      ? payload
+      : { ...payload, token: activeToken };
+  const body = JSON.stringify(enrichedPayload);
+  const allowNoCorsFallback =
+    payload.action !== 'AUTHENTICATE_STAFF' && payload.action !== 'PATIENT_LOOKUP';
 
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return {
@@ -195,7 +237,10 @@ export const postToGoogleAppsScript = async (payload: SyncPayload): Promise<Sync
     };
   }
 
-  const maxAttempts = payload.action === 'SYNC_ACTIVITY' ? 1 : 3;
+  const maxAttempts =
+    payload.action === 'SYNC_ACTIVITY' || payload.action === 'AUTHENTICATE_STAFF' || payload.action === 'PATIENT_LOOKUP'
+      ? 1
+      : 3;
   let lastErrorMsg = '';
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -258,6 +303,14 @@ export const postToGoogleAppsScript = async (payload: SyncPayload): Promise<Sync
         lastErrorMsg = networkOrCorsErr?.message || 'Network error';
         await new Promise(r => setTimeout(r, 500 * attempt));
         continue;
+      }
+      if (!allowNoCorsFallback) {
+        return {
+          success: false,
+          verified: false,
+          message: networkOrCorsErr?.message || 'Unable to verify response from authentication server.',
+          timestamp: new Date().toISOString()
+        };
       }
       try {
         await fetch(url, {
@@ -522,10 +575,10 @@ export const syncDoctorRosterToGoogleSheets = async (
 
 export const sanitizeReportForCloud = (report: DiagnosticReport): DiagnosticReport => {
   const clean: DiagnosticReport = { ...report };
-  if (clean.doctorSignatureUrl?.startsWith('data:') && clean.doctorSignatureUrl.length > 4000) {
+  if (clean.doctorSignatureUrl?.startsWith('data:') && clean.doctorSignatureUrl.length > 18000) {
     delete clean.doctorSignatureUrl;
   }
-  if (clean.doctorSealUrl?.startsWith('data:') && clean.doctorSealUrl.length > 4000) {
+  if (clean.doctorSealUrl?.startsWith('data:') && clean.doctorSealUrl.length > 18000) {
     delete clean.doctorSealUrl;
   }
   if (Array.isArray(clean.attachments)) {
@@ -686,8 +739,98 @@ export const fetchTestsFromGoogleSheets = async (): Promise<{
   }
 };
 
+export interface ServerAuthResult {
+  success: boolean;
+  user?: AuthUser;
+  token?: string;
+  offline?: boolean;
+  message: string;
+}
+
+/**
+ * Authenticates staff against the Google Apps Script backend and receives a signed session token.
+ */
+export const authenticateStaffWithGoogleSheets = async (
+  username: string,
+  password: string
+): Promise<ServerAuthResult> => {
+  try {
+    const res = await postToGoogleAppsScript({
+      action: 'AUTHENTICATE_STAFF',
+      username: username.trim(),
+      password: password.trim()
+    });
+    if (res.success && res.data?.token && res.data?.user) {
+      setAuthSessionToken(res.data.token);
+      return {
+        success: true,
+        token: res.data.token,
+        user: { ...res.data.user, sessionToken: res.data.token },
+        message: 'Authenticated successfully.'
+      };
+    }
+    const networkFailure = !res.data && (res.message.includes('offline') || res.message.includes('Failed to fetch') || res.message.includes('Unable to verify'));
+    return {
+      success: false,
+      offline: networkFailure,
+      message: res.message || 'Invalid username or password.'
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      offline: true,
+      message: err?.message || 'Network error while verifying credentials.'
+    };
+  }
+};
+
+export interface PatientLookupResult {
+  success: boolean;
+  orders: DiagnosticOrder[];
+  reports: DiagnosticReport[];
+  message: string;
+}
+
+/**
+ * Queries verified patient reports on the server using exact UHID/Bill ID + registered 10-digit mobile.
+ */
+export const lookupPatientReportsInGoogleSheets = async (
+  query: string,
+  phone: string
+): Promise<PatientLookupResult> => {
+  try {
+    const res = await postToGoogleAppsScript({
+      action: 'PATIENT_LOOKUP',
+      query: query.trim(),
+      phone: phone.trim()
+    });
+    if (res.success && res.data) {
+      return {
+        success: true,
+        orders: Array.isArray(res.data.orders) ? res.data.orders : [],
+        reports: Array.isArray(res.data.reports) ? res.data.reports : [],
+        message: res.message || 'Patient records retrieved.'
+      };
+    }
+    return {
+      success: false,
+      orders: [],
+      reports: [],
+      message: res.message || 'No matching patient records found.'
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      orders: [],
+      reports: [],
+      message: err?.message || 'Unable to verify patient record online.'
+    };
+  }
+};
+
 export interface FetchDataResult {
   success: boolean;
+  unauthorized?: boolean;
   orders?: DiagnosticOrder[];
   patients?: Patient[];
   expenses?: OperatingExpense[];
@@ -700,6 +843,9 @@ export interface FetchDataResult {
   deletedPatientIds?: string[];
   deletedExpenseIds?: string[];
   deletedAppointmentIds?: string[];
+  deletedStaffIds?: string[];
+  deletedRosterIds?: string[];
+  deletedDoctorIds?: string[];
   pendingDeleteOrders?: Array<{
     id?: string;
     invoiceNumber?: string;
@@ -715,13 +861,23 @@ export interface FetchDataResult {
 /**
  * Fetches all orders, patients, expenses, doctors, appointments, staff & roster recorded in Google Sheets
  */
-export const fetchOrdersAndDataFromGoogleSheets = async (): Promise<FetchDataResult> => {
+export const fetchOrdersAndDataFromGoogleSheets = async (
+  tokenOverride?: string
+): Promise<FetchDataResult> => {
   try {
+    const token = tokenOverride || getAuthSessionToken();
+    if (!token) {
+      return {
+        success: false,
+        unauthorized: true,
+        message: 'Active authenticated staff session required before loading clinical records.'
+      };
+    }
     const url = getGoogleSheetsUrl();
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 45000);
 
-    const response = await fetch(`${url}?action=GET_ALL_DATA&_t=${Date.now()}`, {
+    const response = await fetch(`${url}?action=GET_ALL_DATA&token=${encodeURIComponent(token)}&_t=${Date.now()}`, {
       method: 'GET',
       cache: 'no-store',
       signal: controller.signal
@@ -748,6 +904,9 @@ export const fetchOrdersAndDataFromGoogleSheets = async (): Promise<FetchDataRes
         deletedPatientIds: Array.isArray(data.deletedPatientIds) ? data.deletedPatientIds : [],
         deletedExpenseIds: Array.isArray(data.deletedExpenseIds) ? data.deletedExpenseIds : [],
         deletedAppointmentIds: Array.isArray(data.deletedAppointmentIds) ? data.deletedAppointmentIds : [],
+        deletedStaffIds: Array.isArray(data.deletedStaffIds) ? data.deletedStaffIds : [],
+        deletedRosterIds: Array.isArray(data.deletedRosterIds) ? data.deletedRosterIds : [],
+        deletedDoctorIds: Array.isArray(data.deletedDoctorIds) ? data.deletedDoctorIds : [],
         pendingDeleteOrders: Array.isArray(data.pendingDeleteOrders) ? data.pendingDeleteOrders : [],
         count: data.count || (data.orders ? data.orders.length : 0),
         message:
@@ -758,6 +917,7 @@ export const fetchOrdersAndDataFromGoogleSheets = async (): Promise<FetchDataRes
 
     return {
       success: false,
+      unauthorized: data.code === 'UNAUTHORIZED',
       message: data.message || 'No records returned from Google Sheets.'
     };
   } catch (err: any) {

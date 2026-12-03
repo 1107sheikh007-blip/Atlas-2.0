@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   FileSpreadsheet,
   X,
@@ -50,11 +50,26 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({ onClose })
   const [isFetchingCatalog, setIsFetchingCatalog] = useState(false);
   const [isPullingOrders, setIsPullingOrders] = useState(false);
   const [isSyncingOfflineQueue, setIsSyncingOfflineQueue] = useState(false);
-  const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>({
-    success: true,
-    message: 'Google Sheets Database & Two-Way Price Master are permanently connected. 1,170 tests and live rates synced.'
-  });
+  const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [activeTab, setActiveTab] = useState<'STATUS' | 'SHEET_TABS'>('STATUS');
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
+
+  useEffect(() => {
+    let active = true;
+    testGoogleAppsScriptConnection().then(res => {
+      if (active) setTestResult(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSyncPendingOrders = async () => {
     setIsSyncingOfflineQueue(true);
@@ -130,8 +145,13 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({ onClose })
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 overflow-y-auto font-sans">
-      <div className="relative w-full max-w-xl bg-white border border-slate-200 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 overflow-y-auto font-sans"
+      onClick={e => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="relative w-full max-w-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 bg-gradient-to-r from-sky-600 to-indigo-600 text-white">
           <div className="flex items-center gap-3">
@@ -171,12 +191,12 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({ onClose })
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
-            Connected Sheet Tabs ({centers.length + 4})
+            Connected Sheet Tabs ({centers.length + 10})
           </button>
         </div>
 
         {/* Modal Body */}
-        <div className="p-6 overflow-y-auto space-y-5 text-xs text-slate-700">
+        <div className="p-6 overflow-y-auto space-y-5 text-xs text-slate-700 dark:text-slate-300">
           {activeTab === 'STATUS' && (
             <div className="space-y-4">
               <div className={`p-4 rounded-2xl border space-y-2 ${isOnline ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-300'}`}>
@@ -255,7 +275,7 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({ onClose })
                   <span className="text-[10px] font-extrabold bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded-full">Tab: Master_Test_Catalog</span>
                 </div>
                 <p className="text-[11px] text-indigo-900 leading-relaxed">
-                  Push your complete 1,170 test rates into Google Sheets so you can view or modify pricing directly in your spreadsheet. Any changes made in the sheet can be pulled instantly back into the app.
+                  Push your complete {tests.length.toLocaleString()} test rates into Google Sheets so you can view or modify pricing directly in your spreadsheet. Any changes made in the sheet can be pulled instantly back into the app.
                 </p>
 
                 <div className="grid grid-cols-2 gap-2 pt-1">
@@ -266,7 +286,7 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({ onClose })
                     className="py-2 px-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs transition-all flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-60"
                   >
                     <UploadCloud className={`w-3.5 h-3.5 ${isSyncingCatalog ? 'animate-bounce' : ''}`} />
-                    <span>{isSyncingCatalog ? 'Pushing 1,170 Rates...' : 'Push Rates to Google Sheet'}</span>
+                    <span>{isSyncingCatalog ? `Pushing ${tests.length} Rates...` : 'Push Rates to Google Sheet'}</span>
                   </button>
 
                   <button
@@ -384,39 +404,57 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({ onClose })
 
                 <div className="p-3 bg-teal-50/80 border border-teal-200 rounded-2xl flex items-center justify-between">
                   <div>
-                    <span className="font-bold text-teal-950">Staff Attendance & Live Working Hours</span>
+                    <span className="font-bold text-teal-950">Patient Directory & Reports Master</span>
                     <p className="text-[11px] font-mono text-teal-700 mt-0.5">
-                      Tab: <strong>Staff_Attendance_Log</strong>
+                      Tabs: <strong>Patients_Master</strong> • <strong>Reports_Master</strong>
                     </p>
                   </div>
+                  <span className="font-black text-teal-900 bg-white px-3 py-1 rounded-xl border border-teal-200">
+                    {patients.length} Patients / {reports.length} Reports
+                  </span>
+                </div>
+
+                <div className="p-3 bg-sky-50/80 border border-sky-200 rounded-2xl flex items-center justify-between">
+                  <div>
+                    <span className="font-bold text-sky-950">Staff Directory & Attendance Logs</span>
+                    <p className="text-[11px] font-mono text-sky-700 mt-0.5">
+                      Tabs: <strong>Staff_Employees_Master</strong> • <strong>Staff_Attendance_Logs</strong>
+                    </p>
+                  </div>
+                  <span className="font-black text-sky-900 bg-white px-3 py-1 rounded-xl border border-sky-200">
+                    {staff.length} Staff
+                  </span>
                 </div>
 
                 <div className="p-3 bg-rose-50/80 border border-rose-200 rounded-2xl flex items-center justify-between">
                   <div>
-                    <span className="font-bold text-rose-950">Operating Expenses & Vouchers</span>
+                    <span className="font-bold text-rose-950">Operating Expenses & Appointments</span>
                     <p className="text-[11px] font-mono text-rose-700 mt-0.5">
-                      Tab: <strong>Expenses_All_Centers</strong>
+                      Tabs: <strong>Operating_Expenses</strong> • <strong>Appointments_Master</strong>
                     </p>
                   </div>
                   <span className="font-black text-rose-900 bg-white px-3 py-1 rounded-xl border border-rose-200">
-                    {allExpenses.length} Vouchers
+                    {allExpenses.length} Vouchers / {appointments.length} Appts
                   </span>
                 </div>
 
                 <div className="p-3 bg-emerald-50/80 border border-emerald-200 rounded-2xl flex items-center justify-between">
                   <div>
-                    <span className="font-bold text-emerald-950">Referring Doctors & Commission Ledger</span>
+                    <span className="font-bold text-emerald-950">Referring Doctors & Medical Roster</span>
                     <p className="text-[11px] font-mono text-emerald-700 mt-0.5">
-                      Tab: <strong>Referral_Partners</strong>
+                      Tabs: <strong>Referring_Doctors_Master</strong> • <strong>Doctor_Roster_Master</strong>
                     </p>
                   </div>
+                  <span className="font-black text-emerald-900 bg-white px-3 py-1 rounded-xl border border-emerald-200">
+                    {referrers.length} Partners / {doctorRoster.length} Roster
+                  </span>
                 </div>
 
                 <div className="p-3 bg-slate-100 border border-slate-200 rounded-2xl flex items-center justify-between">
                   <div>
                     <span className="font-bold text-slate-900">Activity Audit Trail Log</span>
                     <p className="text-[11px] font-mono text-slate-700 mt-0.5">
-                      Tab: <strong>Activity_Audit_Log</strong>
+                      Tab: <strong>Audit_Activity_Logs</strong>
                     </p>
                   </div>
                 </div>

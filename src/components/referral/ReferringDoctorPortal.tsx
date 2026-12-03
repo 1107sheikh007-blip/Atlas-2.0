@@ -21,22 +21,27 @@ import {
   UserPlus
 } from 'lucide-react';
 import { useDiagnostic } from '../../context/DiagnosticContext';
-import { ReferringDoctor, DiagnosticOrder } from '../../types';
+import { DiagnosticOrder, DiagnosticReport } from '../../types';
+import { normalizeDoctorLookupKey, getEffectiveCommissionRate, calculateOrderCommission } from '../../utils/entityMatching';
+import { formatPatientAgeDisplay } from '../../utils/dateUtils';
 import { ReportPrintView } from '../common/ReportPrintView';
 import { DateRangeFilter, DatePresetType, isDateInSelectedRange } from '../common/DateRangeFilter';
 
 export const ReferringDoctorPortal: React.FC = () => {
   const {
+    currentRole,
+    hasPermission,
     referrers,
     approvedReferrers,
     orders,
     selectedCenter,
     activeReferrerId,
     setActiveReferrerId,
-    getReportByOrderId,
+    getReportsByOrderId,
     addReferringDoctor
   } = useDiagnostic();
 
+  const canManagePartners = currentRole === 'SUPER_ADMIN' || hasPermission('canManageReferrals');
   const currentDocId = activeReferrerId || approvedReferrers[0]?.id || referrers[0]?.id;
   const currentDoctor = referrers.find(r => r.id === currentDocId) || referrers[0];
 
@@ -44,7 +49,7 @@ export const ReferringDoctorPortal: React.FC = () => {
   const [docDateRange, setDocDateRange] = useState<DatePresetType>('ALL');
   const [docStartDate, setDocStartDate] = useState<string>('');
   const [docEndDate, setDocEndDate] = useState<string>('');
-  const [viewingReportOrder, setViewingReportOrder] = useState<DiagnosticOrder | null>(null);
+  const [viewingReportItem, setViewingReportItem] = useState<{ report: DiagnosticReport; order: DiagnosticOrder } | null>(null);
 
   // Add Referring Partner Modal State
   const [isAddPartnerModalOpen, setIsAddPartnerModalOpen] = useState(false);
@@ -103,11 +108,13 @@ export const ReferringDoctorPortal: React.FC = () => {
     setDocNotes('');
   };
 
-  const referredOrders = orders.filter(o => 
-    !o.isDeleted && !o.deletionPendingApproval &&
-    (o.referringDoctorId === currentDoctor?.id || 
-    (o.referringDoctorName && currentDoctor && o.referringDoctorName.includes(currentDoctor.name.split(',')[0])))
-  );
+  const currentDoctorNormKey = normalizeDoctorLookupKey(currentDoctor?.name);
+  const referredOrders = orders.filter(o => {
+    if (o.isDeleted || o.deletionPendingApproval || !currentDoctor) return false;
+    if (o.referringDoctorId && o.referringDoctorId === currentDoctor.id) return true;
+    if (currentDoctorNormKey && normalizeDoctorLookupKey(o.referringDoctorName) === currentDoctorNormKey) return true;
+    return false;
+  });
 
   const filteredReferredOrders = referredOrders.filter(o => {
     const dateMatches =
@@ -155,37 +162,39 @@ export const ReferringDoctorPortal: React.FC = () => {
         </div>
 
         {/* Doctor Selector & Add Button */}
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Add Partner Button */}
-          <button
-            type="button"
-            onClick={() => setIsAddPartnerModalOpen(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-2xl text-xs shadow-sm cursor-pointer transition-all shrink-0"
-          >
-            <UserPlus className="w-4 h-4" />
-            <span>+ Add Partner Doctor</span>
-          </button>
-
-          {/* Switch Logged-in Referring Doctor */}
-          <div className="flex items-center gap-2 bg-slate-50 px-3 py-2 rounded-2xl border border-slate-200 text-xs">
-            <span className="text-slate-500 font-bold">Doctor Profile:</span>
-            <select
-              value={currentDoctor?.id || ''}
-              onChange={e => setActiveReferrerId(e.target.value)}
-              className="bg-transparent text-slate-900 font-bold focus:outline-none cursor-pointer max-w-[200px] truncate"
+        {canManagePartners && (
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* Add Partner Button */}
+            <button
+              type="button"
+              onClick={() => setIsAddPartnerModalOpen(true)}
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-2xl text-xs shadow-sm cursor-pointer transition-all shrink-0"
             >
-              {referrers.length === 0 ? (
-                <option value="">No referring doctors registered</option>
-              ) : (
-                referrers.map(doc => (
-                  <option key={doc.id} value={doc.id}>
-                    {doc.name} [{doc.status}]
-                  </option>
-                ))
-              )}
-            </select>
+              <UserPlus className="w-4 h-4" />
+              <span>+ Add Partner Doctor</span>
+            </button>
+
+            {/* Switch Logged-in Referring Doctor */}
+            <div className="flex items-center gap-2 bg-slate-50 px-3 py-2 rounded-2xl border border-slate-200 text-xs">
+              <span className="text-slate-500 font-bold">Doctor Profile:</span>
+              <select
+                value={currentDoctor?.id || ''}
+                onChange={e => setActiveReferrerId(e.target.value)}
+                className="bg-transparent text-slate-900 font-bold focus:outline-none cursor-pointer max-w-[200px] truncate"
+              >
+                {referrers.length === 0 ? (
+                  <option value="">No referring doctors registered</option>
+                ) : (
+                  referrers.map(doc => (
+                    <option key={doc.id} value={doc.id}>
+                      {doc.name} [{doc.status}]
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Doctor Overview Cards & Tables */}
@@ -322,15 +331,16 @@ export const ReferringDoctorPortal: React.FC = () => {
                 </tr>
               ) : (
                 filteredReferredOrders.map(ord => {
-                  const rep = getReportByOrderId(ord.id);
-                  const isReady = rep?.status === 'AUTHORIZED' || ord.status === 'VERIFIED' || ord.status === 'DISPATCHED';
-                  const docCommShare = Math.round((ord.totalAmount * ((currentDoctor?.commissionPct || 15) / 100)) * 100) / 100;
+                  const authorizedReports = getReportsByOrderId(ord.id).filter(r => r.status === 'AUTHORIZED');
+                  const isReady = authorizedReports.length > 0;
+                  const effectivePct = getEffectiveCommissionRate(currentDoctor?.commissionPct, 0);
+                  const docCommShare = currentDoctor?.status === 'APPROVED' ? calculateOrderCommission(ord, effectivePct) : 0;
 
                   return (
                     <tr key={ord.id} className="hover:bg-slate-50">
                       <td className="p-3.5">
                         <span className="font-bold text-slate-900 block">{ord.patient.name}</span>
-                        <span className="text-slate-500 text-[11px]">{ord.patient.gender[0]}/{ord.patient.age}y • UHID: {ord.patientId}</span>
+                        <span className="text-slate-500 text-[11px]">{ord.patient.gender[0]}/{formatPatientAgeDisplay(ord.patient.age, ord.patient.ageMonths, ord.patient.ageDays)} • UHID: {ord.patientId}</span>
                       </td>
 
                       <td className="p-3.5">
@@ -344,11 +354,11 @@ export const ReferringDoctorPortal: React.FC = () => {
                       </td>
 
                       <td className="p-3.5 font-bold text-slate-900">
-                        ₹{ord.totalAmount}
+                        ₹{Math.max(0, (Number(ord.totalAmount) || 0) - (Number(ord.refundAmount) || 0))}
                       </td>
 
                       <td className="p-3.5 font-bold text-emerald-700">
-                        ₹{docCommShare} ({currentDoctor?.commissionPct || 15}%)
+                        ₹{docCommShare} ({effectivePct}%)
                       </td>
 
                       <td className="p-3.5">
@@ -366,15 +376,23 @@ export const ReferringDoctorPortal: React.FC = () => {
 
                       <td className="p-3.5 text-right">
                         {isReady ? (
-                          <button
-                            onClick={() => setViewingReportOrder(ord)}
-                            className="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white font-bold rounded-xl text-xs inline-flex items-center gap-1 shadow-xs transition-all"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            View Report
-                          </button>
+                          <div className="flex flex-wrap items-center justify-end gap-1">
+                            {authorizedReports.map(rep => (
+                              <button
+                                key={rep.id}
+                                type="button"
+                                onClick={() => setViewingReportItem({ report: rep, order: ord })}
+                                className="px-2.5 py-1.5 bg-sky-600 hover:bg-sky-500 text-white font-bold rounded-xl text-[11px] inline-flex items-center gap-1 shadow-xs transition-all cursor-pointer"
+                              >
+                                <Eye className="w-3 h-3" />
+                                {authorizedReports.length > 1 ? rep.testName.slice(0, 18) : 'View Report'}
+                              </button>
+                            ))}
+                          </div>
                         ) : (
-                          <span className="text-slate-400 text-xs italic">Processing</span>
+                          <span className="text-slate-400 text-xs italic">
+                            {ord.status === 'VERIFIED' || ord.status === 'DISPATCHED' ? 'Awaiting Sync' : 'Processing'}
+                          </span>
                         )}
                       </td>
                     </tr>
@@ -607,30 +625,13 @@ export const ReferringDoctorPortal: React.FC = () => {
         </div>
       )}
 
-      {/* Report Modal */}
-      {viewingReportOrder && (
+      {/* Report Modal (Only Authorized Real Reports — Zero Placeholder Synthesis) */}
+      {viewingReportItem && (
         <ReportPrintView
-          report={getReportByOrderId(viewingReportOrder.id) || {
-            id: `REP-${viewingReportOrder.id.slice(-4)}`,
-            orderId: viewingReportOrder.id,
-            testId: viewingReportOrder.tests[0].id,
-            testName: viewingReportOrder.tests.map(t => t.name).join(', '),
-            patientId: viewingReportOrder.patientId,
-            patientName: viewingReportOrder.patient.name,
-            patientAge: viewingReportOrder.patient.age,
-            patientGender: viewingReportOrder.patient.gender,
-            category: viewingReportOrder.tests[0].category,
-            findingsHtml: '<p>Patient findings authorized and verified by consultant radiologist.</p>',
-            impression: 'Investigation reported within normal physiological parameters.',
-            doctorName: 'Dr. Rekha Khanna',
-            doctorSpecialty: 'MBBS MD Radiodiagnosis',
-            doctorRegistrationNo: 'MP 13663',
-            status: 'AUTHORIZED',
-            attachments: []
-          }}
-          order={viewingReportOrder}
+          report={viewingReportItem.report}
+          order={viewingReportItem.order}
           center={selectedCenter}
-          onClose={() => setViewingReportOrder(null)}
+          onClose={() => setViewingReportItem(null)}
         />
       )}
     </div>

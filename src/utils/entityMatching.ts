@@ -12,6 +12,49 @@ export const normalizeEntityKey = (val?: string | null): string => {
     .replace(/[^a-z0-9]/g, '');
 };
 
+/**
+ * Canonical doctor/partner matching key stripping honorifics (Dr./Mr./Mrs./Ms./Prof./Pt.),
+ * mapping common phonetic equivalents ('sh' -> 's') and unifying punctuation/aliases.
+ */
+export const normalizeDoctorLookupKey = (val?: string | null): string => {
+  const s = String(val || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^(dr\.?|mr\.?|mrs\.?|ms\.?|miss\.?|prof\.?|pt\.?)\s+/i, '')
+    .replace(/[^a-z0-9]/g, '')
+    .replace(/sh/g, 's');
+  if (s === 'galaxyhospitalkajrana' || s === 'galaxyhospital') return 'galaxyhospitalkajrana';
+  if (s.includes('deepak') && (s.includes('geeta') || s.includes('gita'))) return 'deepakgitabawan';
+  if (s.includes('irfan') && (s.includes('tyro') || s.includes('cear') || s.includes('care'))) return 'irfanthyrocare';
+  if (s.includes('loyal') && s.includes('multi')) return 'loyalmultispeciality';
+  if (s.includes('femida') || s.includes('fehmida')) return 'femidaaasa';
+  if (s === 'directwalkin' || s === 'direct' || s === 'walkin') return 'directwalkin';
+  return s;
+};
+
+/**
+ * Resolves explicit commission percentage while preserving explicit 0% (never promoting 0% -> 15% or 30%).
+ */
+export const getEffectiveCommissionRate = (pct?: number | null, fallback = 0): number => {
+  if (typeof pct === 'number' && !Number.isNaN(pct) && Number.isFinite(pct)) {
+    return Math.max(0, Math.min(100, pct));
+  }
+  return fallback;
+};
+
+/**
+ * Single authoritative commission calculator for an order, deducting refunds and excluding deleted/full-refund bills.
+ */
+export const calculateOrderCommission = (order: DiagnosticOrder, ratePct: number): number => {
+  if (!order || order.isDeleted || order.deletionPendingApproval || order.refundStatus === 'FULL_REFUND') {
+    return 0;
+  }
+  const safeRate = getEffectiveCommissionRate(ratePct, 0);
+  if (safeRate <= 0) return 0;
+  const netRevenueAfterRefund = Math.max(0, (Number(order.totalAmount) || 0) - (Number(order.refundAmount) || 0));
+  return Math.round(netRevenueAfterRefund * (safeRate / 100));
+};
+
 export const isDirectOrSelfEntity = (val?: string | null): boolean => {
   const key = normalizeEntityKey(val);
   if (!key) return true;
@@ -100,6 +143,9 @@ export const buildConsolidatedBeneficiaries = (
     if (existing) {
       existing.linkedReferrers.push(r);
       if (r.status === 'APPROVED') existing.status = 'APPROVED';
+      if (typeof r.commissionPct === 'number' && r.commissionPct > (existing.commissionPct || 0)) {
+        existing.commissionPct = r.commissionPct;
+      }
       if (!existing.organizationName && r.organizationName) {
         existing.organizationName = r.organizationName;
       }
@@ -119,7 +165,7 @@ export const buildConsolidatedBeneficiaries = (
       registrationNo: r.registrationNo,
       affiliationType: r.affiliationType || 'SELF',
       status: r.status || 'APPROVED',
-      commissionPct: typeof r.commissionPct === 'number' ? r.commissionPct : 30,
+      commissionPct: getEffectiveCommissionRate(r.commissionPct, 0),
       payoutPaid: r.payoutPaid || 0,
       totalReferralsCount: r.totalReferralsCount || 0,
       totalRevenueGenerated: r.totalRevenueGenerated || 0,
@@ -141,8 +187,8 @@ export const buildConsolidatedBeneficiaries = (
     );
     const anyApproved = matchingOrgDocs.some(x => x.status === 'APPROVED');
     const maxPct = matchingOrgDocs.reduce(
-      (max, x) => Math.max(max, typeof x.commissionPct === 'number' ? x.commissionPct : 30),
-      30
+      (max, x) => Math.max(max, getEffectiveCommissionRate(x.commissionPct, 0)),
+      0
     );
 
     byKey.set(orgKey, {
@@ -176,7 +222,7 @@ export const buildConsolidatedBeneficiaries = (
       specialty: 'Recorded in Order History',
       affiliationType: isDrPrefixed(benName) ? 'SELF' : 'ORGANIZATION',
       status: 'APPROVED',
-      commissionPct: 30,
+      commissionPct: 0,
       payoutPaid: 0,
       isSyntheticOrg: true,
       linkedReferrers: []

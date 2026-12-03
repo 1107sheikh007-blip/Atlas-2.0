@@ -27,16 +27,20 @@ import {
   Loader2
 } from 'lucide-react';
 import { useDiagnostic } from '../../context/DiagnosticContext';
-import { Patient, DiagnosticOrder } from '../../types';
-import { formatSafeDate } from '../../utils/dateUtils';
+import { Patient, DiagnosticOrder, DiagnosticReport } from '../../types';
+import { formatSafeDate, formatPatientAgeDisplay } from '../../utils/dateUtils';
 import { PatientDetailsModal } from './PatientDetailsModal';
 import { EditPatientModal } from './EditPatientModal';
+import { ReportPrintView } from '../common/ReportPrintView';
+import { downloadOrderReportPdf } from '../../utils/reportPdfGenerator';
 
 export const PatientPortal: React.FC = () => {
   const {
     currentUser,
     currentRole,
     setCurrentRole,
+    logout,
+    activePatientUHID,
     patients,
     allOrders,
     appointments,
@@ -46,13 +50,14 @@ export const PatientPortal: React.FC = () => {
     updatePatient,
     deletePatient,
     deletedPatientIds,
-    getReportByOrderId
+    getReportsByOrderId
   } = useDiagnostic();
 
   // Role Checks
+  const isPatientSelfService = currentRole === 'PATIENT' || currentUser?.role === 'PATIENT';
   const isSuperAdmin = currentUser?.role === 'SUPER_ADMIN';
   const isManager = currentUser?.role === 'CENTER_MANAGER';
-  const canAccess = isSuperAdmin || isManager;
+  const canAccess = !isPatientSelfService && (isSuperAdmin || isManager);
   const canEdit = isSuperAdmin; // ONLY Super Admin has access to edit!
 
   // Center filter for Super Admin (Manager is strictly locked to their center)
@@ -71,6 +76,8 @@ export const PatientPortal: React.FC = () => {
   const [patientToDelete, setPatientToDelete] = useState<Patient | null>(null);
   const [isDeletingPatient, setIsDeletingPatient] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [selfServiceViewReport, setSelfServiceViewReport] = useState<{ report: DiagnosticReport; order: DiagnosticOrder } | null>(null);
+  const [downloadingSelfReportId, setDownloadingSelfReportId] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -230,14 +237,16 @@ export const PatientPortal: React.FC = () => {
           });
         }
 
-        // Also check reporting doctor
-        const rep = getReportByOrderId(o.id);
-        if (rep?.doctorName && !entry.doctors.some(d => d.name.toLowerCase() === rep.doctorName.toLowerCase())) {
-          entry.doctors.push({
-            name: rep.doctorName,
-            specialty: rep.doctorSpecialty || 'Consultant Specialist'
-          });
-        }
+        // Also check reporting doctors across all tests on order
+        const reps = getReportsByOrderId(o.id);
+        reps.forEach(rep => {
+          if (rep?.doctorName && !entry.doctors.some(d => d.name.toLowerCase() === rep.doctorName.toLowerCase())) {
+            entry.doctors.push({
+              name: rep.doctorName,
+              specialty: rep.doctorSpecialty || 'Consultant Specialist'
+            });
+          }
+        });
       }
     });
 
@@ -259,7 +268,7 @@ export const PatientPortal: React.FC = () => {
     });
 
     return meta;
-  }, [masterPatientsList, allOrders, appointments, referrers, getReportByOrderId]);
+  }, [masterPatientsList, allOrders, appointments, referrers, getReportsByOrderId]);
 
   // 3. Center Access Filtering
   // - MANAGER: Scoped strictly to their particular center!
@@ -344,7 +353,181 @@ export const PatientPortal: React.FC = () => {
     }
   };
 
-  // SECURITY GUARD: If neither Super Admin nor Manager, block access!
+  // Dedicated Patient Self-Service Report Download Portal (Strictly Scoped to Authenticated Patient UHID / Verified Bill)
+  if (isPatientSelfService) {
+    const cleanTarget = String(activePatientUHID || '').trim().toLowerCase();
+    const myOrders = (allOrders || []).filter(o => {
+      if (o.isDeleted || o.deletionPendingApproval || !cleanTarget) return false;
+      const pid = String(o.patientId || o.patient?.id || '').trim().toLowerCase();
+      const inv = String(o.invoiceNumber || '').trim().toLowerCase();
+      const bar = String(o.barcode || '').trim().toLowerCase();
+      return pid === cleanTarget || inv === cleanTarget || bar === cleanTarget;
+    });
+
+    const handleDownloadSelfPdf = async (rep: DiagnosticReport, ord: DiagnosticOrder) => {
+      setDownloadingSelfReportId(rep.id);
+      try {
+        const ordCenter = centers.find(c => c.id === ord.centerId) || selectedCenter;
+        await downloadOrderReportPdf({
+          order: ord,
+          report: rep,
+          center: ordCenter,
+          includeLetterhead: true,
+        });
+        showToast(`Downloaded official PDF report for ${rep.testName}`);
+      } catch {
+        showToast('Failed to generate PDF report. Please retry.');
+      } finally {
+        setDownloadingSelfReportId(null);
+      }
+    };
+
+    return (
+      <div className="max-w-4xl mx-auto space-y-6 pb-12 animate-fade-in">
+        {toastMessage && (
+          <div className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-3 border border-slate-800 text-xs font-bold">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+            <span>{toastMessage}</span>
+          </div>
+        )}
+
+        <div className="bg-gradient-to-r from-sky-900 via-slate-900 to-indigo-950 rounded-3xl p-6 text-white shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 text-sky-200 text-[11px] font-bold">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+              Patient Verified Report Portal
+            </span>
+            <h2 className="text-xl font-black tracking-tight">
+              {currentUser?.name || myOrders[0]?.patient?.name || 'Patient Reports'}
+            </h2>
+            <p className="text-xs text-slate-300">
+              UHID / Bill Reference: <strong className="font-mono text-sky-300">{activePatientUHID || 'Not specified'}</strong>
+            </p>
+          </div>
+          {currentUser?.role !== 'PATIENT' ? (
+            <button
+              type="button"
+              onClick={() => setCurrentRole(currentUser?.role || 'SUPER_ADMIN')}
+              className="px-4 py-2 bg-white/15 hover:bg-white/25 text-white text-xs font-bold rounded-xl cursor-pointer transition-colors"
+            >
+              Exit Patient Preview
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={logout}
+              className="px-4 py-2 bg-white/15 hover:bg-white/25 text-white text-xs font-bold rounded-xl cursor-pointer transition-colors"
+            >
+              Exit Report Viewer
+            </button>
+          )}
+        </div>
+
+        {myOrders.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-3xl p-8 text-center space-y-2 shadow-xs">
+            <AlertCircle className="w-8 h-8 text-amber-500 mx-auto" />
+            <h3 className="text-sm font-bold text-slate-900">No Matching Diagnostic Orders Found</h3>
+            <p className="text-xs text-slate-500 max-w-md mx-auto">
+              Verify your UHID / Bill number and registered 10-digit mobile number or contact reception desk for assistance.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {myOrders.map(ord => {
+              const ordReports = getReportsByOrderId(ord.id).filter(r => r.status === 'AUTHORIZED');
+              return (
+                <div key={ord.id} className="bg-white border border-slate-200 rounded-3xl p-5 shadow-xs space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-black text-sky-700 bg-sky-50 px-2.5 py-0.5 rounded-lg border border-sky-200">
+                          {ord.invoiceNumber}
+                        </span>
+                        <span className="text-xs font-bold text-slate-900">
+                          {ord.patient?.name}
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          ({formatPatientAgeDisplay(ord.patient?.age, ord.patient?.ageMonths, ord.patient?.ageDays)} / {ord.patient?.gender})
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        Booked: {formatSafeDate(ord.createdAt)} • Referring: {ord.referringDoctorName || 'Direct Walk-in'}
+                      </p>
+                    </div>
+                    <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${
+                      ordReports.length > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                    }`}>
+                      {ordReports.length > 0 ? `${ordReports.length} Authorized Report(s)` : 'In Clinical Processing'}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {(ord.tests || []).map(test => {
+                      const matchedRep =
+                        ordReports.find(r => r.testId === test.id) ||
+                        (ord.tests.length === 1 ? ordReports[0] : undefined);
+                      return (
+                        <div
+                          key={test.id}
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-200"
+                        >
+                          <div>
+                            <p className="text-xs font-bold text-slate-900">{test.name}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {matchedRep
+                                ? `Signed by ${matchedRep.doctorName} • Verified ${formatSafeDate(matchedRep.authorizedAt || ord.createdAt)}`
+                                : 'Results under laboratory / radiology verification'}
+                            </p>
+                          </div>
+                          {matchedRep ? (
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setSelfServiceViewReport({ report: matchedRep, order: ord })}
+                                className="px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-xs font-bold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Eye className="w-3.5 h-3.5 text-sky-600" />
+                                View
+                              </button>
+                              <button
+                                type="button"
+                                disabled={downloadingSelfReportId === matchedRep.id}
+                                onClick={() => handleDownloadSelfPdf(matchedRep, ord)}
+                                className="px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                {downloadingSelfReportId === matchedRep.id ? 'Generating...' : 'Download PDF'}
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700">
+                              <Clock className="w-3.5 h-3.5" />
+                              Pending Authorization
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {selfServiceViewReport && (
+          <ReportPrintView
+            report={selfServiceViewReport.report}
+            order={selfServiceViewReport.order}
+            center={centers.find(c => c.id === selfServiceViewReport.order.centerId) || selectedCenter}
+            onClose={() => setSelfServiceViewReport(null)}
+          />
+        )}
+      </div>
+    );
+  }
+
+  // SECURITY GUARD: If neither Super Admin nor Manager, block master directory access!
   if (!canAccess) {
     return (
       <div className="max-w-lg mx-auto my-16 p-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl text-center space-y-4 shadow-xl animate-fade-in">

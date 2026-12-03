@@ -25,9 +25,43 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { escapeHtml } from '../../utils/htmlSanitizer';
 
-// Configure pdfjs worker
-pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version || '4.10.38'}/pdf.worker.min.mjs`;
+// Use bundled local pdfjs worker (works reliably offline and under strict CSP)
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+function evaluateReferenceFlag(rawValue: string, refStr: string): 'NORMAL' | 'HIGH' | 'LOW' {
+  const numVal = parseFloat(String(rawValue || '').replace(/,/g, '').trim());
+  if (isNaN(numVal) || !refStr) return 'NORMAL';
+  const cleanRef = String(refStr).trim();
+
+  // Check explicit range "min - max" or "min–max"
+  const rangeMatch = cleanRef.match(/(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)/);
+  if (rangeMatch) {
+    const min = parseFloat(rangeMatch[1]);
+    const max = parseFloat(rangeMatch[2]);
+    if (!isNaN(min) && numVal < min) return 'LOW';
+    if (!isNaN(max) && numVal > max) return 'HIGH';
+    return 'NORMAL';
+  }
+
+  // Check "< max" or "<= max" or "up to max"
+  const upperMatch = cleanRef.match(/(?:<=?|up\s*to)\s*(\d+(?:\.\d+)?)/i);
+  if (upperMatch) {
+    const max = parseFloat(upperMatch[1]);
+    if (!isNaN(max) && numVal > max) return 'HIGH';
+    return 'NORMAL';
+  }
+
+  // Check "> min" or ">= min"
+  const lowerMatch = cleanRef.match(/(?:>=?)\s*(\d+(?:\.\d+)?)/i);
+  if (lowerMatch) {
+    const min = parseFloat(lowerMatch[1]);
+    if (!isNaN(min) && numVal < min) return 'LOW';
+  }
+  return 'NORMAL';
+}
 
 export interface TranscribedTestParameter {
   id: string;
@@ -130,21 +164,25 @@ export const PdfCropTranscribeModal: React.FC<PdfCropTranscribeModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
 
-  // Initial load: parse sample data so user sees working demo immediately
-  useEffect(() => {
-    parseTextToParameters(SAMPLE_LAB_REPORT_TEXT, 18, 15);
-  }, []);
+  // Start clean so real patient charts never accidentally ingest sample data
+  const [hasLoadedSampleDemo, setHasLoadedSampleDemo] = useState(false);
 
   // Parse text into structured medical parameters and flags
   const parseTextToParameters = (text: string, topCutPct: number, bottomCutPct: number) => {
     const allLines = text.split('\n').map(l => l.trim()).filter(l => l.length > 0);
-    if (allLines.length === 0) return;
+    if (allLines.length === 0) {
+      setRawExtractedText('');
+      setTranscribedParameters([]);
+      setCustomImpression('');
+      return;
+    }
 
-    // Filter out header and footer lines based on crop percentage
     const totalLines = allLines.length;
     const startIndex = Math.floor((topCutPct / 100) * totalLines);
     const endIndex = Math.floor(((100 - bottomCutPct) / 100) * totalLines);
-    const croppedLines = allLines.slice(startIndex, Math.max(startIndex + 1, endIndex));
+    const croppedLines = topCutPct === 0 && bottomCutPct === 0
+      ? allLines
+      : allLines.slice(startIndex, Math.max(startIndex + 1, endIndex));
 
     setRawExtractedText(croppedLines.join('\n'));
 
@@ -152,22 +190,18 @@ export const PdfCropTranscribeModal: React.FC<PdfCropTranscribeModalProps> = ({
     const knownUnits = ['g/dL', 'cells/cumm', '/cumm', 'mil/cumm', '%', 'fL', 'pg', 'mg/dL', 'U/L', 'mmol/L', 'IU/mL', 'ng/mL', 'mcg/dL', 'uIU/mL'];
 
     croppedLines.forEach((line, idx) => {
-      // Skip obvious section headers or divider lines
       if (line.startsWith('---') || line.startsWith('===') || line.startsWith('***')) return;
       if (line.toLowerCase().includes('investigation name') || line.toLowerCase().includes('observed value')) return;
       if (line.toLowerCase().includes('end of report') || line.toLowerCase().includes('checked by')) return;
 
-      // Extract parameter by regex pattern: ParameterName [Value] [Unit] [ReferenceRange]
-      // Split by multiple spaces or tabs
       const tokens = line.split(/\s{2,}|\t/).map(t => t.trim()).filter(t => t.length > 0);
 
       if (tokens.length >= 2) {
         const paramName = tokens[0];
         let paramValue = tokens[1] || '';
         let paramUnit = tokens[2] || '';
-        let paramRef = tokens[3] || '';
+        const paramRef = tokens[3] || '';
 
-        // If unit wasn't split separately, try to extract unit from value
         for (const unit of knownUnits) {
           if (paramValue.includes(unit)) {
             paramValue = paramValue.replace(unit, '').trim();
@@ -176,26 +210,20 @@ export const PdfCropTranscribeModal: React.FC<PdfCropTranscribeModalProps> = ({
           }
         }
 
-        // Determine abnormal flag
-        let flag: 'NORMAL' | 'HIGH' | 'LOW' = 'NORMAL';
-        const numVal = parseFloat(paramValue.replace(/,/g, ''));
-        if (!isNaN(numVal) && paramRef.includes('-')) {
-          const [minStr, maxStr] = paramRef.split('-').map(s => parseFloat(s.replace(/,/g, '').trim()));
-          if (!isNaN(minStr) && numVal < minStr) flag = 'LOW';
-          else if (!isNaN(maxStr) && numVal > maxStr) flag = 'HIGH';
-        }
+        const flag = evaluateReferenceFlag(paramValue, paramRef);
 
         parsedParams.push({
           id: `param-${idx}-${Date.now().toString().slice(-4)}`,
           name: paramName,
           value: paramValue,
-          unit: paramUnit || (paramName.toLowerCase().includes('count') ? '/cumm' : 'g/dL'),
+          unit: paramUnit || (paramName.toLowerCase().includes('count') ? '/cumm' : ''),
           referenceRange: paramRef || 'Normal Limits',
           flag
         });
       } else if (line.includes(':')) {
-        // Handle "Name: Value Unit (Ref)" format
-        const [left, right] = line.split(':');
+        const colonIdx = line.indexOf(':');
+        const left = line.slice(0, colonIdx);
+        const right = line.slice(colonIdx + 1);
         const paramName = left.trim();
         const restTokens = right.trim().split(/\s+/);
         const paramValue = restTokens[0] || '';
@@ -208,24 +236,23 @@ export const PdfCropTranscribeModal: React.FC<PdfCropTranscribeModalProps> = ({
           value: paramValue,
           unit: paramUnit,
           referenceRange: paramRef,
-          flag: 'NORMAL'
+          flag: evaluateReferenceFlag(paramValue, paramRef)
         });
       }
     });
 
     setTranscribedParameters(parsedParams);
 
-    // Auto generate clinical impression
     const abnormalList = parsedParams.filter(p => p.flag !== 'NORMAL');
     if (abnormalList.length > 0) {
       const summary = abnormalList.map(p => `${p.name} is ${p.flag} (${p.value} ${p.unit})`).join(', ');
       setCustomImpression(`Observed variations: ${summary}. Clinical correlation suggested.`);
-    } else {
+    } else if (parsedParams.length > 0) {
       setCustomImpression('All extracted investigation parameters are within biological reference intervals.');
     }
   };
 
-  // Render PDF page to Canvas
+  // Render PDF page to Canvas and crop text items by actual geometric bounding coordinates
   const renderPdfPage = useCallback(async (pdf: any, pageNum: number) => {
     if (!pdf || !canvasRef.current) return;
     setIsRendering(true);
@@ -233,6 +260,7 @@ export const PdfCropTranscribeModal: React.FC<PdfCropTranscribeModalProps> = ({
 
     try {
       const page = await pdf.getPage(pageNum);
+      const baseViewport = page.getViewport({ scale: 1.0 });
       const viewport = page.getViewport({ scale: 1.5 });
       const canvas = canvasRef.current;
       const context = canvas.getContext('2d');
@@ -241,39 +269,42 @@ export const PdfCropTranscribeModal: React.FC<PdfCropTranscribeModalProps> = ({
       canvas.height = viewport.height;
       canvas.width = viewport.width;
 
-      const renderContext = {
-        canvasContext: context,
-        viewport: viewport
-      };
+      await page.render({ canvasContext: context, viewport }).promise;
 
-      await page.render(renderContext).promise;
-
-      // Extract text content items with coordinates
       const textContent = await page.getTextContent();
-      let extractedLines: Array<{ y: number; text: string }> = [];
+      const pageHeightPts = Math.max(1, baseViewport.height);
+      const pageWidthPts = Math.max(1, baseViewport.width);
 
-      // Group text items by Y coordinate (same line)
-      const lineMap: Record<number, string[]> = {};
+      // Group text items inside cropped X/Y bounding box by Y coordinate
+      const lineMap: Record<number, Array<{ x: number; str: string }>> = {};
       textContent.items.forEach((item: any) => {
-        if (!item.str) return;
-        // Transform contains [scaleX, skewY, skewX, scaleY, transX, transY]
-        const yPos = Math.round(item.transform[5] / 8) * 8; // Snap to 8px grid
+        if (!item.str || !Array.isArray(item.transform)) return;
+        const itemX = Number(item.transform[4]) || 0;
+        const itemY = Number(item.transform[5]) || 0;
+        const topPctFromPageTop = ((pageHeightPts - itemY) / pageHeightPts) * 100;
+        const leftPctFromPageLeft = (itemX / pageWidthPts) * 100;
+
+        if (topPctFromPageTop < cropTop || topPctFromPageTop > (100 - cropBottom)) return;
+        if (leftPctFromPageLeft < cropLeft || leftPctFromPageLeft > (100 - cropRight)) return;
+
+        const yPos = Math.round(itemY / 6) * 6;
         if (!lineMap[yPos]) lineMap[yPos] = [];
-        lineMap[yPos].push(item.str);
+        lineMap[yPos].push({ x: itemX, str: item.str });
       });
 
-      // Sort by Y coordinate descending (PDF coordinate system starts from bottom)
       const sortedY = Object.keys(lineMap).map(Number).sort((a, b) => b - a);
-      const fullText = sortedY.map(y => lineMap[y].join('  ')).join('\n');
+      const fullText = sortedY
+        .map(y => lineMap[y].sort((a, b) => a.x - b.x).map(t => t.str).join('  '))
+        .join('\n');
 
-      parseTextToParameters(fullText, cropTop, cropBottom);
+      parseTextToParameters(fullText, 0, 0);
       setIsRendering(false);
     } catch (err: any) {
       console.error('Failed to render PDF page:', err);
-      setRenderError('Could not render PDF page. Please ensure it is a valid PDF document.');
+      setRenderError('Could not render PDF page. Please ensure it is a valid text-searchable PDF.');
       setIsRendering(false);
     }
-  }, [cropTop, cropBottom]);
+  }, [cropTop, cropBottom, cropLeft, cropRight]);
 
   // Handle file upload
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -302,8 +333,12 @@ export const PdfCropTranscribeModal: React.FC<PdfCropTranscribeModalProps> = ({
         setIsRendering(false);
       }
     } else {
-      // Image file
+      // Image file: render visual reference preview cleanly without fabricating sample patient rows
       setFileType('IMAGE');
+      setHasLoadedSampleDemo(false);
+      setTranscribedParameters([]);
+      setRawExtractedText('Scanned image loaded. Add or transcribe parameters manually in the table below (image OCR requires manual value confirmation).');
+      setCustomImpression('');
       const reader = new FileReader();
       reader.onload = () => {
         const img = new Image();
@@ -321,9 +356,6 @@ export const PdfCropTranscribeModal: React.FC<PdfCropTranscribeModalProps> = ({
         img.src = reader.result as string;
       };
       reader.readAsDataURL(uploadedFile);
-
-      // Parse sample parameters for image
-      parseTextToParameters(SAMPLE_LAB_REPORT_TEXT, cropTop, cropBottom);
     }
   };
 
@@ -333,17 +365,24 @@ export const PdfCropTranscribeModal: React.FC<PdfCropTranscribeModalProps> = ({
     setTimeout(() => {
       if (pdfDoc && fileType === 'PDF') {
         renderPdfPage(pdfDoc, currentPage);
-      } else {
+      } else if (hasLoadedSampleDemo) {
         parseTextToParameters(SAMPLE_LAB_REPORT_TEXT, cropTop, cropBottom);
       }
       setIsTranscribing(false);
     }, 300);
   };
 
-  // Update a transcribed parameter row in table
+  // Update a transcribed parameter row in table and recalculate abnormal flag live
   const handleUpdateParam = (id: string, field: keyof TranscribedTestParameter, val: string) => {
     setTranscribedParameters(prev =>
-      prev.map(p => (p.id === id ? { ...p, [field]: val } : p))
+      prev.map(p => {
+        if (p.id !== id) return p;
+        const nextRow = { ...p, [field]: val };
+        if (field === 'value' || field === 'referenceRange') {
+          nextRow.flag = evaluateReferenceFlag(nextRow.value, nextRow.referenceRange);
+        }
+        return nextRow;
+      })
     );
   };
 
@@ -374,14 +413,14 @@ export const PdfCropTranscribeModal: React.FC<PdfCropTranscribeModalProps> = ({
 
       return `
         <tr>
-          <td style="padding: 6px 10px; border: 1px solid #cbd5e1; font-weight: 600; color: #1e293b;">${p.name}</td>
-          <td style="padding: 6px 10px; border: 1px solid #cbd5e1; font-weight: bold; color: ${isAbnormal ? flagColor : '#0f172a'};">${p.value} ${p.unit}</td>
+          <td style="padding: 6px 10px; border: 1px solid #cbd5e1; font-weight: 600; color: #1e293b;">${escapeHtml(p.name)}</td>
+          <td style="padding: 6px 10px; border: 1px solid #cbd5e1; font-weight: bold; color: ${isAbnormal ? flagColor : '#0f172a'};">${escapeHtml(p.value)} ${escapeHtml(p.unit)}</td>
           <td style="padding: 6px 10px; border: 1px solid #cbd5e1; text-align: center;">
-            <span style="background-color: ${flagBg}; color: ${flagColor}; padding: 2px 8px; border-radius: 4px; font-weight: 700; font-size: 11px;">
-              ${p.flag}
+            <span data-clinical-flag="${escapeHtml(p.flag)}" style="background-color: ${flagBg}; color: ${flagColor}; padding: 2px 8px; border-radius: 4px; font-weight: 700; font-size: 11px;">
+              ${escapeHtml(p.flag)}
             </span>
           </td>
-          <td style="padding: 6px 10px; border: 1px solid #cbd5e1; color: #475569; font-size: 11px;">${p.referenceRange}</td>
+          <td style="padding: 6px 10px; border: 1px solid #cbd5e1; color: #475569; font-size: 11px;">${escapeHtml(p.referenceRange)}</td>
         </tr>
       `;
     }).join('');
@@ -389,7 +428,7 @@ export const PdfCropTranscribeModal: React.FC<PdfCropTranscribeModalProps> = ({
     return `
       <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; margin-bottom: 16px;">
         <h4 style="color: #0369a1; margin-top: 0; font-size: 13px; font-weight: 800; text-transform: uppercase;">
-          External Lab Investigation Ingestion (${fileName || 'Partner Lab Report'})
+          External Lab Investigation Ingestion (${escapeHtml(fileName || 'Partner Lab Report')})
         </h4>
         <p style="font-size: 11px; color: #64748b; margin-bottom: 10px;">
           Transcribed on: ${new Date().toLocaleString()} • Crop Area: Top -${cropTop}%, Bottom -${cropBottom}% (Header & Footer Excluded)
@@ -500,9 +539,16 @@ export const PdfCropTranscribeModal: React.FC<PdfCropTranscribeModalProps> = ({
             )}
 
             {!file && (
-              <span className="px-2.5 py-1 bg-amber-50 text-amber-900 border border-amber-200 rounded-xl text-[11px] font-semibold">
-                Loaded Sample External CBC & LFT Lab Report
-              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setHasLoadedSampleDemo(true);
+                  parseTextToParameters(SAMPLE_LAB_REPORT_TEXT, cropTop, cropBottom);
+                }}
+                className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-xl text-[11px] font-bold cursor-pointer transition-colors"
+              >
+                {hasLoadedSampleDemo ? 'Sample Demo Loaded' : 'Load Sample Demo'}
+              </button>
             )}
           </div>
 

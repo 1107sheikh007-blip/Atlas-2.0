@@ -18,6 +18,12 @@ export type TestSampleType =
   | 'Blood (Sodium Fluoride)'
   | 'Blood (SST Gel)'
   | 'Urine'
+  | 'Urine Container'
+  | 'Stool Container'
+  | 'Sputum Container'
+  | 'Sterile Container'
+  | 'Histopathology Vial'
+  | 'Fluid Container'
   | 'Digital Imaging'
   | 'Ultrasound Scan'
   | 'MRI Scan'
@@ -26,9 +32,19 @@ export type TestSampleType =
 
 export type ReferralStatus = 'APPROVED' | 'PENDING_APPROVAL' | 'REJECTED';
 
-export type OrderStatus = 'ORDER_PLACED' | 'SAMPLE_COLLECTED' | 'IN_PROCESSING' | 'DOCTOR_REVIEW' | 'VERIFIED' | 'DISPATCHED';
+export type OrderStatus =
+  | 'ORDER_PLACED'
+  | 'SAMPLE_COLLECTED'
+  | 'SAMPLE_REJECTED'
+  | 'RECOLLECTION_REQUIRED'
+  | 'IN_PROCESSING'
+  | 'REPORT_DRAFTED'
+  | 'DOCTOR_REVIEW'
+  | 'VERIFIED'
+  | 'DISPATCHED'
+  | 'CANCELLED';
 
-export type PaymentStatus = 'PAID' | 'PARTIAL' | 'DUE';
+export type PaymentStatus = 'PAID' | 'PARTIAL' | 'DUE' | 'REFUNDED';
 
 export type PaymentMode = 'UPI / QR' | 'Cash' | 'Credit / Debit Card' | 'Insurance' | 'Due Credit' | 'Split Payment';
 
@@ -60,6 +76,17 @@ export interface AuthUser {
   staffId?: string;
   assignedCenterId?: string;
   loginTimestamp?: string;
+  sessionToken?: string;
+  permissions?: StaffPermissions;
+}
+
+export interface DoctorPayoutRecord {
+  id: string;
+  amount: number;
+  date: string;
+  mode: string;
+  notes?: string;
+  recordedBy?: string;
 }
 
 export interface ReferringDoctor {
@@ -79,12 +106,14 @@ export interface ReferringDoctor {
   totalRevenueGenerated: number;
   totalCommissionEarned: number;
   payoutPaid: number;
+  payoutHistory?: DoctorPayoutRecord[];
   bankDetails?: string;
   notes?: string;
   affiliationType?: 'SELF' | 'ORGANIZATION';
   organizationName?: string;
   registrationNo?: string;
   welcomeSent?: boolean;
+  updatedAt?: string;
 }
 
 export type DoctorShiftType = 
@@ -170,6 +199,7 @@ export interface Patient {
   deletionReason?: string;
   deletionRequestedAt?: string;
   syncedToGoogleSheets?: boolean;
+  updatedAt?: string;
 }
 
 export interface DiagnosticOrder {
@@ -203,11 +233,24 @@ export interface DiagnosticOrder {
   barcode: string; // Sample/Test ID Barcode
   status: OrderStatus;
   createdAt: string;
+  entryCreatedAt?: string;
+  updatedAt?: string;
   appointmentDate?: string;
   appointmentTime?: string;
   sampleCollected?: boolean;
   sampleCollectedAt?: string;
   sampleCollectedBy?: string;
+  sampleRejectedReason?: string;
+  sampleRejectedAt?: string;
+  sampleRejectedBy?: string;
+  pcpndtDetails?: {
+    indication?: string;
+    lmpDate?: string;
+    gestationalAge?: string;
+    refDoctorRegNo?: string;
+    formFRef?: string;
+    declaredAt?: string;
+  };
   createdByStaffId?: string;
   createdByStaffName?: string; // Admin-only staff audit tracking
   reportReadyAt?: string;
@@ -236,7 +279,7 @@ export interface DiagnosticOrder {
 export interface ActivityLogItem {
   id: string;
   timestamp: string;
-  actionType: 'ORDER_CREATED' | 'ORDER_MODIFIED' | 'SAMPLE_COLLECTED' | 'PAYMENT_RECEIVED' | 'ORDER_REFUNDED' | 'REPORT_DRAFTED' | 'REPORT_AUTHORIZED' | 'REPORT_DISPATCHED' | 'PATIENT_REGISTERED' | 'DOCTOR_REGISTERED' | 'DOCTOR_APPROVED' | 'STAFF_ADDED' | 'STAFF_UPDATED' | 'STAFF_LOGIN' | 'STAFF_LOGOUT' | 'EXPENSE_LOGGED' | 'TEST_ADDED' | 'TEST_MODIFIED' | 'TEST_DELETED' | 'SYNC_PERFORMED' | 'DELETION_REQUESTED' | 'DELETION_APPROVED' | 'DELETION_REJECTED' | 'APPOINTMENT_SCHEDULED' | 'APPOINTMENT_UPDATED' | 'APPOINTMENT_CANCELLED';
+  actionType: 'ORDER_CREATED' | 'ORDER_MODIFIED' | 'SAMPLE_COLLECTED' | 'SAMPLE_REJECTED' | 'PAYMENT_RECEIVED' | 'ORDER_REFUNDED' | 'REPORT_DRAFTED' | 'REPORT_AUTHORIZED' | 'REPORT_AMENDED' | 'REPORT_DISPATCHED' | 'PATIENT_REGISTERED' | 'DOCTOR_REGISTERED' | 'DOCTOR_APPROVED' | 'STAFF_ADDED' | 'STAFF_UPDATED' | 'STAFF_LOGIN' | 'STAFF_LOGOUT' | 'EXPENSE_LOGGED' | 'TEST_ADDED' | 'TEST_MODIFIED' | 'TEST_DELETED' | 'SYNC_PERFORMED' | 'DELETION_REQUESTED' | 'DELETION_APPROVED' | 'DELETION_REJECTED' | 'APPOINTMENT_SCHEDULED' | 'APPOINTMENT_UPDATED' | 'APPOINTMENT_CANCELLED';
   actorName: string;
   actorRole: UserRole;
   centerId?: string;
@@ -256,6 +299,14 @@ export interface StaffAttendanceLog {
   logoutAt?: string;
   durationMinutes?: number;
   status: 'ONLINE' | 'LOGGED_OUT';
+}
+
+export interface ReportAmendmentEntry {
+  amendedAt: string;
+  amendedBy: string;
+  amendedByRole?: string;
+  reason: string;
+  previousImpression?: string;
 }
 
 export interface DiagnosticReport {
@@ -278,6 +329,28 @@ export interface DiagnosticReport {
   doctorSealUrl?: string;
   status: 'DRAFT' | 'AUTHORIZED';
   authorizedAt?: string;
+  authorizedByRole?: UserRole;
+  isAmended?: boolean;
+  amendments?: ReportAmendmentEntry[];
+  structuredResults?:
+    | Array<{
+        key?: string;
+        name: string;
+        value: string;
+        unit: string;
+        rangeLabel?: string;
+        normalRange?: string;
+        flag: 'LOW' | 'NORMAL' | 'HIGH' | 'CRITICAL_LOW' | 'CRITICAL_HIGH';
+      }>
+    | Record<
+        string,
+        {
+          value: string;
+          unit: string;
+          normalRange: string;
+          flag: 'LOW' | 'NORMAL' | 'HIGH' | 'CRITICAL_LOW' | 'CRITICAL_HIGH';
+        }
+      >;
   attachments: Array<{
     id: string;
     name: string;
@@ -287,6 +360,7 @@ export interface DiagnosticReport {
   analyzerGenerated?: boolean;
   fontSize?: number;
   lineHeight?: number;
+  updatedAt?: string;
   isDeleted?: boolean;
   deletionPendingApproval?: boolean;
   deletedByStaffName?: string;
@@ -316,6 +390,7 @@ export interface StaffEmployee {
   email: string;
   username?: string;
   password?: string;
+  hasCustomPassword?: boolean;
   shift: string;
   shiftStartTime?: string;
   shiftEndTime?: string;
@@ -344,9 +419,11 @@ export interface OperatingExpense {
   amount: number;
   date: string;
   centerId: string;
+  centerCode?: string;
   paidTo: string;
   paymentMode: 'Bank Transfer' | 'UPI' | 'Cheque' | 'Cash' | 'Card';
   receiptNo?: string;
+  updatedAt?: string;
   syncedToGoogleSheets?: boolean;
   isDeleted?: boolean;
   deletionPendingApproval?: boolean;
@@ -373,6 +450,7 @@ export interface PatientAppointment {
   notes?: string;
   isMissed?: boolean;
   createdAt: string;
+  updatedAt?: string;
   convertedOrderId?: string;
   syncedToGoogleSheets?: boolean;
   isDeleted?: boolean;

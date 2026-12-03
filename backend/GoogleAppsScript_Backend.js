@@ -25,7 +25,7 @@
 // ==========================================
 
 var APP_NAME = "Atlas Diagnostics Center";
-var APP_VERSION = "5.9.1";
+var APP_VERSION = "6.0.0";
 
 var SHEET_NAMES = {
   MASTER_TESTS: "Master_Test_Catalog",
@@ -43,6 +43,317 @@ var SHEET_NAMES = {
   DOCTOR_ROSTER: "Doctor_Roster_Master",
   REPORTS: "Reports_Master"
 };
+
+function resolveCenterIdFromCode_(centerCode) {
+  var code = String(centerCode || "ATL-MAIN").trim().toUpperCase().replace(/[^A-Z0-9]+/g, "-");
+  if (code === "ATL-MAIN" || code === "MAIN" || code === "CNT-01") return "cnt-01";
+  if (code === "ATL-METRO" || code === "METRO" || code === "CNT-02") return "cnt-02";
+  if (code === "ATL-WEST" || code === "WEST" || code === "CNT-03") return "cnt-03";
+  return "cnt-" + code.toLowerCase();
+}
+
+function getAuthSecret_() {
+  try {
+    if (typeof PropertiesService !== "undefined") {
+      var props = PropertiesService.getScriptProperties();
+      var sec = props.getProperty("ATLAS_AUTH_SECRET");
+      if (!sec) {
+        sec = (Utilities && Utilities.getUuid ? Utilities.getUuid() : "atlas-" + Date.now()) + "-" + Math.random().toString(36).slice(2);
+        props.setProperty("ATLAS_AUTH_SECRET", sec);
+      }
+      return sec;
+    }
+  } catch (e) {}
+  return "atlas-local-test-secret";
+}
+
+function toHex_(bytes) {
+  var out = "";
+  for (var i = 0; i < bytes.length; i++) {
+    var b = (bytes[i] < 0 ? bytes[i] + 256 : bytes[i]).toString(16);
+    if (b.length === 1) b = "0" + b;
+    out += b;
+  }
+  return out;
+}
+
+function signTokenString_(msg, secret) {
+  if (typeof Utilities !== "undefined" && Utilities.computeHmacSha256Signature) {
+    return toHex_(Utilities.computeHmacSha256Signature(msg, secret));
+  }
+  // Minimal deterministic fallback for VM unit tests without GAS Utilities.computeHmacSha256Signature
+  var hash = 2166136261;
+  var input = secret + ":" + msg;
+  for (var i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash += (hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24);
+  }
+  return "mock-" + (hash >>> 0).toString(16);
+}
+
+function b64Encode_(str) {
+  if (typeof Utilities !== "undefined" && Utilities.base64EncodeWebSafe) {
+    return Utilities.base64EncodeWebSafe(str);
+  }
+  return Buffer.from(str, "utf8").toString("base64");
+}
+
+function b64Decode_(b64) {
+  if (typeof Utilities !== "undefined" && Utilities.base64DecodeWebSafe && Utilities.newBlob) {
+    return Utilities.newBlob(Utilities.base64DecodeWebSafe(b64)).getDataAsString("UTF-8");
+  }
+  return Buffer.from(b64, "base64").toString("utf8");
+}
+
+function issueAuthToken_(userObj) {
+  var payload = {
+    staffId: userObj.staffId || "",
+    username: userObj.username || "",
+    name: userObj.name || "",
+    role: userObj.role || "RECEPTIONIST",
+    assignedCenterId: userObj.assignedCenterId || "cnt-01",
+    permissions: userObj.permissions || {},
+    exp: Date.now() + (24 * 60 * 60 * 1000)
+  };
+  var encoded = b64Encode_(JSON.stringify(payload));
+  var sig = signTokenString_(encoded, getAuthSecret_());
+  return encoded + "." + sig;
+}
+
+function verifyAuthToken_(token) {
+  try {
+    if (!token || typeof token !== "string") return null;
+    var parts = token.trim().split(".");
+    if (parts.length !== 2) return null;
+    var expectedSig = signTokenString_(parts[0], getAuthSecret_());
+    if (parts[1] !== expectedSig) return null;
+    var decoded = JSON.parse(b64Decode_(parts[0]));
+    if (!decoded || !decoded.role || (decoded.exp && Date.now() > Number(decoded.exp))) return null;
+    return decoded;
+  } catch (e) {
+    return null;
+  }
+}
+
+function mapStaffRoleToUserRole_(staffRoleStr) {
+  var r = String(staffRoleStr || "").trim();
+  if (r === "Super Admin" || r === "Center Director") return "SUPER_ADMIN";
+  if (r === "Center Manager") return "CENTER_MANAGER";
+  if (r === "Radiologist" || r === "Pathologist") return "DIAGNOSTIC_DOCTOR";
+  if (r === "Lab Technician" || r === "Phlebotomist") return "LAB_TECHNICIAN";
+  return "RECEPTIONIST";
+}
+
+function getBootstrapAccounts_() {
+  // Server-side-only bootstrap defaults used ONLY if Staff_Employees_Master has not customized those accounts
+  var props = typeof PropertiesService !== "undefined" ? PropertiesService.getScriptProperties() : null;
+  var customAdminPass = props ? props.getProperty("ATLAS_SUPERADMIN_PASS") : "";
+  var adminPasses = customAdminPass ? [customAdminPass] : ["MOSH@97", "admin@123"];
+  return [
+    { usernames: ["admin", "superadmin"], passes: adminPasses, staffId: "emp-superadmin", username: "admin", name: "Mohsina Akhtar", role: "SUPER_ADMIN", designation: "Center Director & Super Admin", assignedCenterId: "ALL", permissions: { canCreateInvoices: true, canCollectPayments: true, canProcessRefunds: true, canEditCatalog: true, canViewMISReports: true, canApproveDeletions: true, canManageStaff: true, canManageReferrals: true, canAccessAppointments: true, canAuthorizeReports: true } },
+    { usernames: ["manager", "centermanager", "branchmanager"], passes: ["Manager@123"], staffId: "emp-mgr-01", username: "manager", name: "Center Branch Manager", role: "CENTER_MANAGER", designation: "Operations & Branch Manager", assignedCenterId: "cnt-01", permissions: { canCreateInvoices: true, canCollectPayments: true, canProcessRefunds: true, canEditCatalog: false, canViewMISReports: true, canApproveDeletions: false, canManageStaff: false, canManageReferrals: true, canAccessAppointments: true, canAuthorizeReports: false } },
+    { usernames: ["reception", "receptionist", "frontdesk"], passes: ["REC@123"], staffId: "emp-01", username: "reception", name: "Front-Desk Reception", role: "RECEPTIONIST", designation: "Patient Registration & Billing", assignedCenterId: "cnt-01", permissions: { canCreateInvoices: true, canCollectPayments: true, canProcessRefunds: false, canEditCatalog: false, canViewMISReports: false, canApproveDeletions: false, canManageStaff: false, canManageReferrals: false, canAccessAppointments: true, canAuthorizeReports: false } },
+    { usernames: ["drradio", "radio", "radiologist", "doctorradio"], passes: ["Radiologist@123"], staffId: "emp-02", username: "Dr. Radio", name: "Consultant Radiologist", role: "DIAGNOSTIC_DOCTOR", designation: "Consultant Radiologist", assignedCenterId: "cnt-01", permissions: { canCreateInvoices: false, canCollectPayments: false, canProcessRefunds: false, canEditCatalog: false, canViewMISReports: false, canApproveDeletions: false, canManageStaff: false, canManageReferrals: false, canAccessAppointments: false, canAuthorizeReports: true } },
+    { usernames: ["khushi-tech3", "khushitech3", "khushi", "labtech", "labtechnician"], passes: ["Atlas@123", "Tech@123"], staffId: "emp-khushi", username: "KHUSHI-TECH3", name: "Khushi Singh", role: "LAB_TECHNICIAN", designation: "Lab Technician", assignedCenterId: "cnt-01", permissions: { canCreateInvoices: false, canCollectPayments: false, canProcessRefunds: false, canEditCatalog: false, canViewMISReports: false, canApproveDeletions: false, canManageStaff: false, canManageReferrals: false, canAccessAppointments: false, canAuthorizeReports: false } }
+  ];
+}
+
+function authenticateStaff_(ss, usernameIn, passwordIn) {
+  var u = String(usernameIn || "").trim();
+  var p = String(passwordIn || "").trim();
+  if (!u || !p) return { success: false, error: "Invalid username or password." };
+
+  var uLower = u.toLowerCase();
+  var uAlpha = uLower.replace(/[^a-z0-9]/g, "");
+
+  var staffSheet = ss.getSheetByName(SHEET_NAMES.STAFF);
+  if (staffSheet && staffSheet.getLastRow() > 1) {
+    var sData = staffSheet.getDataRange().getValues();
+    var headers = sData[0];
+    var colMap = {};
+    for (var c = 0; c < headers.length; c++) {
+      var hk = String(headers[c] || "").toLowerCase().trim();
+      if (hk && colMap[hk] === undefined) colMap[hk] = c;
+    }
+    var idxId = colMap["staff id"] !== undefined ? colMap["staff id"] : (colMap["id"] !== undefined ? colMap["id"] : 0);
+    var idxName = colMap["employee name"] !== undefined ? colMap["employee name"] : (colMap["name"] !== undefined ? colMap["name"] : 1);
+    var idxRole = colMap["role"] !== undefined ? colMap["role"] : (colMap["designation"] !== undefined ? colMap["designation"] : 2);
+    var idxCenter = colMap["assigned center"] !== undefined ? colMap["assigned center"] : (colMap["center id"] !== undefined ? colMap["center id"] : 3);
+    var idxUser = colMap["username"] !== undefined ? colMap["username"] : 6;
+    var idxPass = colMap["password"] !== undefined ? colMap["password"] : 7;
+    var idxEmail = colMap["email"] !== undefined ? colMap["email"] : 9;
+    var idxStatus = colMap["status"] !== undefined ? colMap["status"] : 10;
+    var idxPerm = colMap["permissions"] !== undefined ? colMap["permissions"] : 13;
+
+    for (var r = 1; r < sData.length; r++) {
+      var row = sData[r];
+      var rUser = String(row[idxUser] || "").trim().toLowerCase();
+      var rName = String(row[idxName] || "").trim().toLowerCase();
+      var rEmail = String(row[idxEmail] || "").trim().toLowerCase();
+      if ((rUser && rUser === uLower) || (rName && rName === uLower) || (rEmail && rEmail === uLower) ||
+          (rUser && rUser.replace(/[^a-z0-9]/g, "") === uAlpha)) {
+        var rStatus = String(row[idxStatus] || "Active").trim().toLowerCase();
+        if (rStatus === "inactive") {
+          return { success: false, error: "Account is inactive. Please contact administrator." };
+        }
+        var storedPass = String(row[idxPass] || "").trim();
+        var props = typeof PropertiesService !== "undefined" ? PropertiesService.getScriptProperties() : null;
+        var defaultSheetPass = (props ? props.getProperty("ATLAS_DEFAULT_STAFF_PASS") : "") || "Atlas@123";
+        var effectivePass = storedPass || defaultSheetPass;
+        var mappedRole = mapStaffRoleToUserRole_(row[idxRole]);
+
+        // Exact password match required (zero whitespace stripping or password hints)
+        if (p !== effectivePass) {
+          var saOverride = props ? props.getProperty("ATLAS_SUPERADMIN_PASS") : "";
+          var allowSuperBootstrap = mappedRole === "SUPER_ADMIN" && (
+            (saOverride && p === saOverride) ||
+            (!storedPass && (p === "MOSH@97" || p === "admin@123"))
+          );
+          if (!allowSuperBootstrap) {
+            return { success: false, error: "Invalid username or password." };
+          }
+        }
+
+        var parsedPerm = {};
+        if (idxPerm >= 0 && row[idxPerm]) {
+          try { parsedPerm = JSON.parse(row[idxPerm]); } catch (e) {}
+        }
+        if (mappedRole === "LAB_TECHNICIAN" && parsedPerm.canAuthorizeReports === undefined) {
+          parsedPerm.canAuthorizeReports = false;
+        } else if (mappedRole === "DIAGNOSTIC_DOCTOR" || mappedRole === "SUPER_ADMIN") {
+          parsedPerm.canAuthorizeReports = true;
+        }
+
+        var userObj = {
+          staffId: String(row[idxId] || ("emp-" + rUser)).trim(),
+          username: String(row[idxUser] || row[idxName] || u).trim(),
+          name: String(row[idxName] || u).trim(),
+          role: mappedRole,
+          designation: String(row[idxRole] || "Staff").trim(),
+          assignedCenterId: String(row[idxCenter] || "cnt-01").trim(),
+          permissions: parsedPerm
+        };
+        return { success: true, user: userObj, token: issueAuthToken_(userObj) };
+      }
+    }
+  }
+
+  // Fallback ONLY for default unseeded accounts inside server Script/code (never exposed in frontend bundle)
+  var boots = getBootstrapAccounts_();
+  for (var bi = 0; bi < boots.length; bi++) {
+    var b = boots[bi];
+    if (b.usernames.indexOf(uLower) >= 0 || b.usernames.indexOf(uAlpha) >= 0) {
+      if (b.passes.indexOf(p) >= 0) {
+        var bUser = {
+          staffId: b.staffId,
+          username: b.username,
+          name: b.name,
+          role: b.role,
+          designation: b.designation,
+          assignedCenterId: b.assignedCenterId,
+          permissions: b.permissions
+        };
+        return { success: true, user: bUser, token: issueAuthToken_(bUser) };
+      }
+      return { success: false, error: "Invalid username or password." };
+    }
+  }
+
+  return { success: false, error: "Invalid username or password." };
+}
+
+function performPatientLookup_(ss, queryIn, phoneIn) {
+  var q = String(queryIn || "").trim().toUpperCase();
+  var ph = String(phoneIn || "").replace(/\D/g, "").slice(-10);
+  if (!q || q.length < 5 || ph.length !== 10) {
+    return { status: "ERROR", message: "Please provide your complete UHID / Invoice / Barcode AND exact 10-digit registered mobile number." };
+  }
+
+  var allOrders = fetchAllOrdersFromSheets(ss);
+  var tombstones = fetchDeletedTombstones(ss);
+  var matchedOrders = [];
+  var targetUhid = "";
+  var matchedPatientSummary = null;
+
+  for (var i = 0; i < allOrders.length; i++) {
+    var o = allOrders[i];
+    var oIdLower = String(o.id || "").toLowerCase();
+    var oInvLower = String(o.invoiceNumber || "").toLowerCase();
+    var oClean = cleanOrderIdentifier(o.invoiceNumber || o.id || o.barcode);
+    if (tombstones.deletedOrderSet[oIdLower] || tombstones.deletedOrderSet[oInvLower] || tombstones.deletedOrderSet[oClean]) continue;
+
+    var oPhone = String((o.patient && o.patient.phone) || "").replace(/\D/g, "").slice(-10);
+    if (oPhone !== ph) continue;
+
+    var matchesId =
+      String(o.patientId || "").toUpperCase() === q ||
+      String(o.invoiceNumber || "").toUpperCase() === q ||
+      String(o.barcode || "").toUpperCase() === q ||
+      String(o.id || "").toUpperCase() === q;
+
+    if (matchesId && !targetUhid) {
+      targetUhid = String(o.patientId || "").trim();
+      matchedPatientSummary = o.patient ? {
+        id: o.patient.id || targetUhid,
+        name: o.patient.name,
+        age: o.patient.age,
+        ageMonths: o.patient.ageMonths,
+        ageDays: o.patient.ageDays,
+        ageDisplay: o.patient.ageDisplay,
+        gender: o.patient.gender,
+        phone: o.patient.phone
+      } : null;
+    }
+  }
+
+  if (!targetUhid) {
+    return { status: "ERROR", message: "No verified record found matching those details." };
+  }
+
+  for (var j = 0; j < allOrders.length; j++) {
+    var ord = allOrders[j];
+    var jClean = cleanOrderIdentifier(ord.invoiceNumber || ord.id || ord.barcode);
+    if (tombstones.deletedOrderSet[jClean]) continue;
+    var ordPhone = String((ord.patient && ord.patient.phone) || "").replace(/\D/g, "").slice(-10);
+    if (String(ord.patientId || "").trim() === targetUhid || ordPhone === ph) {
+      matchedOrders.push({
+        id: ord.id,
+        invoiceNumber: ord.invoiceNumber,
+        createdAt: ord.createdAt,
+        patientId: ord.patientId,
+        patient: ord.patient,
+        tests: ord.tests,
+        status: ord.status,
+        barcode: ord.barcode,
+        dueAmount: ord.dueAmount,
+        paymentStatus: ord.paymentStatus,
+        centerCode: ord.centerCode,
+        centerId: ord.centerId
+      });
+    }
+  }
+
+  var allReports = fetchReportsFromSheet(ss.getSheetByName(SHEET_NAMES.REPORTS));
+  var orderIdSet = {};
+  for (var k = 0; k < matchedOrders.length; k++) {
+    orderIdSet[String(matchedOrders[k].id || "").toLowerCase()] = true;
+  }
+  // Strictly expose ONLY AUTHORIZED reports belonging to that exact verified patient
+  var safeReports = allReports.filter(function (rep) {
+    return rep.status === "AUTHORIZED" && (
+      String(rep.patientId || "").trim() === targetUhid ||
+      orderIdSet[String(rep.orderId || "").toLowerCase()]
+    );
+  });
+
+  return {
+    status: "SUCCESS",
+    patient: matchedPatientSummary,
+    uhid: targetUhid,
+    orders: matchedOrders,
+    reports: safeReports
+  };
+}
 
 // ==========================================
 // 2. HTTP GET REQUEST HANDLER (doGet)
@@ -66,7 +377,7 @@ function doGet(e) {
       });
     }
 
-    // Action: GET_TESTS (Catalog with 1,170 tests and live rates)
+    // Action: GET_TESTS (Non-PHI Catalog with rates)
     if (action === "GET_TESTS") {
       var testSheet = ss.getSheetByName(SHEET_NAMES.MASTER_TESTS);
       if (!testSheet) {
@@ -105,6 +416,22 @@ function doGet(e) {
         timestamp: new Date().toISOString()
       });
     }
+
+    // Action: PATIENT_LOOKUP (Requires exact identifier AND exact 10-digit registered mobile)
+    if (action === "PATIENT_LOOKUP") {
+      return createJsonResponse(performPatientLookup_(ss, params.query, params.phone));
+    }
+
+    // Require valid authenticated staff token for ALL PHI / Operational reads below
+    var authSession = verifyAuthToken_(params.token);
+    if (!authSession) {
+      return createJsonResponse({
+        status: "ERROR",
+        code: "UNAUTHORIZED",
+        message: "Staff authentication required to access clinical or operational records."
+      });
+    }
+    var isSuperAdminReq = authSession.role === "SUPER_ADMIN" || authSession.assignedCenterId === "ALL";
 
     // Action: GET_ORDERS (Reads all orders across center branch sheets)
     if (action === "GET_ORDERS" || action === "GET_ALL_ORDERS") {
@@ -233,6 +560,9 @@ function doGet(e) {
         ) {
           return false;
         }
+        if (!isSuperAdminReq && authSession.assignedCenterId && o.centerId && o.centerId !== authSession.assignedCenterId) {
+          return false;
+        }
         var pReq = (oId && tombstones.pendingOrderMap[oId]) || (oClean && tombstones.pendingOrderMap[oClean]);
         if (pReq) {
           o.isDeleted = true;
@@ -246,12 +576,34 @@ function doGet(e) {
       var snapshotPatients = fetchPatientsFromSheet(ss.getSheetByName(SHEET_NAMES.PATIENTS)).filter(function (p) {
         return !tombstones.deletedPatientSet[String(p.id || "").trim().toLowerCase()];
       });
-      var snapshotDoctors = fetchDoctorsFromSheet(ss.getSheetByName(SHEET_NAMES.DOCTORS));
-      var snapshotAppointments = fetchAppointmentsFromSheet(ss.getSheetByName(SHEET_NAMES.APPOINTMENTS)).filter(function (a) {
-        return !tombstones.deletedAppointmentSet[String(a.id || "").trim().toLowerCase()];
+      var snapshotDoctors = fetchDoctorsFromSheet(ss.getSheetByName(SHEET_NAMES.DOCTORS)).filter(function (doc) {
+        return !tombstones.deletedDoctorSet[String(doc.id || "").trim().toLowerCase()];
       });
-      var snapshotStaff = fetchStaffFromSheet(ss.getSheetByName(SHEET_NAMES.STAFF));
-      var snapshotRoster = fetchDoctorRosterFromSheet(ss.getSheetByName(SHEET_NAMES.DOCTOR_ROSTER));
+      var snapshotAppointments = fetchAppointmentsFromSheet(ss.getSheetByName(SHEET_NAMES.APPOINTMENTS)).filter(function (a) {
+        if (tombstones.deletedAppointmentSet[String(a.id || "").trim().toLowerCase()]) return false;
+        if (!isSuperAdminReq && authSession.assignedCenterId && a.centerId && a.centerId !== authSession.assignedCenterId) return false;
+        return true;
+      });
+      var allStaffRows = fetchStaffFromSheet(ss.getSheetByName(SHEET_NAMES.STAFF)).filter(function (st) {
+        return !tombstones.deletedStaffSet[String(st.id || "").trim().toLowerCase()];
+      });
+      var snapshotStaff = allStaffRows.map(function (st) {
+        if (isSuperAdminReq || (authSession.permissions && authSession.permissions.canManageStaff)) return st;
+        return {
+          id: st.id,
+          name: st.name,
+          role: st.role,
+          assignedCenterId: st.assignedCenterId,
+          status: st.status,
+          isLoggedIn: st.isLoggedIn,
+          registrationNo: st.registrationNo,
+          signatureUrl: st.signatureUrl,
+          sealUrl: st.sealUrl
+        };
+      });
+      var snapshotRoster = fetchDoctorRosterFromSheet(ss.getSheetByName(SHEET_NAMES.DOCTOR_ROSTER)).filter(function (r) {
+        return !tombstones.deletedRosterSet[String(r.id || "").trim().toLowerCase()];
+      });
       var snapshotReports = fetchReportsFromSheet(ss.getSheetByName(SHEET_NAMES.REPORTS));
 
       var snapshotExpenses = [];
@@ -263,6 +615,9 @@ function doGet(e) {
           if (eR[0]) {
             var expIdClean = String(eR[0]).trim();
             if (tombstones.deletedExpenseSet[expIdClean.toLowerCase()]) continue;
+            var expCenterCode = String(eR[7] || "ATL-MAIN").trim();
+            var expCenterId = String(eR[11] || "").trim() || resolveCenterIdFromCode_(expCenterCode);
+            if (!isSuperAdminReq && authSession.assignedCenterId && expCenterId !== authSession.assignedCenterId) continue;
             snapshotExpenses.push({
               id: expIdClean,
               receiptNo: String(eR[1] || "").trim(),
@@ -271,7 +626,8 @@ function doGet(e) {
               title: String(eR[4] || "").trim(),
               amount: Number(eR[5]) || 0,
               paymentMode: String(eR[6] || "Cash").trim(),
-              centerCode: String(eR[7] || "ATL-MAIN").trim(),
+              centerId: expCenterId,
+              centerCode: expCenterCode,
               recordedByStaffName: String(eR[8] || "").trim(),
               notes: String(eR[9] || "").trim()
             });
@@ -295,6 +651,9 @@ function doGet(e) {
         deletedPatientIds: tombstones.deletedPatientIds,
         deletedExpenseIds: tombstones.deletedExpenseIds,
         deletedAppointmentIds: tombstones.deletedAppointmentIds,
+        deletedStaffIds: tombstones.deletedStaffIds,
+        deletedRosterIds: tombstones.deletedRosterIds,
+        deletedDoctorIds: tombstones.deletedDoctorIds,
         pendingDeleteOrders: tombstones.pendingDeleteOrders,
         count: snapshotOrders.length,
         timestamp: new Date().toISOString()
@@ -343,8 +702,44 @@ function doPost(e) {
     var action = payload.action ? payload.action.toUpperCase() : "TEST_CONNECTION";
     var ss = SpreadsheetApp.getActiveSpreadsheet();
 
+    // 0. PUBLIC AUTHENTICATION & PATIENT LOOKUP ENDPOINTS
+    if (action === "AUTHENTICATE_STAFF" || action === "LOGIN") {
+      var authResult = authenticateStaff_(ss, payload.username, payload.password);
+      if (authResult.success) {
+        return createJsonResponse({
+          status: "SUCCESS",
+          user: authResult.user,
+          token: authResult.token
+        });
+      }
+      return createJsonResponse({
+        status: "ERROR",
+        code: "INVALID_CREDENTIALS",
+        message: authResult.error || "Invalid username or password."
+      });
+    }
+
+    if (action === "PATIENT_LOOKUP") {
+      return createJsonResponse(performPatientLookup_(ss, payload.query, payload.phone));
+    }
+
+    // Require valid authenticated staff token for ALL data-mutating POST actions
+    var postAuth = verifyAuthToken_(payload.token || (e.parameter && e.parameter.token));
+    if (!postAuth) {
+      return createJsonResponse({
+        status: "ERROR",
+        code: "UNAUTHORIZED",
+        message: "Authentication required. Please sign in again."
+      });
+    }
+    var postIsSuperAdmin = postAuth.role === "SUPER_ADMIN";
+    var postPerms = postAuth.permissions || {};
+
     // 1. INITIALIZE ALL SHEETS & FORMATTING
     if (action === "INITIALIZE_SHEETS") {
+      if (!postIsSuperAdmin) {
+        return createJsonResponse({ status: "ERROR", code: "FORBIDDEN", message: "Super Admin authorization required." });
+      }
       initializeAllAtlasSheets();
       return createJsonResponse({
         status: "SUCCESS",
@@ -510,16 +905,19 @@ function doPost(e) {
       });
     }
 
-    // 4. SYNC TEST CATALOG
+    // 4. SYNC TEST CATALOG (Atomic range overwrite before trimming trailing rows; never wipes sheet first)
     if (action === "SYNC_TEST_CATALOG") {
+      if (!postIsSuperAdmin && !postPerms.canEditCatalog) {
+        return createJsonResponse({ status: "ERROR", code: "FORBIDDEN", message: "Permission denied: catalog updates require edit authority." });
+      }
       var testList = payload.tests;
       if (!testList || !Array.isArray(testList)) {
         return createJsonResponse({ status: "ERROR", message: "Tests array is required." });
       }
 
       var catalogSheet = getOrCreateSheet(ss, SHEET_NAMES.MASTER_TESTS, getTestsHeader());
-      catalogSheet.clearContents();
-      catalogSheet.appendRow(getTestsHeader());
+      var catalogHeaders = getTestsHeader();
+      catalogSheet.getRange(1, 1, 1, catalogHeaders.length).setValues([catalogHeaders]);
       styleHeaderRow(catalogSheet, "#0284c7");
 
       var rows = [];
@@ -542,6 +940,11 @@ function doPost(e) {
 
       if (rows.length > 0) {
         catalogSheet.getRange(2, 1, rows.length, rows[0].length).setValues(rows);
+      }
+      var existingLastRow = catalogSheet.getLastRow();
+      var targetLastRow = rows.length + 1;
+      if (existingLastRow > targetLastRow) {
+        catalogSheet.deleteRows(targetLastRow + 1, existingLastRow - targetLastRow);
       }
 
       return createJsonResponse({
@@ -614,6 +1017,10 @@ function doPost(e) {
     if (action === "SYNC_STAFF" || action === "ADD_STAFF") {
       var staffMember = payload.staff;
       if (!staffMember) return createJsonResponse({ status: "ERROR", message: "Staff object is missing." });
+      var isSelfAttendanceUpdate = postAuth.staffId && staffMember.id === postAuth.staffId && !staffMember.password && !staffMember.permissions && !staffMember.role;
+      if (!postIsSuperAdmin && !postPerms.canManageStaff && !isSelfAttendanceUpdate) {
+        return createJsonResponse({ status: "ERROR", code: "FORBIDDEN", message: "Staff management requires administrator privileges." });
+      }
       upsertStaffRecord(ss, staffMember);
       return createJsonResponse({
         status: "SUCCESS",
@@ -636,6 +1043,10 @@ function doPost(e) {
     if (action === "SYNC_REPORT" || action === "SAVE_REPORT" || action === "AUTHORIZE_REPORT") {
       var repObj = payload.report;
       if (!repObj) return createJsonResponse({ status: "ERROR", message: "Report object is missing." });
+      var tryingToAuthorize = action === "AUTHORIZE_REPORT" || String(repObj.status || "").toUpperCase() === "AUTHORIZED";
+      if (tryingToAuthorize && !postIsSuperAdmin && postAuth.role !== "DIAGNOSTIC_DOCTOR" && !postPerms.canAuthorizeReports) {
+        return createJsonResponse({ status: "ERROR", code: "FORBIDDEN", message: "Only an authorized Doctor or Super Admin can sign/authorize clinical reports." });
+      }
       upsertReportRecord(ss, repObj);
       return createJsonResponse({
         status: "SUCCESS",
@@ -647,6 +1058,9 @@ function doPost(e) {
 
     // 11. FULL MULTI-CENTER BACKUP & SYNC ALL DATA
     if (action === "FULL_BACKUP" || action === "SYNC_ALL_DATA") {
+      if (!postIsSuperAdmin && postAuth.role !== "CENTER_MANAGER") {
+        return createJsonResponse({ status: "ERROR", code: "FORBIDDEN", message: "Full backup requires Manager or Super Admin privileges." });
+      }
       var bOrders = payload.orders || [];
       var bExpenses = payload.expenses || [];
       var bPatients = payload.patients || [];
@@ -758,30 +1172,27 @@ function doPost(e) {
       var dStaff = payload.deletedStaffIds || [];
       if (dStaff.length > 0) {
         var stfS = ss.getSheetByName(SHEET_NAMES.STAFF);
-        if (stfS) {
-          for (var dsi = 0; dsi < dStaff.length; dsi++) {
-            deleteRowByColumnValue(stfS, 1, dStaff[dsi]);
-          }
+        for (var dsi = 0; dsi < dStaff.length; dsi++) {
+          if (stfS) deleteRowByColumnValue(stfS, 1, dStaff[dsi]);
+          recordTombstone(ss, "STAFF", dStaff[dsi], "", "", "DELETED", "Synced full backup removal", postAuth.name || "");
         }
       }
 
       var dRoster = payload.deletedDoctorRosterIds || [];
       if (dRoster.length > 0) {
         var rosS = ss.getSheetByName(SHEET_NAMES.DOCTOR_ROSTER);
-        if (rosS) {
-          for (var dri = 0; dri < dRoster.length; dri++) {
-            deleteRowByColumnValue(rosS, 1, dRoster[dri]);
-          }
+        for (var dri = 0; dri < dRoster.length; dri++) {
+          if (rosS) deleteRowByColumnValue(rosS, 1, dRoster[dri]);
+          recordTombstone(ss, "DOCTOR_ROSTER", dRoster[dri], "", "", "DELETED", "Synced full backup removal", postAuth.name || "");
         }
       }
 
       var dDoctors = payload.deletedDoctorIds || [];
       if (dDoctors.length > 0) {
         var refS = ss.getSheetByName(SHEET_NAMES.DOCTORS);
-        if (refS) {
-          for (var ddi = 0; ddi < dDoctors.length; ddi++) {
-            deleteRowByColumnValue(refS, 1, dDoctors[ddi]);
-          }
+        for (var ddi = 0; ddi < dDoctors.length; ddi++) {
+          if (refS) deleteRowByColumnValue(refS, 1, dDoctors[ddi]);
+          recordTombstone(ss, "DOCTOR", dDoctors[ddi], "", "", "DELETED", "Synced full backup removal", postAuth.name || "");
         }
       }
 
@@ -796,8 +1207,11 @@ function doPost(e) {
       });
     }
 
-    // 12. DELETE ORDER
+    // 12. DELETE ORDER (Strict Super Admin / Approval Permission + Clean ID matching & linked report cleanup)
     if (action === "DELETE_ORDER") {
+      if (!postIsSuperAdmin && !postPerms.canApproveDeletions) {
+        return createJsonResponse({ status: "ERROR", code: "FORBIDDEN", message: "Permanent order deletion requires Super Admin approval." });
+      }
       var delOrdId = payload.orderId;
       var delInv = payload.invoiceNumber;
       var delBar = payload.barcode;
@@ -805,12 +1219,21 @@ function doPost(e) {
       for (var si = 0; si < sheets.length; si++) {
         var sName = sheets[si].getName();
         if (sName.indexOf("Orders_") === 0 || sName.indexOf("Atlas_Diagnostics_Master_Orders") === 0) {
-          if (delOrdId) deleteRowAnyColumn(sheets[si], delOrdId);
-          if (delInv) deleteRowAnyColumn(sheets[si], delInv);
-          if (delBar) deleteRowAnyColumn(sheets[si], delBar);
+          if (delInv) deleteRowByColumnValue(sheets[si], 1, delInv);
+          if (delOrdId) {
+            var oRowDel = findOrderRowIndex(sheets[si], delOrdId, delInv || "", "", "");
+            while (oRowDel > 1) {
+              sheets[si].deleteRow(oRowDel);
+              oRowDel = findOrderRowIndex(sheets[si], delOrdId, delInv || "", "", "");
+            }
+          }
         }
       }
-      recordTombstone(ss, "ORDER", delOrdId, delInv, delBar, "DELETED", payload.reason || "Deleted", payload.actor || "");
+      if (delOrdId) {
+        var repDelSheet = ss.getSheetByName(SHEET_NAMES.REPORTS);
+        if (repDelSheet) deleteRowByColumnValue(repDelSheet, 2, delOrdId);
+      }
+      recordTombstone(ss, "ORDER", delOrdId, delInv, delBar, "DELETED", payload.reason || "Deleted", payload.actor || postAuth.name || "");
       return createJsonResponse({ status: "SUCCESS", message: "Deleted order " + (delInv || delOrdId) });
     }
 
@@ -823,7 +1246,7 @@ function doPost(e) {
         payload.barcode,
         "PENDING_DELETE",
         payload.reason || "Removed by staff at reception",
-        payload.requestedBy || "Reception"
+        payload.requestedBy || postAuth.name || "Reception"
       );
       return createJsonResponse({
         status: "SUCCESS",
@@ -841,29 +1264,29 @@ function doPost(e) {
 
     // 13. DELETE PATIENT
     if (action === "DELETE_PATIENT") {
+      if (!postIsSuperAdmin && !postPerms.canApproveDeletions) {
+        return createJsonResponse({ status: "ERROR", code: "FORBIDDEN", message: "Permanent patient deletion requires Super Admin approval." });
+      }
       var delPatId = payload.patientId;
       var pSheet = ss.getSheetByName(SHEET_NAMES.PATIENTS);
       if (pSheet && delPatId) {
-        deleteRowAnyColumn(pSheet, delPatId);
+        deleteRowByColumnValue(pSheet, 1, delPatId);
       }
-      var oSheets = ss.getSheets();
-      for (var oi = 0; oi < oSheets.length; oi++) {
-        if (oSheets[oi].getName().indexOf("Orders_") === 0) {
-          deleteRowAnyColumn(oSheets[oi], delPatId);
-        }
-      }
-      recordTombstone(ss, "PATIENT", delPatId, "", "", "DELETED", payload.reason || "Deleted", payload.actor || "");
+      recordTombstone(ss, "PATIENT", delPatId, "", "", "DELETED", payload.reason || "Deleted", payload.actor || postAuth.name || "");
       return createJsonResponse({ status: "SUCCESS", message: "Deleted patient " + delPatId });
     }
 
     // 14. DELETE EXPENSE
     if (action === "DELETE_EXPENSE") {
+      if (!postIsSuperAdmin && !postPerms.canApproveDeletions) {
+        return createJsonResponse({ status: "ERROR", code: "FORBIDDEN", message: "Permanent expense deletion requires Super Admin approval." });
+      }
       var delExpId = payload.expenseId;
       var expSheet = ss.getSheetByName(SHEET_NAMES.EXPENSES);
       if (expSheet && delExpId) {
-        deleteRowAnyColumn(expSheet, delExpId);
+        deleteRowByColumnValue(expSheet, 1, delExpId);
       }
-      recordTombstone(ss, "EXPENSE", delExpId, "", "", "DELETED", payload.reason || "Deleted", payload.actor || "");
+      recordTombstone(ss, "EXPENSE", delExpId, "", "", "DELETED", payload.reason || "Deleted", payload.actor || postAuth.name || "");
       return createJsonResponse({ status: "SUCCESS", message: "Deleted expense " + delExpId });
     }
 
@@ -872,18 +1295,22 @@ function doPost(e) {
       var delAptId = payload.appointmentId;
       var aptSheet = ss.getSheetByName(SHEET_NAMES.APPOINTMENTS);
       if (aptSheet && delAptId) {
-        deleteRowAnyColumn(aptSheet, delAptId);
+        deleteRowByColumnValue(aptSheet, 1, delAptId);
       }
-      recordTombstone(ss, "APPOINTMENT", delAptId, "", "", "DELETED", payload.reason || "Deleted", payload.actor || "");
+      recordTombstone(ss, "APPOINTMENT", delAptId, "", "", "DELETED", payload.reason || "Deleted", payload.actor || postAuth.name || "");
       return createJsonResponse({ status: "SUCCESS", message: "Deleted appointment " + delAptId });
     }
 
     // 16. DELETE STAFF
     if (action === "DELETE_STAFF") {
+      if (!postIsSuperAdmin && !postPerms.canManageStaff) {
+        return createJsonResponse({ status: "ERROR", code: "FORBIDDEN", message: "Staff deletion requires Super Admin privileges." });
+      }
       var delStaffId = payload.staffId;
       var staffSheet = ss.getSheetByName(SHEET_NAMES.STAFF);
       if (staffSheet && delStaffId) {
-        deleteRowAnyColumn(staffSheet, delStaffId);
+        deleteRowByColumnValue(staffSheet, 1, delStaffId);
+        recordTombstone(ss, "STAFF", delStaffId, "", "", "DELETED", payload.reason || "Deleted", postAuth.name || "");
       }
       return createJsonResponse({ status: "SUCCESS", message: "Deleted staff member " + delStaffId });
     }
@@ -893,23 +1320,35 @@ function doPost(e) {
       var delDocId = payload.doctorId || payload.rosterDoctorId;
       var rosterSheet = ss.getSheetByName(SHEET_NAMES.DOCTOR_ROSTER);
       if (rosterSheet && delDocId) {
-        deleteRowAnyColumn(rosterSheet, delDocId);
+        deleteRowByColumnValue(rosterSheet, 1, delDocId);
+        recordTombstone(ss, "DOCTOR_ROSTER", delDocId, "", "", "DELETED", payload.reason || "Deleted", postAuth.name || "");
       }
       return createJsonResponse({ status: "SUCCESS", message: "Deleted roster doctor " + delDocId });
     }
 
     // 18. DELETE REFERRING DOCTOR
     if (action === "DELETE_REFERRAL" || action === "DELETE_DOCTOR") {
+      if (!postIsSuperAdmin && !postPerms.canManageReferrals) {
+        return createJsonResponse({ status: "ERROR", code: "FORBIDDEN", message: "Referral deletion requires authorization." });
+      }
       var delRefId = payload.doctorId;
       var docSheet = ss.getSheetByName(SHEET_NAMES.DOCTORS);
       if (docSheet && delRefId) {
-        deleteRowAnyColumn(docSheet, delRefId);
+        var rIdxDelDoc = findDoctorRowIndex(docSheet, delRefId, "", "");
+        while (rIdxDelDoc > 1) {
+          docSheet.deleteRow(rIdxDelDoc);
+          rIdxDelDoc = findDoctorRowIndex(docSheet, delRefId, "", "");
+        }
+        recordTombstone(ss, "DOCTOR", delRefId, "", "", "DELETED", payload.reason || "Deleted", postAuth.name || "");
       }
       return createJsonResponse({ status: "SUCCESS", message: "Deleted referring doctor " + delRefId });
     }
 
-    // 19. CLEAR ALL DATA EXCEPT TEST CATALOG (KEEPS ALL 1,170 TESTS AND CLINICAL FORMATS)
+    // 19. CLEAR ALL DATA EXCEPT TEST CATALOG (Strictly Super Admin only)
     if (action === "CLEAR_ALL_DATA_EXCEPT_TESTS" || action === "PURGE_ALL_ORDERS_AND_PATIENTS") {
+      if (!postIsSuperAdmin) {
+        return createJsonResponse({ status: "ERROR", code: "FORBIDDEN", message: "Database purge strictly restricted to Super Admin." });
+      }
       var allSh = ss.getSheets();
       for (var si = 0; si < allSh.length; si++) {
         var shName = allSh[si].getName();
@@ -930,14 +1369,14 @@ function doPost(e) {
       var repClrSh = ss.getSheetByName(SHEET_NAMES.REPORTS);
       if (repClrSh && repClrSh.getLastRow() > 1) repClrSh.deleteRows(2, repClrSh.getLastRow() - 1);
 
-      // Clean Staff to only standard 4 authorized staff members
+      // Clean Staff to only standard 4 authorized staff members (Lab Technician defaults to canAuthorizeReports: false)
       var stfSh = ss.getSheetByName(SHEET_NAMES.STAFF);
       if (stfSh) {
         var staffArr = [
-          { id: "emp-superadmin", name: "Mohsina Akhtar", role: "Super Admin", assignedCenterId: "ALL", shift: "All Hours (24/7)", monthlySalary: 0, username: "admin", password: "admin@123", phone: "9876543210", email: "admin@atlas.com", status: "Active", shiftStartTime: "09:00", shiftEndTime: "21:00", permissions: { canCreateInvoices: true, canCollectPayments: true, canProcessRefunds: true, canEditCatalog: true, canViewMISReports: true, canManageStaff: true, canManageReferrals: true, canAccessAppointments: true, canAuthorizeReports: true } },
+          { id: "emp-superadmin", name: "Mohsina Akhtar", role: "Super Admin", assignedCenterId: "ALL", shift: "All Hours (24/7)", monthlySalary: 0, username: "admin", password: "admin@123", phone: "9876543210", email: "admin@atlas.com", status: "Active", shiftStartTime: "09:00", shiftEndTime: "21:00", permissions: { canCreateInvoices: true, canCollectPayments: true, canProcessRefunds: true, canEditCatalog: true, canViewMISReports: true, canApproveDeletions: true, canManageStaff: true, canManageReferrals: true, canAccessAppointments: true, canAuthorizeReports: true } },
           { id: "emp-tashmiya", name: "Tashmiya", role: "Receptionist", assignedCenterId: "cnt-01", shift: "Morning (8:00 AM - 4:00 PM)", monthlySalary: 16000, username: "TASHI", password: "Atlas@123", phone: "9455910933", email: "tashmiya@atlas.com", status: "Active", shiftStartTime: "08:00", shiftEndTime: "16:00", permissions: { canCreateInvoices: true, canCollectPayments: true, canAccessAppointments: true } },
-          { id: "emp-rahul", name: "Rahul Patel", role: "Center Manager", assignedCenterId: "cnt-01", shift: "Custom (10:00 AM - 10:00 PM)", monthlySalary: 12000, username: "MANGE2", password: "Atlas@123", phone: "7000413530", email: "rahul@atlas.com", status: "Active", shiftStartTime: "10:00", shiftEndTime: "22:00", permissions: { canCreateInvoices: true, canCollectPayments: true, canProcessRefunds: true, canEditCatalog: true, canViewMISReports: true, canManageStaff: true, canManageReferrals: true, canAccessAppointments: true } },
-          { id: "emp-khushi", name: "Khushi Singh", role: "Lab Technician", assignedCenterId: "cnt-01", shift: "Custom (10:00 AM - 08:30 PM)", monthlySalary: 20000, username: "KHUSHI-TECH3", password: "Atlas@123", phone: "9111229044", email: "khushi@atlas.com", status: "Active", shiftStartTime: "10:00", shiftEndTime: "20:30", permissions: { canAuthorizeReports: true } }
+          { id: "emp-rahul", name: "Rahul Patel", role: "Center Manager", assignedCenterId: "cnt-01", shift: "Custom (10:00 AM - 10:00 PM)", monthlySalary: 12000, username: "MANGE2", password: "Atlas@123", phone: "7000413530", email: "rahul@atlas.com", status: "Active", shiftStartTime: "10:00", shiftEndTime: "22:00", permissions: { canCreateInvoices: true, canCollectPayments: true, canProcessRefunds: true, canEditCatalog: false, canViewMISReports: true, canApproveDeletions: false, canManageStaff: false, canManageReferrals: true, canAccessAppointments: true, canAuthorizeReports: false } },
+          { id: "emp-khushi", name: "Khushi Singh", role: "Lab Technician", assignedCenterId: "cnt-01", shift: "Custom (10:00 AM - 08:30 PM)", monthlySalary: 20000, username: "KHUSHI-TECH3", password: "Atlas@123", phone: "9111229044", email: "khushi@atlas.com", status: "Active", shiftStartTime: "10:00", shiftEndTime: "20:30", permissions: { canAuthorizeReports: false } }
         ];
         for (var st = 0; st < staffArr.length; st++) {
           upsertStaffRecord(ss, staffArr[st]);
@@ -1329,12 +1768,27 @@ function getOrdersHeader() {
     "Billed By",
     "Barcode",
     "Intake Remark",
-    "Sync Timestamp"
+    "Sync Timestamp",
+    "Appointment Date",
+    "Appointment Time",
+    "WhatsApp Sent",
+    "Sample Collected",
+    "Sample Collected At",
+    "Sample Collected By",
+    "Sample Rejected Reason",
+    "Refund Amount (₹)",
+    "Refund Mode",
+    "Refund Reason",
+    "Refund Status",
+    "Tests JSON",
+    "Split Payment JSON",
+    "PCPNDT JSON",
+    "Updated At"
   ];
 }
 
 function getPatientsHeader() {
-  return ["UHID", "Patient Full Name", "Age", "Gender", "Mobile / WhatsApp", "Email Address", "Residential Address", "ABDM / ABHA ID", "Registration Date"];
+  return ["UHID", "Patient Full Name", "Age", "Gender", "Mobile / WhatsApp", "Email Address", "Residential Address", "ABDM / ABHA ID", "Registration Date", "Center ID"];
 }
 
 function getDoctorsHeader() {
@@ -1342,7 +1796,7 @@ function getDoctorsHeader() {
 }
 
 function getExpensesHeader() {
-  return ["Expense ID", "Voucher #", "Date", "Category", "Expense Title", "Amount (₹)", "Payment Mode", "Center Code", "Recorded By", "Notes", "Recorded At"];
+  return ["Expense ID", "Voucher #", "Date", "Category", "Expense Title", "Amount (₹)", "Payment Mode", "Center Code", "Recorded By", "Notes", "Recorded At", "Center ID"];
 }
 
 function getAppointmentsHeader() {
@@ -1505,10 +1959,26 @@ function buildOrderRowFromHeaders(headers, ord) {
   var row = [];
   var testsSummary = (ord.tests || []).map(function(t) { return t.name; }).join(", ");
   var pAge = ord.patient ? (ord.patient.age !== undefined ? ord.patient.age : "") : (ord.age !== undefined ? ord.age : "");
+  var pAgeMonths = ord.patient && ord.patient.ageMonths !== undefined ? Number(ord.patient.ageMonths) : 0;
+  var pAgeDays = ord.patient && ord.patient.ageDays !== undefined ? Number(ord.patient.ageDays) : 0;
+  var pAgeDisplay = ord.patient && ord.patient.ageDisplay ? String(ord.patient.ageDisplay).trim() : "";
   var pGender = ord.patient ? (ord.patient.gender || "") : (ord.gender || "");
   var pName = ord.patient ? (ord.patient.name || "") : (ord.patientName || "");
   var pUhid = ord.patientId || (ord.patient ? (ord.patient.uhid || ord.patient.id) : "") || "";
   var pPhone = ord.patient ? (ord.patient.phone || "") : (ord.phone || "");
+
+  var compactTests = (ord.tests || []).map(function(t) {
+    return {
+      id: t.id || "",
+      name: t.name || "",
+      category: t.category || "",
+      price: Number(t.price) || 0,
+      sampleType: t.sampleType || "",
+      department: t.department || "",
+      tat: t.tat || "",
+      fastingRequired: Boolean(t.fastingRequired)
+    };
+  });
 
   for (var c = 0; c < headers.length; c++) {
     var h = String(headers[c] || "").toLowerCase().trim();
@@ -1521,14 +1991,36 @@ function buildOrderRowFromHeaders(headers, ord) {
       row.push(ord.invoiceNumber || ord.id || "");
     } else if (h.indexOf("order id") >= 0 || h === "order #" || h === "ord id") {
       row.push(ord.id || ord.invoiceNumber || "");
-    } else if (h.indexOf("date") >= 0 || h.indexOf("time") >= 0) {
+    } else if (h.indexOf("appointment date") >= 0) {
+      row.push(ord.appointmentDate || "");
+    } else if (h.indexOf("appointment time") >= 0) {
+      row.push(ord.appointmentTime ? ("'" + ord.appointmentTime) : "");
+    } else if (h.indexOf("sample collected at") >= 0) {
+      row.push(ord.sampleCollectedAt || "");
+    } else if (h.indexOf("sample collected by") >= 0) {
+      row.push(ord.sampleCollectedBy || "");
+    } else if (h.indexOf("sample rejected reason") >= 0 || h.indexOf("rejection reason") >= 0) {
+      row.push(ord.sampleRejectedReason || "");
+    } else if (h.indexOf("sample collected") >= 0) {
+      row.push(ord.sampleCollected ? "YES" : "NO");
+    } else if (h.indexOf("updated at") >= 0 || h === "last updated") {
+      row.push(ord.updatedAt || ord.lastModified || new Date().toISOString());
+    } else if (h.indexOf("date") >= 0 || (h.indexOf("time") >= 0 && h.indexOf("sync") < 0)) {
       row.push(ord.createdAt || new Date().toISOString());
     } else if (h.indexOf("uhid") >= 0 || h.indexOf("patient id") >= 0 || h === "pid") {
       row.push(pUhid);
     } else if (h.indexOf("age/gender") >= 0 || h.indexOf("age / gender") >= 0 || h.indexOf("age & gender") >= 0 || h === "age/sex") {
+      var ageText = pAgeDisplay;
+      if (!ageText) {
+        var ageParts = [];
+        if (pAge !== "" && Number(pAge) > 0) ageParts.push(Number(pAge) + "Y");
+        if (pAgeMonths > 0) ageParts.push(pAgeMonths + "M");
+        if (pAgeDays > 0) ageParts.push(pAgeDays + "D");
+        ageText = ageParts.length > 0 ? ageParts.join(" ") : (pAge !== "" ? (pAge + "Y") : "");
+      }
       var agCombined = "";
-      if (pAge !== "" && pGender) agCombined = pAge + "Y / " + pGender;
-      else if (pAge !== "") agCombined = pAge + "Y";
+      if (ageText && pGender) agCombined = ageText + " / " + pGender;
+      else if (ageText) agCombined = ageText;
       else if (pGender) agCombined = pGender;
       row.push(agCombined);
     } else if (h === "age") {
@@ -1537,8 +2029,16 @@ function buildOrderRowFromHeaders(headers, ord) {
       row.push(pGender || "");
     } else if (h.indexOf("patient name") >= 0 || h === "patient" || h === "name" || h === "client" || h === "patient_name") {
       row.push(pName || "");
+    } else if (h.indexOf("whatsapp sent") >= 0 || (h.indexOf("whatsapp") >= 0 && h.indexOf("sent") >= 0)) {
+      row.push(ord.whatsappSent ? "YES" : "NO");
     } else if (h.indexOf("phone") >= 0 || h.indexOf("mobile") >= 0 || h.indexOf("contact") >= 0 || h.indexOf("whatsapp") >= 0) {
       row.push(pPhone || "");
+    } else if (h.indexOf("tests json") >= 0) {
+      row.push(JSON.stringify(compactTests));
+    } else if (h.indexOf("split payment json") >= 0) {
+      row.push(ord.splitPaymentDetails ? JSON.stringify(ord.splitPaymentDetails) : "");
+    } else if (h.indexOf("pcpndt json") >= 0) {
+      row.push(ord.pcpndtDetails ? JSON.stringify(ord.pcpndtDetails) : "");
     } else if (h.indexOf("test") >= 0 || h.indexOf("investigation") >= 0) {
       row.push(testsSummary || "Diagnostic Test");
     } else if (h.indexOf("beneficiary") >= 0) {
@@ -1551,6 +2051,14 @@ function buildOrderRowFromHeaders(headers, ord) {
       row.push(ord.discountReason || (Number(ord.discountAmount) > 0 ? (ord.patientStatusRemark ? ord.patientStatusRemark + " concession" : "Doctor reference concession") : ""));
     } else if (h.indexOf("discount") >= 0) {
       row.push(Number(ord.discountAmount) || 0);
+    } else if (h.indexOf("refund amount") >= 0) {
+      row.push(Number(ord.refundAmount) || 0);
+    } else if (h.indexOf("refund mode") >= 0) {
+      row.push(ord.refundMode || "");
+    } else if (h.indexOf("refund reason") >= 0) {
+      row.push(ord.refundReason || "");
+    } else if (h.indexOf("refund status") >= 0) {
+      row.push(ord.refundStatus || "");
     } else if (h.indexOf("net") >= 0 || h.indexOf("total") >= 0) {
       var explicitTotal = ord.totalAmount !== undefined && ord.totalAmount !== null ? Number(ord.totalAmount) : NaN;
       row.push(!isNaN(explicitTotal) ? explicitTotal : ((Number(ord.subtotal) || 0) - (Number(ord.discountAmount) || 0)));
@@ -1567,18 +2075,12 @@ function buildOrderRowFromHeaders(headers, ord) {
         pStat = (Number(ord.dueAmount) <= 0) ? "PAID" : ((Number(ord.paidAmount) > 0) ? "PARTIAL" : "DUE");
       }
       row.push(pStat);
-    } else if (h.indexOf("whatsapp sent") >= 0 || (h.indexOf("whatsapp") >= 0 && h.indexOf("sent") >= 0)) {
-      row.push(ord.whatsappSent ? "YES" : "NO");
-    } else if ((h === "status" || h.indexOf("diagnostic status") >= 0) && h.indexOf("payment") < 0 && h.indexOf("remark") < 0) {
+    } else if ((h === "status" || h.indexOf("diagnostic status") >= 0) && h.indexOf("payment") < 0 && h.indexOf("remark") < 0 && h.indexOf("refund") < 0) {
       row.push(ord.status || "ORDER_PLACED");
     } else if (h.indexOf("billed by") >= 0 || h.indexOf("staff") >= 0 || h.indexOf("created by") >= 0 || h.indexOf("operator") >= 0) {
       row.push(ord.createdByStaffName || "Reception Desk");
     } else if (h.indexOf("barcode") >= 0) {
       row.push(ord.barcode || ("ATL-BAR-" + (ord.invoiceNumber || ord.id || Date.now())));
-    } else if (h.indexOf("refund amount") >= 0) {
-      row.push(Number(ord.refundAmount) || 0);
-    } else if (h.indexOf("refund reason") >= 0) {
-      row.push(ord.refundReason || "");
     } else if (h.indexOf("remark") >= 0 || h.indexOf("intake") >= 0) {
       row.push(ord.patientStatusRemark || "");
     } else if (h.indexOf("sync") >= 0 || h.indexOf("timestamp") >= 0 || h.indexOf("updated") >= 0) {
@@ -1646,13 +2148,14 @@ function upsertPatientRecord(ss, patient) {
   var pRowData = [
     patient.id,
     patient.name || "",
-    patient.age || 0,
+    patient.age !== undefined && patient.age !== null ? patient.age : 0,
     patient.gender || "Male",
     patient.phone || "",
     patient.email || "",
     patient.address || "",
     patient.abhaId || "",
-    patient.registeredAt || new Date().toISOString()
+    patient.registeredAt || new Date().toISOString(),
+    patient.registeredCenterId || patient.centerId || "cnt-01"
   ];
 
   if (pIndex > 0) {
@@ -1905,6 +2408,8 @@ function upsertExpenseRecord(ss, exp) {
   if (!exp || !exp.id) return;
   var expS = getOrCreateSheet(ss, SHEET_NAMES.EXPENSES, getExpensesHeader());
   var eIndex = findRowIndexByColumnValue(expS, 1, exp.id);
+  var eCenterCode = exp.centerCode || "ATL-MAIN";
+  var eCenterId = exp.centerId || resolveCenterIdFromCode_(eCenterCode);
   var eRowData = [
     exp.id,
     exp.receiptNo || "",
@@ -1913,10 +2418,11 @@ function upsertExpenseRecord(ss, exp) {
     exp.title || "Operating Expense",
     exp.amount || 0,
     exp.paymentMode || "Cash",
-    exp.centerCode || "ATL-MAIN",
+    eCenterCode,
     exp.recordedByStaffName || "Center Manager",
     exp.notes || "",
-    new Date().toISOString()
+    new Date().toISOString(),
+    eCenterId
   ];
 
   if (eIndex > 0) {
@@ -1973,6 +2479,7 @@ function upsertStaffRecord(ss, staffMember) {
   var targetPhone = String(staffMember.phone || "").replace(/[^0-9]/g, "");
 
   var foundRowIdx = -1;
+  var existingPass = "";
   var dupRowsToDelete = [];
 
   for (var i = 1; i < sData.length; i++) {
@@ -1989,6 +2496,7 @@ function upsertStaffRecord(ss, staffMember) {
     if (isMatch) {
       if (foundRowIdx === -1) {
         foundRowIdx = i + 1;
+        existingPass = cPass > 0 ? String(row[cPass - 1] || "").trim() : "";
       } else {
         dupRowsToDelete.push(i + 1);
       }
@@ -2003,6 +2511,9 @@ function upsertStaffRecord(ss, staffMember) {
   var rowLen = Math.max(headers.length, 15);
   var rowData = new Array(rowLen).fill("");
 
+  var incomingPass = String(staffMember.password || "").trim();
+  var resolvedPass = incomingPass ? incomingPass : (foundRowIdx > 0 ? existingPass : "Atlas@123");
+
   rowData[cId - 1] = staffMember.id || "";
   rowData[cName - 1] = staffMember.name || "";
   rowData[cRole - 1] = staffMember.role || "Receptionist";
@@ -2010,7 +2521,7 @@ function upsertStaffRecord(ss, staffMember) {
   rowData[cShift - 1] = staffMember.shift || "";
   rowData[cSalary - 1] = staffMember.monthlySalary !== undefined ? staffMember.monthlySalary : 0;
   rowData[cUser - 1] = staffMember.username || "";
-  if (cPass > 0) rowData[cPass - 1] = staffMember.password || "Atlas@123";
+  if (cPass > 0) rowData[cPass - 1] = resolvedPass;
   rowData[cPhone - 1] = staffMember.phone || "";
   rowData[cEmail - 1] = staffMember.email || "";
   rowData[cStatus - 1] = staffMember.status || "Active";
@@ -2061,7 +2572,7 @@ function sanitizeReportJsonForSheet(rep) {
   for (var k in rep) {
     if (!Object.prototype.hasOwnProperty.call(rep, k)) continue;
     var val = rep[k];
-    if ((k === "doctorSignatureUrl" || k === "doctorSealUrl") && typeof val === "string" && val.indexOf("data:") === 0 && val.length > 4000) {
+    if ((k === "doctorSignatureUrl" || k === "doctorSealUrl") && typeof val === "string" && val.indexOf("data:") === 0 && val.length > 18000) {
       continue;
     }
     if (k === "attachments" && Array.isArray(val)) {
@@ -2137,13 +2648,14 @@ function fetchPatientsFromSheet(patSheet) {
       patients.push({
         id: String(pRow[0]).trim(),
         name: String(pRow[1] || "").trim(),
-        age: Number(pRow[2]) || 0,
+        age: pRow[2] !== "" && pRow[2] !== null ? (Number(pRow[2]) || 0) : 0,
         gender: String(pRow[3] || "Male").trim(),
         phone: String(pRow[4] || "").trim(),
         email: String(pRow[5] || "").trim(),
         address: String(pRow[6] || "").trim(),
         abhaId: String(pRow[7] || "").trim(),
-        registeredAt: String(pRow[8] || new Date().toISOString())
+        registeredAt: String(pRow[8] || new Date().toISOString()),
+        registeredCenterId: String(pRow[9] || "cnt-01").trim()
       });
     }
   }
@@ -2408,7 +2920,9 @@ function fetchStaffFromSheet(staffSheet) {
       monthlySalary: salVal,
       hourlyRate: Math.round(salVal / 160),
       username: sUser,
-      password: sPassVal || "Atlas@123",
+      // Security: never expose plaintext staff credentials in browser snapshot responses
+      password: "",
+      hasCustomPassword: Boolean(sPassVal && sPassVal !== "Atlas@123"),
       phone: String(sRow[cPhone] || "").trim(),
       email: String(sRow[cEmail] || "").trim(),
       status: String(sRow[cStatus] || "Active").trim(),
@@ -2424,7 +2938,7 @@ function fetchStaffFromSheet(staffSheet) {
       staff.push(staffObj);
     } else {
       var exist = seenMap[dedupKey];
-      if (sPassVal && sPassVal !== "Atlas@123") exist.password = sPassVal;
+      if (sPassVal && sPassVal !== "Atlas@123") exist.hasCustomPassword = true;
       if (staffObj.name) exist.name = staffObj.name;
       if (staffObj.role) exist.role = staffObj.role;
       if (staffObj.monthlySalary > 0) {
@@ -2493,7 +3007,7 @@ function fetchReportsFromSheet(repSheet) {
       testName: String(parsed.testName || row[3] || "Diagnostic Investigation").trim(),
       patientId: String(parsed.patientId || row[4] || "").trim(),
       patientName: String(parsed.patientName || row[5] || "").trim(),
-      patientAge: Number(parsed.patientAge) || 0,
+      patientAge: parsed.patientAge !== undefined && parsed.patientAge !== null ? Number(parsed.patientAge) : 0,
       patientGender: String(parsed.patientGender || "Male").trim(),
       category: String(parsed.category || "Radiology").trim(),
       findingsHtml: String(parsed.findingsHtml || "").trim(),
@@ -2504,13 +3018,17 @@ function fetchReportsFromSheet(repSheet) {
       doctorRegistrationNo: String(parsed.doctorRegistrationNo || "DMC / 48291").trim(),
       doctorSignatureUrl: parsed.doctorSignatureUrl || undefined,
       doctorSealUrl: parsed.doctorSealUrl || undefined,
+      authorizedByRole: parsed.authorizedByRole || undefined,
+      isAmended: Boolean(parsed.isAmended),
+      amendments: Array.isArray(parsed.amendments) ? parsed.amendments : undefined,
+      structuredResults: Array.isArray(parsed.structuredResults) ? parsed.structuredResults : undefined,
       status: statusVal === "AUTHORIZED" ? "AUTHORIZED" : "DRAFT",
       authorizedAt: String(parsed.authorizedAt || row[8] || "").trim() || undefined,
       attachments: Array.isArray(parsed.attachments) ? parsed.attachments : [],
       analyzerGenerated: Boolean(parsed.analyzerGenerated),
       fontSize: parsed.fontSize !== undefined ? Number(parsed.fontSize) : undefined,
       lineHeight: parsed.lineHeight !== undefined ? Number(parsed.lineHeight) : undefined,
-      updatedAt: String(row[9] || "").trim() || undefined
+      updatedAt: String(parsed.updatedAt || row[9] || "").trim() || undefined
     });
   }
   return list;
@@ -2626,29 +3144,46 @@ function fetchAllOrdersFromSheets(ss) {
       var colId = -1, colInv = -1, colDate = -1, colUhid = -1, colName = -1, colAge = -1, colGender = -1, colPhone = -1;
       var colTests = -1, colSubtotal = -1, colDiscount = -1, colTotal = -1, colPaid = -1, colDue = -1, colPayMode = -1, colPayStatus = -1;
       var colStatus = -1, colDoc = -1, colBeneficiary = -1, colStaff = -1, colBarcode = -1, colRemark = -1, colDiscountReason = -1, colWhatsApp = -1;
+      var colApptDate = -1, colApptTime = -1, colSampleCollected = -1, colSampleCollectedAt = -1, colSampleCollectedBy = -1, colSampleRejectedReason = -1;
+      var colRefundAmount = -1, colRefundMode = -1, colRefundReason = -1, colRefundStatus = -1;
+      var colTestsJson = -1, colSplitJson = -1, colPcpndtJson = -1, colUpdatedAt = -1;
 
       for (var c = 0; c < headerRow.length; c++) {
         var h = headerRow[c];
         if (h.indexOf("order id") >= 0 || h === "order #" || h === "ord id") colId = c;
         else if (h.indexOf("invoice") >= 0 || h === "inv" || h.indexOf("bill no") >= 0 || h.indexOf("bill #") >= 0) colInv = c;
+        else if (h.indexOf("appointment date") >= 0) colApptDate = c;
+        else if (h.indexOf("appointment time") >= 0) colApptTime = c;
+        else if (h.indexOf("sample collected at") >= 0) colSampleCollectedAt = c;
+        else if (h.indexOf("sample collected by") >= 0) colSampleCollectedBy = c;
+        else if (h.indexOf("sample rejected reason") >= 0 || h.indexOf("rejection reason") >= 0) colSampleRejectedReason = c;
+        else if (h.indexOf("sample collected") >= 0) colSampleCollected = c;
+        else if (h.indexOf("updated at") >= 0 || h === "last updated") colUpdatedAt = c;
         else if ((h.indexOf("date") >= 0 || h.indexOf("time") >= 0) && h.indexOf("sync") < 0 && h.indexOf("timestamp") < 0) colDate = c;
         else if (h.indexOf("uhid") >= 0 || h.indexOf("patient id") >= 0 || h === "pid") colUhid = c;
         else if (h.indexOf("patient name") >= 0 || h === "patient" || h === "name" || h === "client" || h === "patient_name") colName = c;
         else if (h.indexOf("age/gender") >= 0 || h.indexOf("age / gender") >= 0 || h.indexOf("age & gender") >= 0 || h === "age/sex") { colAge = c; colGender = c; }
         else if (h === "age") colAge = c;
         else if (h === "gender" || h === "sex") colGender = c;
-        else if (h.indexOf("phone") >= 0 || h.indexOf("mobile") >= 0 || h.indexOf("contact") >= 0 || (h.indexOf("whatsapp") >= 0 && h.indexOf("sent") < 0)) colPhone = c;
+        else if (h.indexOf("whatsapp sent") >= 0 || (h.indexOf("whatsapp") >= 0 && h.indexOf("sent") >= 0)) colWhatsApp = c;
+        else if (h.indexOf("phone") >= 0 || h.indexOf("mobile") >= 0 || h.indexOf("contact") >= 0 || h.indexOf("whatsapp") >= 0) colPhone = c;
+        else if (h.indexOf("tests json") >= 0) colTestsJson = c;
+        else if (h.indexOf("split payment json") >= 0) colSplitJson = c;
+        else if (h.indexOf("pcpndt json") >= 0) colPcpndtJson = c;
         else if (h.indexOf("test") >= 0 || h.indexOf("investigation") >= 0) colTests = c;
         else if (h.indexOf("subtotal") >= 0 || h.indexOf("mrp") >= 0 || h.indexOf("gross") >= 0) colSubtotal = c;
         else if (h.indexOf("discount reason") >= 0 || h.indexOf("discount note") >= 0 || h.indexOf("concession reason") >= 0 || h.indexOf("concession note") >= 0) colDiscountReason = c;
         else if (h.indexOf("discount") >= 0) colDiscount = c;
+        else if (h.indexOf("refund amount") >= 0) colRefundAmount = c;
+        else if (h.indexOf("refund mode") >= 0) colRefundMode = c;
+        else if (h.indexOf("refund reason") >= 0) colRefundReason = c;
+        else if (h.indexOf("refund status") >= 0) colRefundStatus = c;
         else if (h.indexOf("net") >= 0 || h.indexOf("total") >= 0) colTotal = c;
         else if (h.indexOf("paid") >= 0) colPaid = c;
         else if (h.indexOf("due") >= 0 || h.indexOf("balance") >= 0) colDue = c;
         else if ((h.indexOf("mode") >= 0 || h === "payment mode" || h === "pay mode") && h.indexOf("status") < 0) colPayMode = c;
         else if (h.indexOf("payment status") >= 0 || h.indexOf("pay status") >= 0) colPayStatus = c;
-        else if (h.indexOf("whatsapp sent") >= 0 || (h.indexOf("whatsapp") >= 0 && h.indexOf("sent") >= 0)) colWhatsApp = c;
-        else if ((h === "status" || h.indexOf("diagnostic status") >= 0) && h.indexOf("payment") < 0 && h.indexOf("remark") < 0) colStatus = c;
+        else if ((h === "status" || h.indexOf("diagnostic status") >= 0) && h.indexOf("payment") < 0 && h.indexOf("remark") < 0 && h.indexOf("refund") < 0) colStatus = c;
         else if (h.indexOf("beneficiary") >= 0) colBeneficiary = c;
         else if (h.indexOf("doctor") >= 0 || h.indexOf("referr") >= 0) colDoc = c;
         else if (h.indexOf("billed by") >= 0 || h.indexOf("staff") >= 0 || h.indexOf("operator") >= 0 || h.indexOf("created by") >= 0) colStaff = c;
@@ -2675,6 +3210,9 @@ function fetchAllOrdersFromSheets(ss) {
         var rawUhid = "";
         var rawName = "";
         var pAge = 30;
+        var pAgeMonths = undefined;
+        var pAgeDays = undefined;
+        var pAgeDisplay = undefined;
         var pGender = "Male";
         var pPhone = "";
         var tName = "Diagnostic Test";
@@ -2684,12 +3222,45 @@ function fetchAllOrdersFromSheets(ss) {
         var paid = 0;
         var due = 0;
         var payMode = "Cash";
+        var resolvedPayStatus = "";
         var status = "ORDER_PLACED";
         var docName = "Direct Walk-in";
         var beneficiary = "Direct Walk-in";
         var billedBy = "Reception Desk";
         var barcode = "";
         var remark = "";
+        var sheetCenterCode = (name.replace("Orders_", "").replace(/_/g, "-") || "ATL-MAIN");
+        var resolvedCenterId = resolveCenterIdFromCode_(sheetCenterCode);
+
+        var toIsoDateCell = function(val) {
+          if (!val) return "";
+          if (val instanceof Date) {
+            return (typeof Utilities !== "undefined" && Utilities.formatDate)
+              ? Utilities.formatDate(val, "Asia/Kolkata", "yyyy-MM-dd'T'HH:mm:ss.SSSXXX")
+              : val.toISOString();
+          }
+          return String(val || "").trim();
+        };
+
+        var toDateOnly = function(val) {
+          if (!val) return "";
+          if (val instanceof Date) {
+            return (typeof Utilities !== "undefined" && Utilities.formatDate)
+              ? Utilities.formatDate(val, "Asia/Kolkata", "yyyy-MM-dd")
+              : val.toISOString().slice(0, 10);
+          }
+          var s = String(val || "").trim();
+          if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+          if (s.indexOf("GMT") >= 0 || !isNaN(new Date(s).getTime())) {
+            var d = new Date(s);
+            if (!isNaN(d.getTime())) {
+              return (typeof Utilities !== "undefined" && Utilities.formatDate)
+                ? Utilities.formatDate(d, "Asia/Kolkata", "yyyy-MM-dd")
+                : d.toISOString().slice(0, 10);
+            }
+          }
+          return s;
+        };
 
         if (isOldShiftedRow) {
           rawId = String(row[0] || "");
@@ -2727,20 +3298,41 @@ function fetchAllOrdersFromSheets(ss) {
         } else {
           rawId = colId >= 0 ? String(row[colId] || "") : "";
           rawInv = colInv >= 0 ? String(row[colInv] || "") : String(row[0] || "");
-          rawDate = colDate >= 0 ? String(row[colDate] || "") : "";
+          var rawDateCell = colDate >= 0 ? row[colDate] : "";
+          if (rawDateCell instanceof Date) {
+            rawDate = (typeof Utilities !== "undefined" && Utilities.formatDate)
+              ? Utilities.formatDate(rawDateCell, "Asia/Kolkata", "yyyy-MM-dd'T'HH:mm:ss.SSSXXX")
+              : rawDateCell.toISOString();
+          } else {
+            rawDate = String(rawDateCell || "");
+          }
           rawUhid = colUhid >= 0 ? String(row[colUhid] || "") : "";
           rawName = colName >= 0 ? String(row[colName] || "") : "";
 
-          // Age & Gender
+          // Age & Gender (preserve explicit 0 age, months & days for infants)
           if (colAge >= 0 && colAge === colGender) {
             var agStr = String(row[colAge] || "");
-            var aMatch = agStr.match(/(\d+)Y?/i);
-            if (aMatch) pAge = parseInt(aMatch[1], 10);
+            var yMatch = agStr.match(/(\d+)\s*Y/i);
+            var mMatch = agStr.match(/(\d+)\s*M/i);
+            var dMatch = agStr.match(/(\d+)\s*D/i);
+            if (yMatch || mMatch || dMatch) {
+              pAge = yMatch ? parseInt(yMatch[1], 10) : 0;
+              if (mMatch) pAgeMonths = parseInt(mMatch[1], 10);
+              if (dMatch) pAgeDays = parseInt(dMatch[1], 10);
+              var dispParts = [];
+              if (pAge > 0) dispParts.push(pAge + "Y");
+              if (pAgeMonths) dispParts.push(pAgeMonths + "M");
+              if (pAgeDays) dispParts.push(pAgeDays + "D");
+              pAgeDisplay = dispParts.length > 0 ? dispParts.join(" ") : "0Y";
+            } else {
+              var numOnlyMatch = agStr.match(/^\s*(\d+)/);
+              if (numOnlyMatch) pAge = parseInt(numOnlyMatch[1], 10);
+            }
             if (agStr.toLowerCase().indexOf("female") >= 0) pGender = "Female";
             else if (agStr.toLowerCase().indexOf("other") >= 0) pGender = "Other";
             else if (agStr.toLowerCase().indexOf("male") >= 0) pGender = "Male";
           } else {
-            pAge = colAge >= 0 ? (Number(row[colAge]) || 30) : 30;
+            pAge = (colAge >= 0 && row[colAge] !== "" && row[colAge] !== null && row[colAge] !== undefined && !isNaN(Number(row[colAge]))) ? Number(row[colAge]) : 30;
             pGender = colGender >= 0 ? String(row[colGender] || "Male") : "Male";
           }
 
@@ -2764,7 +3356,7 @@ function fetchAllOrdersFromSheets(ss) {
           if (payMode === "PAID" || payMode === "DUE" || payMode === "PARTIAL" || !payMode) {
             payMode = "Cash";
           }
-          var resolvedPayStatus = colPayStatus >= 0 ? String(row[colPayStatus] || "").trim() : "";
+          resolvedPayStatus = colPayStatus >= 0 ? String(row[colPayStatus] || "").trim() : "";
           if (!resolvedPayStatus || resolvedPayStatus === "Cash" || resolvedPayStatus === "UPI / QR") {
             resolvedPayStatus = due <= 0 ? "PAID" : (paid > 0 ? "PARTIAL" : "DUE");
           }
@@ -2774,6 +3366,10 @@ function fetchAllOrdersFromSheets(ss) {
           billedBy = colStaff >= 0 ? String(row[colStaff] || "Reception Desk") : "Reception Desk";
           barcode = colBarcode >= 0 ? String(row[colBarcode] || "") : "";
           remark = colRemark >= 0 ? String(row[colRemark] || "") : "";
+        }
+
+        if (!resolvedPayStatus) {
+          resolvedPayStatus = due <= 0 ? "PAID" : (paid > 0 ? "PARTIAL" : "DUE");
         }
 
         var cleanInv = String(rawInv || "").trim();
@@ -2810,7 +3406,15 @@ function fetchAllOrdersFromSheets(ss) {
         var cleanStaff = billedBy || "Reception Desk";
 
         var splitTests = [];
-        if (tName && tName.indexOf(",") >= 0) {
+        if (colTestsJson >= 0 && row[colTestsJson]) {
+          try {
+            var parsedTestsJson = JSON.parse(String(row[colTestsJson]));
+            if (Array.isArray(parsedTestsJson) && parsedTestsJson.length > 0) {
+              splitTests = parsedTestsJson;
+            }
+          } catch (e) {}
+        }
+        if (splitTests.length === 0 && tName && tName.indexOf(",") >= 0) {
           var tParts = tName.split(",");
           for (var ti = 0; ti < tParts.length; ti++) {
             var tpName = tParts[ti].trim();
@@ -2827,34 +3431,44 @@ function fetchAllOrdersFromSheets(ss) {
           splitTests = [{ id: "t-01", name: tName || "Diagnostic Test", price: subtotal }];
         }
 
-        var apptDateStr = "";
-        if (rawDate) {
-          if (rawDate.indexOf("T") >= 0) {
-            apptDateStr = rawDate.split("T")[0];
-          } else {
-            var dParsed = new Date(rawDate);
-            if (!isNaN(dParsed.getTime())) {
-              var pY = dParsed.getFullYear();
-              var pM = String(dParsed.getMonth() + 1);
-              if (pM.length < 2) pM = "0" + pM;
-              var pD = String(dParsed.getDate());
-              if (pD.length < 2) pD = "0" + pD;
-              apptDateStr = pY + "-" + pM + "-" + pD;
-            }
-          }
+        var splitPayDetails = undefined;
+        if (colSplitJson >= 0 && row[colSplitJson]) {
+          try { splitPayDetails = JSON.parse(String(row[colSplitJson])); } catch (e) {}
         }
+        var pcpndtDetails = undefined;
+        if (colPcpndtJson >= 0 && row[colPcpndtJson]) {
+          try { pcpndtDetails = JSON.parse(String(row[colPcpndtJson])); } catch (e) {}
+        }
+
+        var apptDateStr = (colApptDate >= 0 && row[colApptDate]) ? toDateOnly(row[colApptDate]) : toDateOnly(rawDate);
+        var apptTimeStr = (colApptTime >= 0 && row[colApptTime]) ? formatTimeCell(row[colApptTime]) : undefined;
+        var whatsappSentVal = colWhatsApp >= 0 ? (String(row[colWhatsApp] || "").trim().toUpperCase() === "YES" || row[colWhatsApp] === true) : false;
+        var sampleCollectedVal = colSampleCollected >= 0 ? (String(row[colSampleCollected] || "").trim().toUpperCase() === "YES" || row[colSampleCollected] === true) : (status !== "ORDER_PLACED");
+        var sampleCollectedAtVal = (colSampleCollectedAt >= 0 && row[colSampleCollectedAt]) ? toIsoDateCell(row[colSampleCollectedAt]) : undefined;
+        var sampleCollectedByVal = (colSampleCollectedBy >= 0 && row[colSampleCollectedBy]) ? String(row[colSampleCollectedBy]).trim() : undefined;
+        var sampleRejectedReasonVal = (colSampleRejectedReason >= 0 && row[colSampleRejectedReason]) ? String(row[colSampleRejectedReason]).trim() : undefined;
+        var refundAmtVal = colRefundAmount >= 0 ? (Number(String(row[colRefundAmount] || "0").replace(/[^0-9.-]/g, "")) || 0) : 0;
+        var refundModeVal = (colRefundMode >= 0 && row[colRefundMode]) ? String(row[colRefundMode]).trim() : undefined;
+        var refundReasonVal = (colRefundReason >= 0 && row[colRefundReason]) ? String(row[colRefundReason]).trim() : "";
+        var refundStatusVal = (colRefundStatus >= 0 && row[colRefundStatus]) ? String(row[colRefundStatus]).trim() : undefined;
+        var updatedAtVal = (colUpdatedAt >= 0 && row[colUpdatedAt]) ? toIsoDateCell(row[colUpdatedAt]) : undefined;
 
         if (!cleanInv || String(cleanInv).trim().toLowerCase() === "invoice no" || String(row[0] || "").trim().toLowerCase() === "invoice no") continue;
         orders.push({
           id: cleanId,
           invoiceNumber: cleanInv,
           createdAt: rawDate || new Date().toISOString(),
+          updatedAt: updatedAtVal,
           appointmentDate: apptDateStr || undefined,
+          appointmentTime: apptTimeStr || undefined,
           patientId: rawUhid || "",
           patient: {
             id: rawUhid || "",
             name: rawName || "",
             age: pAge,
+            ageMonths: pAgeMonths,
+            ageDays: pAgeDays,
+            ageDisplay: pAgeDisplay,
             gender: pGender,
             phone: pPhone
           },
@@ -2866,17 +3480,26 @@ function fetchAllOrdersFromSheets(ss) {
           dueAmount: due,
           paymentMode: payMode,
           paymentStatus: resolvedPayStatus,
+          splitPaymentDetails: splitPayDetails,
+          pcpndtDetails: pcpndtDetails,
           status: status,
+          sampleCollected: sampleCollectedVal,
+          sampleCollectedAt: sampleCollectedAtVal,
+          sampleCollectedBy: sampleCollectedByVal,
+          sampleRejectedReason: sampleRejectedReasonVal,
+          whatsappSent: whatsappSentVal,
           referringDoctorName: docName,
           commissionBeneficiaryName: beneficiary || undefined,
           createdByStaffName: cleanStaff,
           barcode: barcode || ("ATL-BAR-" + cleanInv),
           patientStatusRemark: remark,
           discountReason: colDiscountReason >= 0 ? String(row[colDiscountReason] || "") : (discount > 0 ? (remark ? remark + " concession" : "Doctor reference concession") : ""),
-          refundAmount: 0,
-          refundReason: "",
-          centerId: "cnt-01",
-          centerCode: (name.replace("Orders_", "").replace(/_/g, "-") || "ATL-MAIN"),
+          refundAmount: refundAmtVal,
+          refundMode: refundModeVal,
+          refundReason: refundReasonVal,
+          refundStatus: refundStatusVal,
+          centerId: resolvedCenterId,
+          centerCode: sheetCenterCode,
           syncedToGoogleSheets: true
         });
       }
@@ -3023,11 +3646,17 @@ function fetchDeletedTombstones(ss) {
     deletedPatientIds: [],
     deletedExpenseIds: [],
     deletedAppointmentIds: [],
+    deletedStaffIds: [],
+    deletedRosterIds: [],
+    deletedDoctorIds: [],
     pendingDeleteOrders: [],
     deletedOrderSet: {},
     deletedPatientSet: {},
     deletedExpenseSet: {},
     deletedAppointmentSet: {},
+    deletedStaffSet: {},
+    deletedRosterSet: {},
+    deletedDoctorSet: {},
     pendingOrderMap: {}
   };
   try {
@@ -3082,6 +3711,15 @@ function fetchDeletedTombstones(ss) {
       } else if (type === "APPOINTMENT" && state === "DELETED" && eid) {
         result.deletedAppointmentIds.push(eid);
         result.deletedAppointmentSet[eid.toLowerCase()] = true;
+      } else if (type === "STAFF" && state === "DELETED" && eid) {
+        result.deletedStaffIds.push(eid);
+        result.deletedStaffSet[eid.toLowerCase()] = true;
+      } else if (type === "DOCTOR_ROSTER" && state === "DELETED" && eid) {
+        result.deletedRosterIds.push(eid);
+        result.deletedRosterSet[eid.toLowerCase()] = true;
+      } else if (type === "DOCTOR" && state === "DELETED" && eid) {
+        result.deletedDoctorIds.push(eid);
+        result.deletedDoctorSet[eid.toLowerCase()] = true;
       }
     }
   } catch (err) {}

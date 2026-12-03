@@ -436,7 +436,7 @@ export const CLINICAL_TEMPLATES: ClinicalTemplate[] = [
 <p></p>
 <p><strong>Please note that all anomalies cannot be detected all the times due to various technical and circumstantial reasons like gestation period, fetal position, quantity of liquor, fetal movements, maternal abdominal wall thickness and tissue echogenicity. Therefore, All Congenital anomalies CANNOT BE DETECTED BY ULTRASONOGRAPHY esp. cardiac, ear, spina bifida occulta, Mental retardation, metabolic anomalies. Fetal cardiac Doppler is done separately to rule out cardiac anomalies.</strong></p>
 <p></p>
-<p>(I <strong>Dr. ____________ </strong>declares that while conducting the sonography <strong>Mrs</strong>. I have neither detected nor disclosed the sex of the fetus to anybody in any manner.)</p>`,
+<p><strong>PCPNDT Declaration:</strong> In compliance with the PCPNDT Act, fetal sex has neither been determined nor disclosed to anyone during or after this ultrasonography examination.</p>`,
     defaultImpression: '',
     defaultRecommendations: ''
   },
@@ -1028,17 +1028,17 @@ export const CLINICAL_TEMPLATES: ClinicalTemplate[] = [
     name: "BILATERAL UPPER LIMB ARTERIAL SYSTEM",
     category: "Radiology",
     department: "Color Doppler",
-    htmlContent: `<h3 style="text-align: center;"><u><strong>BILATERAL UPPER LIMB ARTERIAL SYSTEM.</strong></u></h3>
+    htmlContent: `<h3 style="text-align: center;"><u><strong>UPPER LIMB ARTERIAL DOPPLER STUDY</strong></u></h3>
 <p></p>
-<p>B - Mode &amp; colour doppler study of arterial system of right upper limb performed with high frequency (7 to 11 MHz) linear probe.</p>
+<p>B - Mode &amp; colour doppler study of arterial system of <strong>[Bilateral / Right / Left]</strong> upper limb performed with high frequency (7 to 11 MHz) linear probe.</p>
 <p></p>
 <p>Findings:-</p>
 <p></p>
-<p>Bilateral  subclavian, axillary, brachial, radial and ulnar artery shows normal colour flow, spectrum and velocity.</p>
+<p>Subclavian, axillary, brachial, radial and ulnar arteries show normal colour flow, spectrum and velocity.</p>
 <p></p>
 <p>No evidence of thrombus noted.</p>
 <p></p>
-<p><strong>Impression :- Normal bilateral upper limb arterial doppler study.</strong></p>
+<p><strong>Impression :- Normal upper limb arterial doppler study.</strong></p>
 <p></p>
 <p><strong>Adv- Clinical correlation and further evaluation.</strong></p>`,
     defaultImpression: '',
@@ -1049,20 +1049,20 @@ export const CLINICAL_TEMPLATES: ClinicalTemplate[] = [
     name: "USG UPPER LIMB ARTERIAL VENOUS SYSTEM",
     category: "Radiology",
     department: "Color Doppler",
-    htmlContent: `<h3 style="text-align: center;"><u><strong>BILATERAL UPPER LIMB (ARTERIAL + VENOUS) SYSTEM.</strong></u></h3>
+    htmlContent: `<h3 style="text-align: center;"><u><strong>UPPER LIMB (ARTERIAL + VENOUS) DOPPLER SYSTEM</strong></u></h3>
 <p></p>
-<p>B - Mode &amp; colour doppler study of arterial and venous  system of left upper limb performed with high frequency (7 to 11 MHz) linear probe.</p>
+<p>B - Mode &amp; colour doppler study of arterial and venous system of <strong>[Bilateral / Right / Left]</strong> upper limb performed with high frequency (7 to 11 MHz) linear probe.</p>
 <p></p>
 <p><strong>Findings:-</strong></p>
 <p></p>
-<p>Bilateral  subclavian, axillary, brachial, radial and ulnar artery shows normal colour flow, spectrum and velocity.</p>
+<p>Subclavian, axillary, brachial, radial and ulnar arteries show normal colour flow, spectrum and velocity.</p>
 <p></p>
-<p>Vessels (venous) examined are subclavian vein, axillary, cephalic, basilic, radial, ulnar veins which are normal in coarse and caliber &amp; are normally compressible.</p>
+<p>Vessels (venous) examined are subclavian vein, axillary, cephalic, basilic, radial, ulnar veins which are normal in course and caliber &amp; are normally compressible.</p>
 <p></p>
 <p><strong>No evidence of thrombus noted.</strong></p>
 <p></p>
 <p><strong>Impression :-</strong></p>
-<p><strong>Normal bilateral upper limb arterial and venous doppler study.</strong></p>
+<p><strong>Normal upper limb arterial and venous doppler study.</strong></p>
 <p></p>
 <p><strong>Adv- Clinical correlation and further evaluation.</strong></p>`,
     defaultImpression: '',
@@ -1123,7 +1123,7 @@ export const CLINICAL_TEMPLATES: ClinicalTemplate[] = [
 <p>difficulties related to fetal position, amniotic fluid volume, fetal movement and abdominal</p>
 <p>wall thickness. Therefore, all fetal anomalies may not necessarily be detected at every examination).</p>
 <p></p>
-<p> I, <strong>Dr. ____________ </strong>declare that while conducting USG on <strong>MRS. </strong>I have neither detected nor disclosed the sex of her fetus to anybody in any manner.</p>`,
+<p><strong>PCPNDT Declaration:</strong> In compliance with the PCPNDT Act, fetal sex has neither been determined nor disclosed to anyone during or after this ultrasonography examination.</p>`,
     defaultImpression: '',
     defaultRecommendations: ''
   },
@@ -1132,19 +1132,16 @@ export const CLINICAL_TEMPLATES: ClinicalTemplate[] = [
     name: "USG BREAST (MAMMOGRAPHY)",
     category: "Radiology",
     department: "Mammography",
-    htmlContent: `<h3 style="text-align: center;"><u><strong>USG RIGHT BREAST</strong></u></h3>
+    htmlContent: `<h3 style="text-align: center;"><u><strong>SONOMAMMOGRAPHY / USG BREAST ([RIGHT / LEFT / BILATERAL])</strong></u></h3>
 <p></p>
-<p>Right breast parenchyma show normal fibrofatty and glandular tissue.</p>
+<p><strong>Side Examined:</strong> [Right / Left / Bilateral]</p>
+<p>Breast parenchyma shows normal fibrofatty and glandular tissue echotexture.</p>
+<p>No focal solid or cystic space-occupying lesion seen.</p>
+<p>Retroareolar ducts appear normal in caliber (no ductal ectasia or intraductal mass).</p>
+<p>Bilateral axillary regions are unremarkable with no significant lymphadenopathy.</p>
 <p></p>
-<p>No focal lesion seen in bilateral breast.</p>
-<p></p>
-<p><strong>Right retroareolar duct (max. diameter 2.9 mm) appears prominent .</strong></p>
-<p></p>
-<p>Right  axillary regions are unremarkable.</p>
-<p></p>
-<p><strong>IMPRESSION – Mild retroaereolar ductal prominence likely physiological in the lactating state.</strong></p>
-<p></p>
-<p><strong> ADV – Kindly correlate clinically.</strong></p>`,
+<p><strong>IMPRESSION – No remarkable sonographic abnormality detected (BIRADS-I).</strong></p>
+<p><strong>ADV – Kindly correlate clinically.</strong></p>`,
     defaultImpression: '',
     defaultRecommendations: ''
   },
@@ -1228,7 +1225,7 @@ export const CLINICAL_TEMPLATES: ClinicalTemplate[] = [
 <p><strong>Advice:  Target scan between 19 to 22 wks.</strong></p>
 <p><strong>This is not anomaly scan</strong></p>
 <p></p>
-<p>I, <strong>Dr ____________ </strong>. declare that while conducting USG on <strong>Mrs. </strong> I have neither detected nor disclosed the sex of her fetus to anybody in any manner</p>`,
+<p><strong>PCPNDT Declaration:</strong> In compliance with the PCPNDT Act, fetal sex has neither been determined nor disclosed to anyone during or after this ultrasonography examination.</p>`,
     defaultImpression: '',
     defaultRecommendations: ''
   },
@@ -1405,7 +1402,7 @@ export const CLINICAL_TEMPLATES: ClinicalTemplate[] = [
 <p>difficulties related to fetal position, amniotic fluid volume, fetal movement and abdominal</p>
 <p>wall thickness. Therefore, all fetal anomalies may not necessarily be detected at every examination).</p>
 <p></p>
-<p><strong> I, Dr. ____________ declare that while conducting USG on MRS. I have neither detected nor disclosed the sex of her fetus to anybody in any manner.</strong></p>`,
+<p><strong>PCPNDT Declaration:</strong> In compliance with the PCPNDT Act, fetal sex has neither been determined nor disclosed to anyone during or after this ultrasonography examination.</p>`,
     defaultImpression: '',
     defaultRecommendations: ''
   },
@@ -1467,7 +1464,7 @@ export const CLINICAL_TEMPLATES: ClinicalTemplate[] = [
 <p>difficulties related to fetal position, amniotic fluid volume, fetal movement and abdominal</p>
 <p>wall thickness. Therefore, all fetal anomalies may not necessarily be detected at every examination).</p>
 <p></p>
-<p> I, <strong>Dr. ____________ </strong>declare that while conducting USG on <strong>MRS. </strong>I have neither detected nor disclosed the sex of her fetus to anybody in any manner.</p>`,
+<p><strong>PCPNDT Declaration:</strong> In compliance with the PCPNDT Act, fetal sex has neither been determined nor disclosed to anyone during or after this ultrasonography examination.</p>`,
     defaultImpression: '',
     defaultRecommendations: ''
   },
@@ -1559,7 +1556,7 @@ export const CLINICAL_TEMPLATES: ClinicalTemplate[] = [
 <p>difficulties related to fetal position, amniotic fluid volume, fetal movement and abdominal</p>
 <p>wall thickness. Therefore, all fetal anomalies may not necessarily be detected at every examination).</p>
 <p></p>
-<p> I, <strong>Dr. ____________  </strong>declare that while conducting USG on <strong>MRS.</strong>  I have neither detected nor disclosed the sex of her fetus to anybody in any manner.</p>`,
+<p><strong>PCPNDT Declaration:</strong> In compliance with the PCPNDT Act, fetal sex has neither been determined nor disclosed to anyone during or after this ultrasonography examination.</p>`,
     defaultImpression: '',
     defaultRecommendations: ''
   },
@@ -1760,33 +1757,17 @@ export const CLINICAL_TEMPLATES: ClinicalTemplate[] = [
     name: "USG SHOULDER (ROTATOR CUFF)",
     category: "Radiology",
     department: "Sonography / USG",
-    htmlContent: `<h3 style="text-align: center;"><u><strong>SONOGRAPHY – LEFT SHOULDER (ROTATOR CUFF)</strong></u></h3>
+    htmlContent: `<h3 style="text-align: center;"><u><strong>SONOGRAPHY – [RIGHT / LEFT] SHOULDER (ROTATOR CUFF)</strong></u></h3>
 <p></p>
-<p>Left subscapularis, supra-spinatus infra-spinatus tendon appear normal in sonomorphology.</p>
+<p>Subscapularis, supraspinatus, and infraspinatus tendons appear normal in sonomorphology.</p>
+<p>Long head of biceps tendon is located normally within the bicipital groove with intact fibrillar pattern.</p>
+<p>Acromioclavicular joint appears normal.</p>
+<p>No obvious full-thickness or partial-thickness tendon tear seen.</p>
+<p>No obvious peritendinous collection, subacromial-subdeltoid bursal fluid, or increased vascularity noted.</p>
+<p>Visualized muscles show normal sonomorphology with no focal collection or mass lesion.</p>
 <p></p>
-<p>Left long head of bicep Tendon present in bicipital grove.</p>
-<p></p>
-<p>Bicipital grove appears normal.</p>
-<p></p>
-<p>Tendon appears normal in sonomorphology.</p>
-<p></p>
-<p>Left subscapularis, infra-spinatus tendon appear normal in sonomorphology.</p>
-<p></p>
-<p>Left acromio-clavicular joint appears normal.</p>
-<p></p>
-<p>No obvious tendon tear seen.</p>
-<p></p>
-<p>No obvious peritendinous collection / increased vascularity noted.</p>
-<p></p>
-<p>No obvious bursal fluid seen.</p>
-<p></p>
-<p>Visualized muscles show normal sonomorphology.</p>
-<p></p>
-<p> No collection/ focal lesion seen.</p>
-<p></p>
-<p><strong>IMPRESSION- NO REMARKABLE SONOGRAPHIC ABNORMALITY SEEN..</strong></p>
-<p></p>
-<p><strong>Clinical correlation and further evaluation (MRI shoulder) suggested.</strong></p>`,
+<p><strong>IMPRESSION – NO REMARKABLE SONOGRAPHIC ABNORMALITY SEEN.</strong></p>
+<p><strong>Clinical correlation and further evaluation (MRI shoulder if clinically indicated) suggested.</strong></p>`,
     defaultImpression: '',
     defaultRecommendations: ''
   },
@@ -2387,16 +2368,302 @@ export const CLINICAL_TEMPLATES: ClinicalTemplate[] = [
         <tbody>
           <tr>
             <td style="padding: 6px 8px; border: 1px solid #cbd5e1;"><strong>Primary Diagnostic Marker</strong></td>
-            <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-weight: bold; color: #0284c7;">Normal / Negative</td>
+            <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-weight: bold;">_____</td>
             <td style="padding: 6px 8px; border: 1px solid #cbd5e1;">-</td>
-            <td style="padding: 6px 8px; border: 1px solid #cbd5e1;">Reference Norm</td>
+            <td style="padding: 6px 8px; border: 1px solid #cbd5e1;">_____</td>
           </tr>
         </tbody>
       </table>
-      <p style="font-size: 11px; color: #64748b; margin-top: 10px;">Sample Type: Whole Blood / Serum / Plasma. Quality control verified.</p>
+      <p style="font-size: 11px; color: #64748b; margin-top: 10px;">Sample Type: Per Specimen Label. Internal Quality Control verified.</p>
     `,
-    defaultImpression: 'Laboratory investigation conducted and authorized. Results within biological reference parameters.',
+    defaultImpression: '',
     defaultRecommendations: 'Please correlate with clinical presentation and history.'
+  },
+  {
+    id: 'tpl-ct-brain',
+    name: 'CT Scan Brain (NCCT / CECT)',
+    category: 'Radiology',
+    department: 'Computed Tomography (CT)',
+    htmlContent: `
+      <h3>COMPUTED TOMOGRAPHY (CT) SCAN - BRAIN</h3>
+      <p><strong>Technique:</strong> Axial helical CT sections of the brain acquired from skull base to vertex.</p>
+      <hr/>
+      <ul>
+        <li><strong>Cerebral Parenchyma:</strong> Normal attenuation of gray and white matter. No acute intracranial hemorrhage, infarct, or focal mass lesion seen.</li>
+        <li><strong>Ventricles &amp; Cisterns:</strong> Ventricular system and basal cisterns are normal in size and symmetry. No midline shift or hydrocephalus.</li>
+        <li><strong>Posterior Fossa:</strong> Brainstem and cerebellar hemispheres appear unremarkable.</li>
+        <li><strong>Calvarium &amp; Sinuses:</strong> Visualized bony calvarium, orbits, mastoids, and paranasal sinuses appear intact and clear.</li>
+      </ul>
+    `,
+    defaultImpression: 'No significant acute intracranial abnormality detected on CT Brain.',
+    defaultRecommendations: 'Clinical correlation and MRI Brain if clinically warranted for acute ischemia.'
+  },
+  {
+    id: 'tpl-hrct-chest',
+    name: 'CT / HRCT Thorax (Chest)',
+    category: 'Radiology',
+    department: 'Computed Tomography (CT)',
+    htmlContent: `
+      <h3>HIGH RESOLUTION COMPUTED TOMOGRAPHY (HRCT / CT) - THORAX</h3>
+      <p><strong>Technique:</strong> Contiguous thin-section helical CT images of the thorax evaluated in lung and mediastinal windows.</p>
+      <hr/>
+      <ul>
+        <li><strong>Lung Parenchyma:</strong> Both lung fields demonstrate normal aeration. No consolidation, ground-glass opacity, cavitation, or interstitial thickening seen.</li>
+        <li><strong>Airways &amp; Pleura:</strong> Trachea and major bronchi are patent. No pleural effusion or pneumothorax.</li>
+        <li><strong>Mediastinum &amp; Heart:</strong> Mediastinal structures and cardiac silhouette are unremarkable. No significant mediastinal/hilar lymphadenopathy.</li>
+        <li><strong>Bony Thorax:</strong> Visualized thoracic spine, ribs, and chest wall appear intact.</li>
+      </ul>
+    `,
+    defaultImpression: 'Normal CT / HRCT Thorax study.',
+    defaultRecommendations: 'Correlate clinically.'
+  },
+  {
+    id: 'tpl-ct-abdomen',
+    name: 'CT Abdomen / KUB / MRCP',
+    category: 'Radiology',
+    department: 'Computed Tomography (CT)',
+    htmlContent: `
+      <h3>CROSS-SECTIONAL IMAGING - ABDOMEN &amp; PELVIS / KUB</h3>
+      <p><strong>Technique:</strong> Helical axial sections with coronal and sagittal reconstructions.</p>
+      <hr/>
+      <ul>
+        <li><strong>Hepatobiliary System:</strong> Liver, gall bladder, CBD, and IHBR appear normal in attenuation and caliber. No calculus or mass lesion.</li>
+        <li><strong>Pancreas, Spleen &amp; Adrenals:</strong> Normal morphology and enhancement without peripancreatic stranding.</li>
+        <li><strong>Kidneys, Ureters &amp; Bladder (KUB):</strong> Bilateral kidneys show normal size, contour, and excretion. No obstructive calculus or hydronephrosis.</li>
+        <li><strong>Bowel &amp; Peritoneum:</strong> Bowel loops, appendix, and retroperitoneum appear unremarkable. No free fluid or lymphadenopathy.</li>
+      </ul>
+    `,
+    defaultImpression: 'No significant abdominopelvic abnormality detected.',
+    defaultRecommendations: 'Clinical and biochemical correlation suggested.'
+  },
+  {
+    id: 'tpl-ct-general',
+    name: 'CT Scan (Spine / PNS / MSK / Region)',
+    category: 'Radiology',
+    department: 'Computed Tomography (CT)',
+    htmlContent: `
+      <h3>COMPUTED TOMOGRAPHY (CT) SCAN - REGION EXAMINED: [SPECIFY REGION]</h3>
+      <p><strong>Technique:</strong> Thin-section helical CT acquisition with multiplanar (MPR) 3D bone and soft-tissue reconstructions.</p>
+      <hr/>
+      <ul>
+        <li><strong>Bony Architecture:</strong> Visualized bones and articular surfaces show normal cortical alignment and trabecular density.</li>
+        <li><strong>Soft Tissues &amp; Spaces:</strong> Surrounding soft tissue planes and neurovascular spaces are preserved without hematoma or collection.</li>
+      </ul>
+    `,
+    defaultImpression: 'Normal CT examination of the examined region.',
+    defaultRecommendations: 'Correlate with clinical findings.'
+  },
+  {
+    id: 'tpl-mri-spine',
+    name: 'MRI Spine (Cervical / Dorsal / Lumbosacral)',
+    category: 'Radiology',
+    department: 'Magnetic Resonance Imaging (1.5T / 3.0T)',
+    htmlContent: `
+      <h3>MAGNETIC RESONANCE IMAGING (MRI) - [CERVICAL / LUMBOSACRAL] SPINE</h3>
+      <p><strong>Sequences:</strong> Sagittal T1, T2, STIR and Axial T1, T2 sequences.</p>
+      <hr/>
+      <ul>
+        <li><strong>Vertebral Alignment &amp; Marrow:</strong> Normal lordotic curvature. Vertebral body heights and marrow signal intensities are preserved.</li>
+        <li><strong>Intervertebral Discs:</strong> Intervertebral disc spaces and hydration appear normal with no significant disc herniation or neural foraminal compromise.</li>
+        <li><strong>Spinal Cord &amp; Canal:</strong> Spinal cord / conus medullaris and cauda equina nerve roots show normal signal without canal stenosis.</li>
+        <li><strong>Paraspinal Soft Tissues:</strong> Paraspinal muscles and prevertebral soft tissues are unremarkable.</li>
+      </ul>
+    `,
+    defaultImpression: 'Normal MRI study of the spine without significant disc bulge or cord compression.',
+    defaultRecommendations: 'Correlate with neurological examination.'
+  },
+  {
+    id: 'tpl-mri-msk',
+    name: 'MRI Musculoskeletal / Joint / Body Region',
+    category: 'Radiology',
+    department: 'Magnetic Resonance Imaging (1.5T / 3.0T)',
+    htmlContent: `
+      <h3>MAGNETIC RESONANCE IMAGING (MRI) - [KNEE / SHOULDER / JOINT / REGION]</h3>
+      <p><strong>Sequences:</strong> Multiplanar T1, T2, PD Fat-Sat / STIR sequences.</p>
+      <hr/>
+      <ul>
+        <li><strong>Bones &amp; Articular Cartilage:</strong> Normal marrow signal intensity and intact articular cartilage surfaces without occult fracture.</li>
+        <li><strong>Ligaments / Tendons / Menisci:</strong> Major ligaments, menisci/labrum, and tendinous insertions demonstrate normal continuity and low signal intensity.</li>
+        <li><strong>Joint Space:</strong> No significant joint effusion or periarticular collection.</li>
+      </ul>
+    `,
+    defaultImpression: 'No significant internal derangement or osseous abnormality seen.',
+    defaultRecommendations: 'Orthopedic clinical correlation suggested.'
+  },
+  {
+    id: 'tpl-xray-msk',
+    name: 'Digital X-Ray (Spine / Bone / Joint / KUB)',
+    category: 'Radiology',
+    department: 'Digital Radiography',
+    htmlContent: `
+      <h3>DIGITAL RADIOGRAPHY (X-RAY) - [REGION &amp; VIEW]</h3>
+      <hr/>
+      <ul>
+        <li><strong>Bony Structures &amp; Alignment:</strong> Visualized bones show normal cortical outline, mineralization, and joint alignment.</li>
+        <li><strong>Fracture / Lesion Screen:</strong> No obvious fracture line, dislocation, or focal lytic/sclerotic lesion seen.</li>
+        <li><strong>Joint Spaces &amp; Soft Tissues:</strong> Articular joint spaces are preserved. Surrounding soft tissues appear unremarkable.</li>
+      </ul>
+    `,
+    defaultImpression: 'No obvious acute fracture or bony abnormality seen on current radiograph.',
+    defaultRecommendations: 'Clinical correlation; further cross-sectional imaging if pain persists.'
+  },
+  {
+    id: 'tpl-xray-hsg',
+    name: 'Hysterosalpingography (HSG) Study',
+    category: 'Radiology',
+    department: 'Digital Radiography',
+    htmlContent: `
+      <h3>HYSTEROSALPINGOGRAPHY (HSG)</h3>
+      <p><strong>Technique:</strong> Under strict asepsis, water-soluble iodinated contrast instilled via cervical cannula under fluoroscopic guidance.</p>
+      <hr/>
+      <ul>
+        <li><strong>Uterine Cavity:</strong> Normal in size, triangular contour, and smooth outline with no filling defect.</li>
+        <li><strong>Fallopian Tubes:</strong> Bilateral fallopian tubes are normal in course and caliber with free peritoneal spillage of contrast noted bilaterally.</li>
+      </ul>
+    `,
+    defaultImpression: 'Normal uterine cavity with bilateral patent fallopian tubes.',
+    defaultRecommendations: 'Gynecological clinical correlation.'
+  },
+  {
+    id: 'tpl-ecg-12lead',
+    name: '12-Lead Electrocardiogram (ECG)',
+    category: 'Cardiology',
+    department: 'Cardiology',
+    htmlContent: `
+      <h3>12-LEAD RESTING ELECTROCARDIOGRAM (ECG)</h3>
+      <hr/>
+      <ul>
+        <li><strong>Rate &amp; Rhythm:</strong> _____ bpm; Normal Sinus Rhythm.</li>
+        <li><strong>Axis &amp; Intervals:</strong> Normal axis; PR Interval: _____ ms; QRS Duration: _____ ms; QTc: _____ ms.</li>
+        <li><strong>ST-T Changes:</strong> No acute ST-segment elevation/depression or T-wave inversion noted.</li>
+      </ul>
+    `,
+    defaultImpression: 'Normal resting 12-lead ECG study.',
+    defaultRecommendations: 'Correlate with cardiac symptoms and troponin/Echo if clinically indicated.'
+  },
+  {
+    id: 'tpl-neuro-eeg-ncv',
+    name: 'Neurodiagnostics (EEG / NCV / EMG)',
+    category: 'Radiology',
+    department: 'Neurodiagnostics',
+    htmlContent: `
+      <h3>CLINICAL NEUROPHYSIOLOGY REPORT ([EEG / NCV / EMG])</h3>
+      <hr/>
+      <ul>
+        <li><strong>Recording Protocol:</strong> Standard multi-channel surface electrode / nerve conduction study performed.</li>
+        <li><strong>Background / Latencies:</strong> Background activity / distal latencies, amplitudes, and conduction velocities are within normative limits for age.</li>
+        <li><strong>Activation / Abnormal Waveforms:</strong> No significant epileptiform discharges, focal slowing, or conduction block recorded.</li>
+      </ul>
+    `,
+    defaultImpression: 'Normal neurophysiological study within reference limits.',
+    defaultRecommendations: 'Neurology correlation advised.'
+  },
+  {
+    id: 'tpl-usg-pelvic-male',
+    name: 'Ultrasound (USG) Pelvis - Male',
+    category: 'Radiology',
+    department: 'Sonography / USG',
+    htmlContent: `
+      <h3>ULTRASONOGRAPHY OF PELVIC REGION (MALE)</h3>
+      <hr/>
+      <ul>
+        <li><strong>Urinary Bladder:</strong> Adequately distended with smooth wall contour. No intravesical calculus, diverticulum, or mass lesion seen. Pre-void volume: _____ ml, Post-void residual: _____ ml.</li>
+        <li><strong>Prostate Gland:</strong> Normal in size (_____ x _____ x _____ cm, volume approx. _____ cc), shape, and homogeneous echotexture. Capsule intact.</li>
+        <li><strong>Seminal Vesicles &amp; Pelvis:</strong> Bilateral seminal vesicles appear normal. No free fluid or pelvic lymphadenopathy.</li>
+      </ul>
+    `,
+    defaultImpression: 'Normal pelvic ultrasound study (Male).',
+    defaultRecommendations: 'Correlate clinically.'
+  },
+  {
+    id: 'tpl-coag-panel',
+    name: 'Coagulation Profile (PT / INR / APTT)',
+    category: 'Pathology',
+    department: 'Hematology & Hemostasis',
+    htmlContent: `
+      <h3>HEMOSTASIS &amp; COAGULATION REPORT (3.2% SODIUM CITRATE PLASMA)</h3>
+      <table><thead><tr><th>Investigation Parameter</th><th>Observed Value</th><th>Unit</th><th>Reference Interval</th></tr></thead><tbody>
+        <tr><td><strong>Prothrombin Time (PT)</strong></td><td>_____</td><td>seconds</td><td>11.0 - 14.5</td></tr>
+        <tr><td><strong>PT Control</strong></td><td>_____</td><td>seconds</td><td>12.0 - 13.5</td></tr>
+        <tr><td><strong>INR (International Normalized Ratio)</strong></td><td>_____</td><td>ratio</td><td>0.80 - 1.20 (Therapeutic: 2.0 - 3.0)</td></tr>
+        <tr><td><strong>APTT / PTTK</strong></td><td>_____</td><td>seconds</td><td>26.0 - 38.0</td></tr>
+      </tbody></table>
+    `,
+    defaultImpression: '',
+    defaultRecommendations: 'Correlate with anticoagulant therapy status.'
+  },
+  {
+    id: 'tpl-semen-analysis',
+    name: 'Semen Analysis (WHO Criteria)',
+    category: 'Pathology',
+    department: 'Clinical Pathology',
+    htmlContent: `
+      <h3>CLINICAL PATHOLOGY - SEMEN ANALYSIS</h3>
+      <table><thead><tr><th>Parameter</th><th>Observed</th><th>WHO Reference</th></tr></thead><tbody>
+        <tr><td><strong>Abstinence / Liquefaction Time</strong></td><td>_____ / _____ min</td><td>2-7 days / &lt; 60 min</td></tr>
+        <tr><td><strong>Volume &amp; pH</strong></td><td>_____ mL / pH _____</td><td>&ge; 1.4 mL / pH &ge; 7.2</td></tr>
+        <tr><td><strong>Total Sperm Concentration</strong></td><td>_____ million/mL</td><td>&ge; 16 million/mL</td></tr>
+        <tr><td><strong>Progressive Motility / Morphology</strong></td><td>_____ % / _____ %</td><td>&ge; 30% PR / &ge; 4% Normal</td></tr>
+        <tr><td><strong>Pus Cells / RBCs</strong></td><td>_____ / HPF</td><td>&lt; 1 million/mL</td></tr>
+      </tbody></table>
+    `,
+    defaultImpression: '',
+    defaultRecommendations: 'Follow up with andrology/urology consultation.'
+  },
+  {
+    id: 'tpl-culture-sensitivity',
+    name: 'Microbiology Culture & Antibiotic Sensitivity',
+    category: 'Pathology',
+    department: 'Microbiology',
+    htmlContent: `
+      <h3>MICROBIOLOGY - CULTURE &amp; ANTIBIOTIC SUSCEPTIBILITY</h3>
+      <p><strong>Specimen:</strong> [Urine / Blood / Pus / Sputum / Swab]</p>
+      <ul>
+        <li><strong>Gram Stain / Direct Microscopy:</strong> _____</li>
+        <li><strong>Culture Result (After 48h Incubation):</strong> _____ (No significant pathogenic growth / Organism isolated: _____)</li>
+        <li><strong>Colony Count:</strong> _____ CFU/mL</li>
+      </ul>
+      <table><thead><tr><th>Antibiotic</th><th>Sensitivity (S / I / R)</th><th>Antibiotic</th><th>Sensitivity (S / I / R)</th></tr></thead><tbody>
+        <tr><td>Amoxicillin-Clavulanate</td><td>_____</td><td>Ceftriaxone</td><td>_____</td></tr>
+        <tr><td>Ciprofloxacin</td><td>_____</td><td>Amikacin</td><td>_____</td></tr>
+        <tr><td>Nitrofurantoin</td><td>_____</td><td>Meropenem</td><td>_____</td></tr>
+      </tbody></table>
+    `,
+    defaultImpression: '',
+    defaultRecommendations: 'Correlate clinically with antibiotic stewardship guidelines.'
+  },
+  {
+    id: 'tpl-viral-serology',
+    name: 'Serology & Viral Markers (HIV / HBsAg / HCV)',
+    category: 'Pathology',
+    department: 'Serology & Immunology',
+    htmlContent: `
+      <h3>IMMUNOLOGY &amp; SEROLOGY PANEL</h3>
+      <table><thead><tr><th>Investigation</th><th>Method</th><th>Result</th><th>Cutoff / Reference</th></tr></thead><tbody>
+        <tr><td><strong>HIV I &amp; II Antibodies + p24 Ag</strong></td><td>CLIA / Rapid Immunoassay</td><td>_____</td><td>Non-Reactive (&lt; 1.0 S/Co)</td></tr>
+        <tr><td><strong>HBsAg (Hepatitis B Surface Antigen)</strong></td><td>CLIA / ELISA</td><td>_____</td><td>Non-Reactive (&lt; 1.0 S/Co)</td></tr>
+        <tr><td><strong>Anti-HCV Antibodies</strong></td><td>CLIA / ELISA</td><td>_____</td><td>Non-Reactive (&lt; 1.0 S/Co)</td></tr>
+      </tbody></table>
+    `,
+    defaultImpression: '',
+    defaultRecommendations: 'Screening assay; confirm reactive samples per NACO guidelines.'
+  },
+  {
+    id: 'tpl-histopathology-cytology',
+    name: 'Histopathology / Cytopathology (Biopsy / FNAC / Pap)',
+    category: 'Pathology',
+    department: 'Histopathology & Cytology',
+    htmlContent: `
+      <h3>HISTOPATHOLOGY / CYTOPATHOLOGY REPORT</h3>
+      <p><strong>Specimen / Site:</strong> _____ &nbsp; | &nbsp; <strong>Clinical History:</strong> _____</p>
+      <hr/>
+      <ul>
+        <li><strong>Gross / Aspirate Description:</strong> _____</li>
+        <li><strong>Microscopic Findings:</strong> _____</li>
+      </ul>
+    `,
+    defaultImpression: '',
+    defaultRecommendations: 'Clinico-pathological correlation recommended.'
   }
 ];
 
@@ -2452,6 +2719,31 @@ export function findTemplateForTest(options: TemplateLookupOptions): ClinicalTem
   const resolvedGender = detectGender(options.gender, options.patientName);
 
   // 2. Pathology & Clinical Biochemistry Specific Mappings
+  if (/(\bpt\b|\bpt\/inr|\binr\b|prothrombin|aptt|pttk|coagulation|d-dimer|fibrinogen)/i.test(name)) {
+    const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-coag-panel');
+    if (tpl) return tpl;
+  }
+
+  if (/(\bsemen\b|sperm)/i.test(name)) {
+    const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-semen-analysis');
+    if (tpl) return tpl;
+  }
+
+  if (/(culture\s*(?:&|and)?\s*sensit|c\/s\b|\bafb\b\s*culture)/i.test(name)) {
+    const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-culture-sensitivity');
+    if (tpl) return tpl;
+  }
+
+  if (/(\bhiv\b|hbsag|hepatitis\s*b|\bhcv\b|\bvdrl\b|rpr|viral\s*marker)/i.test(name)) {
+    const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-viral-serology');
+    if (tpl) return tpl;
+  }
+
+  if (/(biopsy|\bfnac\b|fine\s*needle|\bpap\b\s*smear|histopath|cytology)/i.test(name)) {
+    const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-histopathology-cytology');
+    if (tpl) return tpl;
+  }
+
   if (/(\bcbc\b|hemogram|haemogram|blood\s*count|complete\s*blood|\bwbc\b|\btlc\b|\bdlc\b|\besr\b|platelet)/i.test(name)) {
     const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-cbc-pathology');
     if (tpl) return tpl;
@@ -2497,7 +2789,12 @@ export function findTemplateForTest(options: TemplateLookupOptions): ClinicalTem
     if (tpl) return tpl;
   }
 
-  // 3. Cardiology Mappings
+  // 3. Cardiology Mappings (Separate 12-Lead ECG from Echocardiography!)
+  if (/(\becg\b|electrocardiogram|rhythm\s*strip)/i.test(name) && !/echo/i.test(name)) {
+    const ecgTpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-ecg-12lead');
+    if (ecgTpl) return ecgTpl;
+  }
+
   if (/(\becho\b|echocardiography|2d\s*echo|color\s*doppler\s*eco|\beco\b)/i.test(name)) {
     if (name.includes('arpit')) {
       const arpit = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-echo-normal-formate-dr-arpit-sir');
@@ -2505,6 +2802,12 @@ export function findTemplateForTest(options: TemplateLookupOptions): ClinicalTem
     }
     const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-echo-normal-report');
     if (tpl) return tpl;
+  }
+
+  // 3b. Neurodiagnostics (EEG / NCV / EMG)
+  if (/(\beeg\b|\bncv\b|\bemg\b|nerve\s*conduction|electromyography|bera)/i.test(name) || dept.includes('neuro')) {
+    const neuroTpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-neuro-eeg-ncv');
+    if (neuroTpl) return neuroTpl;
   }
 
   // 4. Obstetric Ultrasound & Specialized Antenatal Scans
@@ -2639,30 +2942,78 @@ export function findTemplateForTest(options: TemplateLookupOptions): ClinicalTem
     if (tpl) return tpl;
   }
 
-  if (/(\bpelvic\b|\bpelvis\b|\btvs\b|uterus|adnexa|ovary|ovarian)/i.test(name) && !/abdomen/i.test(name) && !/kub/i.test(name)) {
+  if (/(\bpelvic\b|\bpelvis\b|\btvs\b|uterus|adnexa|ovary|ovarian)/i.test(name) && !/abdomen/i.test(name) && !/kub/i.test(name) && !/\bmri\b|\bct\b|x-?ray/i.test(name)) {
+    if (resolvedGender === 'male' && !/(\btvs\b|uterus|adnexa|ovary|ovarian)/i.test(name)) {
+      const malePelvis = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-pelvic-male');
+      if (malePelvis) return malePelvis;
+    }
     const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-pelvic');
     if (tpl) return tpl;
   }
 
-  // KUB (Gender Aware: Female includes Pelvis/Uterus; Male includes Prostate)
-  if (/(\bkub\b|kidney\s*ureter\s*bladder)/i.test(name)) {
+  // KUB (Gender Aware: Female includes Pelvis/Uterus; Male includes Prostate; Unknown uses neutral general abdomen)
+  if (/(\bkub\b|kidney\s*ureter\s*bladder)/i.test(name) && !/\bmri\b|\bct\b|x-?ray/i.test(name)) {
     if (resolvedGender === 'female') {
       const femaleKub = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-kub-female');
       if (femaleKub) return femaleKub;
     }
-    const maleKub = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-kub-male');
-    if (maleKub) return maleKub;
+    if (resolvedGender === 'male') {
+      const maleKub = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-kub-male');
+      if (maleKub) return maleKub;
+    }
+    const neutralKub = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-usg-abdomen');
+    if (neutralKub) return neutralKub;
   }
 
-  // 7. Radiography & Cross-Sectional Imaging
-  if (/(\bx-ray\b|\bxray\b|chest\s*pa|chest\s*ap|radiograph)/i.test(name)) {
-    const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-xray-chest');
-    if (tpl) return tpl;
+  // 7. Computed Tomography (CT Scan / HRCT / CECT / NCCT) & MRCP
+  if (/(\bct\b|hrct|cect|ncct|ct\s*scan|\bmrcp\b|computed\s*tomography)/i.test(name) || dept.includes('computed')) {
+    if (/(brain|head|pns|sinus|temporal)/i.test(name)) {
+      const ctBrain = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-ct-brain');
+      if (ctBrain) return ctBrain;
+    }
+    if (/(chest|thorax|hrct|lung|pulmonary)/i.test(name)) {
+      const hrct = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-hrct-chest');
+      if (hrct) return hrct;
+    }
+    if (/(abdomen|pelvis|kub|urogram|triphasic|mrcp|liver|pancreas)/i.test(name)) {
+      const ctAbd = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-ct-abdomen');
+      if (ctAbd) return ctAbd;
+    }
+    const ctGen = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-ct-general');
+    if (ctGen) return ctGen;
   }
 
-  if (/(\bmri\b|brain\s*mri)/i.test(name)) {
+  // 7b. Magnetic Resonance Imaging (MRI Brain vs Spine vs MSK/Joint)
+  if (/(\bmri\b|magnetic\s*resonance)/i.test(name) || dept.includes('mri')) {
+    if (/(spine|cervical|dorsal|thoracic|lumbar|l-?s\s*spine|c-?spine)/i.test(name)) {
+      const mriSpine = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-mri-spine');
+      if (mriSpine) return mriSpine;
+    }
+    if (/(knee|shoulder|ankle|wrist|hip|elbow|pelvis|joint|acl|menisc|msk)/i.test(name)) {
+      const mriMsk = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-mri-msk');
+      if (mriMsk) return mriMsk;
+    }
+    if (/(abdomen|pelvis|mrcp|fistulogram|liver)/i.test(name)) {
+      const ctAbd = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-ct-abdomen');
+      if (ctAbd) return ctAbd;
+    }
     const tpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-mri-brain');
     if (tpl) return tpl;
+  }
+
+  // 7c. Radiography (X-Ray Chest vs HSG vs MSK / Spine / KUB)
+  if (/(\bhsg\b|hysterosalpingograph)/i.test(name) || dept.includes('hsg')) {
+    const hsgTpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-xray-hsg');
+    if (hsgTpl) return hsgTpl;
+  }
+
+  if (/(\bx-ray\b|\bxray\b|radiograph)/i.test(name) || dept.includes('radiography')) {
+    if (/(chest|\bpa\b|\bap\b.*chest|thorax)/i.test(name)) {
+      const chestTpl = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-xray-chest');
+      if (chestTpl) return chestTpl;
+    }
+    const mskXray = CLINICAL_TEMPLATES.find(t => t.id === 'tpl-xray-msk');
+    if (mskXray) return mskXray;
   }
 
   // 8. Sonography Whole Abdomen (Gender Aware: Female includes Uterus/Adnexa; Male includes Prostate)

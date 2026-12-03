@@ -3,7 +3,7 @@ import { X, Printer, Receipt, CheckCircle2, Phone, MapPin, Share2, DollarSign } 
 import { DiagnosticOrder, CenterBranch } from '../../types';
 import { ATLAS_LOGO_DATA_URI } from '../../assets/logo';
 import { printElement } from '../../utils/printUtility';
-import { formatSafeDateTime } from '../../utils/dateUtils';
+import { formatSafeDateTime, formatPatientAgeDisplay, getOrderPaymentSplit } from '../../utils/dateUtils';
 
 interface InvoiceReceiptModalProps {
   order: DiagnosticOrder;
@@ -86,7 +86,7 @@ export const InvoiceReceiptModal: React.FC<InvoiceReceiptModalProps> = ({ order,
               className="h-7 w-auto object-contain rounded-md"
             />
             <div>
-              <h3 className="font-bold text-slate-900 text-sm">Diagnostic Bill & Tax Invoice</h3>
+              <h3 className="font-bold text-slate-900 text-sm">Diagnostic Bill & Receipt</h3>
               <p className="text-xs text-slate-500">Invoice: {order.invoiceNumber}</p>
             </div>
           </div>
@@ -129,7 +129,7 @@ export const InvoiceReceiptModal: React.FC<InvoiceReceiptModalProps> = ({ order,
                     ATLAS DIAGNOSTICS CENTER
                   </h1>
                   <span className="text-[10px] font-bold text-black uppercase tracking-wider block mt-0.5">
-                    clearity in every image...!
+                    Clarity in every image...!
                   </span>
                 </div>
               </div>
@@ -148,7 +148,7 @@ export const InvoiceReceiptModal: React.FC<InvoiceReceiptModalProps> = ({ order,
 
             <div className="text-right sm:self-end">
               <span className="inline-block px-3 py-1 rounded-full text-xs font-black bg-slate-100 text-black mb-1 border border-black">
-                TAX INVOICE / RECEIPT
+                DIAGNOSTIC BILL / RECEIPT
               </span>
               <p className="font-mono font-bold text-sm text-black">{order.invoiceNumber}</p>
               <p className="text-[11px] text-black font-medium">
@@ -158,7 +158,11 @@ export const InvoiceReceiptModal: React.FC<InvoiceReceiptModalProps> = ({ order,
                 Billed By: <span className="font-black text-black">{order.createdByStaffName || 'Reception Desk'}</span>
               </p>
               <div className="mt-1">
-                {order.paymentStatus === 'PAID' ? (
+                {order.isRefunded || order.paymentStatus === 'REFUNDED' ? (
+                  <span className="px-2 py-0.5 rounded text-[10px] font-black bg-slate-200 text-black border border-black">
+                    {order.refundStatus === 'PARTIAL_REFUND' ? 'PARTIALLY REFUNDED' : 'REFUNDED'}
+                  </span>
+                ) : order.paymentStatus === 'PAID' ? (
                   <span className="px-2 py-0.5 rounded text-[10px] font-black bg-slate-100 text-black border border-black">
                     PAID IN FULL
                   </span>
@@ -181,7 +185,7 @@ export const InvoiceReceiptModal: React.FC<InvoiceReceiptModalProps> = ({ order,
               <span className="text-[10px] font-black text-black uppercase tracking-wider block">Patient Details</span>
               <p className="font-black text-sm text-black">{order.patient.name}</p>
               <p className="text-black font-medium">
-                Age / Gender: <strong className="font-bold text-black">{order.patient.age} Yrs / {order.patient.gender}</strong>
+                Age / Gender: <strong className="font-bold text-black">{formatPatientAgeDisplay(order.patient.age, order.patient.ageMonths, order.patient.ageDays)} / {order.patient.gender}</strong>
               </p>
               <p className="text-black font-medium">
                 UHID: <strong className="font-mono font-bold text-black">{order.patientId}</strong>
@@ -236,79 +240,108 @@ export const InvoiceReceiptModal: React.FC<InvoiceReceiptModalProps> = ({ order,
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-black">
-                {order.tests.map((t, idx) => (
-                  <tr key={t.id} className="hover:bg-slate-50">
-                    <td className="p-3 text-center text-black font-bold">{idx + 1}</td>
+                {order.tests.length === 0 ? (
+                  <tr>
+                    <td className="p-3 text-center text-black font-bold">1</td>
                     <td className="p-3">
-                      <span className="font-black text-black block">{t.name}</span>
-                      <span className="text-[10px] font-mono text-black">{t.code} • TAT: {t.tatHours}h</span>
+                      <span className="font-black text-black block">Diagnostic Investigation Package</span>
+                      <span className="text-[10px] font-mono text-black">Consolidated Order Item</span>
                     </td>
                     <td className="p-3">
                       <span className="px-2 py-0.5 rounded bg-slate-100 text-black text-[10px] font-bold border border-slate-300">
-                        {t.category}
+                        Diagnostic
                       </span>
                     </td>
                     <td className="p-3 text-right font-black text-black">
-                      ₹{t.price.toLocaleString()}
+                      ₹{order.subtotal.toLocaleString()}
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  order.tests.map((t, idx) => (
+                    <tr key={t.id} className="hover:bg-slate-50">
+                      <td className="p-3 text-center text-black font-bold">{idx + 1}</td>
+                      <td className="p-3">
+                        <span className="font-black text-black block">{t.name}</span>
+                        <span className="text-[10px] font-mono text-black">{t.code} • TAT: {t.tatHours}h</span>
+                      </td>
+                      <td className="p-3">
+                        <span className="px-2 py-0.5 rounded bg-slate-100 text-black text-[10px] font-bold border border-slate-300">
+                          {t.category}
+                        </span>
+                      </td>
+                      <td className="p-3 text-right font-black text-black">
+                        ₹{t.price.toLocaleString()}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
 
           {/* Financial Breakdown Summary */}
-          <div className="flex justify-end">
-            <div className="w-full sm:w-72 p-4 bg-slate-50 rounded-2xl border border-black text-xs space-y-2 text-black">
-              <div className="flex justify-between text-black font-medium">
-                <span>Subtotal (Gross):</span>
-                <span className="font-bold text-black">₹{order.subtotal.toLocaleString()}</span>
-              </div>
-              {order.discountAmount > 0 && (
-                <div className="flex justify-between text-black font-bold">
-                  <span>Discount ({order.discountPct}%):</span>
-                  <span>- ₹{order.discountAmount.toLocaleString()}</span>
-                </div>
-              )}
-              <div className="flex justify-between text-black font-black text-sm pt-2 border-t border-black">
-                <span>Net Total Payable:</span>
-                <span className="text-black font-black">₹{order.totalAmount.toLocaleString()}</span>
-              </div>
-              <div className="flex justify-between text-black pt-1 border-t border-slate-300 font-semibold">
-                <span>Amount Paid ({order.paymentMode}):</span>
-                <span className="font-black text-black">₹{order.paidAmount.toLocaleString()}</span>
-              </div>
-              {order.paymentMode === 'Split Payment' && order.splitPaymentDetails && (
-                <div className="pl-2.5 py-1 space-y-0.5 text-[11px] text-black border-l-2 border-black bg-slate-100/60 rounded-r-lg">
-                  <div className="flex justify-between">
-                    <span>• Cash:</span>
-                    <span className="font-bold text-black">₹{(order.splitPaymentDetails.cashAmount || 0).toLocaleString()}</span>
+          {(() => {
+            const split = getOrderPaymentSplit(order);
+            return (
+              <div className="flex justify-end">
+                <div className="w-full sm:w-72 p-4 bg-slate-50 rounded-2xl border border-black text-xs space-y-2 text-black">
+                  <div className="flex justify-between text-black font-medium">
+                    <span>Subtotal (Gross):</span>
+                    <span className="font-bold text-black">₹{order.subtotal.toLocaleString()}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span>• {order.splitPaymentDetails.onlineMode || 'Online'}:</span>
-                    <span className="font-bold text-black">₹{(order.splitPaymentDetails.onlineAmount || 0).toLocaleString()}</span>
+                  {order.discountAmount > 0 && (
+                    <div className="flex justify-between text-black font-bold">
+                      <span>Discount ({order.discountPct}%):</span>
+                      <span>- ₹{order.discountAmount.toLocaleString()}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between text-black font-black text-sm pt-2 border-t border-black">
+                    <span>Net Total Payable:</span>
+                    <span className="text-black font-black">₹{order.totalAmount.toLocaleString()}</span>
                   </div>
+                  <div className="flex justify-between text-black pt-1 border-t border-slate-300 font-semibold">
+                    <span>Amount Paid ({order.paymentMode}):</span>
+                    <span className="font-black text-black">₹{order.paidAmount.toLocaleString()}</span>
+                  </div>
+                  {(split.cash > 0 && split.online > 0) && (
+                    <div className="pl-2.5 py-1 space-y-0.5 text-[11px] text-black border-l-2 border-black bg-slate-100/60 rounded-r-lg">
+                      <div className="flex justify-between">
+                        <span>• Cash:</span>
+                        <span className="font-bold text-black">₹{split.cash.toLocaleString()}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>• {order.splitPaymentDetails?.onlineMode || 'Online / UPI'}:</span>
+                        <span className="font-bold text-black">₹{split.online.toLocaleString()}</span>
+                      </div>
+                    </div>
+                  )}
+                  {order.dueAmount > 0 ? (
+                    <div className="flex justify-between text-black font-black pt-1">
+                      <span>Balance Due:</span>
+                      <span>₹{order.dueAmount.toLocaleString()}</span>
+                    </div>
+                  ) : (
+                    <div className="flex justify-between text-black font-bold pt-1">
+                      <span>Balance Due:</span>
+                      <span>₹0.00 (Cleared)</span>
+                    </div>
+                  )}
+                  {split.refund > 0 && (
+                    <>
+                      <div className="flex justify-between text-black font-black pt-1 border-t border-black">
+                        <span>Refund Issued ({order.refundMode || 'Cash'}):</span>
+                        <span>- ₹{split.refund.toLocaleString()}</span>
+                      </div>
+                      <div className="flex justify-between text-black font-black text-xs pt-0.5">
+                        <span>Net Retained Collection:</span>
+                        <span>₹{split.netCollected.toLocaleString()}</span>
+                      </div>
+                    </>
+                  )}
                 </div>
-              )}
-              {order.dueAmount > 0 ? (
-                <div className="flex justify-between text-black font-black pt-1">
-                  <span>Balance Due:</span>
-                  <span>₹{order.dueAmount.toLocaleString()}</span>
-                </div>
-              ) : (
-                <div className="flex justify-between text-black font-bold pt-1">
-                  <span>Balance Due:</span>
-                  <span>₹0.00 (Cleared)</span>
-                </div>
-              )}
-              {order.isRefunded && (order.refundAmount || 0) > 0 && (
-                <div className="flex justify-between text-black font-black pt-1 border-t border-black">
-                  <span>Refund Issued ({order.refundMode || 'Cash'}):</span>
-                  <span>- ₹{order.refundAmount?.toLocaleString()}</span>
-                </div>
-              )}
-            </div>
-          </div>
+              </div>
+            );
+          })()}
 
           {/* Refund Notice Banner */}
           {order.isRefunded && order.refundReason && (

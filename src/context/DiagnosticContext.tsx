@@ -1,4 +1,4 @@
-import { syncActivityLogToGoogleSheets } from '../services/googleSheetsSync';
+import { syncActivityLogToGoogleSheets, authenticateStaffWithGoogleSheets, lookupPatientReportsInGoogleSheets, setAuthSessionToken, getAuthSessionToken } from '../services/googleSheetsSync';
 import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
 import {
   formatSafeDate,
@@ -16,6 +16,11 @@ import {
   sortOrdersChronologicallyDescending
 } from '../utils/dateUtils';
 import {
+  getEffectiveCommissionRate,
+  calculateOrderCommission
+} from '../utils/entityMatching';
+import { sanitizeClinicalHtml } from '../utils/htmlSanitizer';
+import {
   UserRole,
   AuthUser,
   CenterBranch,
@@ -25,6 +30,8 @@ import {
   DiagnosticOrder,
   DiagnosticReport,
   StaffEmployee,
+  StaffPermissions,
+  ReportAmendmentEntry,
   OperatingExpense,
   FinancialSummary,
   OrderStatus,
@@ -77,8 +84,10 @@ interface DiagnosticContextType {
   // Authentication & Session
   isAuthenticated: boolean;
   currentUser: AuthUser | null;
-  login: (username: string, password: string) => { success: boolean; error?: string };
+  login: (username: string, password: string) => Promise<{ success: boolean; error?: string }>;
+  loginPatientPortal: (query: string, phone: string) => Promise<{ success: boolean; error?: string; orders?: DiagnosticOrder[]; reports?: DiagnosticReport[] }>;
   logout: () => void;
+  hasPermission: (permission: keyof StaffPermissions) => boolean;
 
   // Current session & Staff Login
   currentRole: UserRole;
@@ -112,7 +121,7 @@ interface DiagnosticContextType {
   rejectReferringDoctor: (id: string) => void;
   deleteReferringDoctor?: (id: string) => void;
   updateDoctorCommission: (id: string, newPct: number) => void;
-  recordDoctorPayout: (id: string, amount: number) => void;
+  recordDoctorPayout: (id: string, amount: number, options?: { mode?: string; notes?: string }) => void;
   sendWelcomeDoctorWhatsApp: (doctor: Partial<ReferringDoctor> & { name: string; phone: string }) => string;
 
   // Doctor Duty Roster & Clinical Operations
@@ -168,6 +177,13 @@ interface DiagnosticContextType {
     patientStatusRemark?: string;
     hasMissedAppointment?: boolean;
     missedAppointmentNotes?: string;
+    pcpndtDetails?: {
+      indication?: string;
+      lmpDate?: string;
+      gravidaPara?: string;
+      declarationSigned?: boolean;
+      formFRef?: string;
+    };
   }) => DiagnosticOrder;
   updateOrder: (orderId: string, updates: Partial<DiagnosticOrder>) => void;
   orderBeingEdited: DiagnosticOrder | null;
@@ -175,6 +191,7 @@ interface DiagnosticContextType {
   cancelEditingOrder: () => void;
   updateOrderStatus: (orderId: string, newStatus: OrderStatus) => void;
   markSampleCollected: (orderId: string, staffName?: string) => void;
+  rejectSample: (orderId: string, reason: string, staffName?: string) => void;
   markPaymentReceived: (orderId: string, additionalAmount: number, paymentMode: PaymentMode) => void;
   processOrderRefund: (orderId: string, refundAmount: number, refundReason: string, refundMode: PaymentMode) => void;
   
@@ -206,10 +223,12 @@ interface DiagnosticContextType {
 
   // Diagnostic Reports
   reports: DiagnosticReport[];
-  getReportByOrderId: (orderId: string) => DiagnosticReport | undefined;
+  getReportsByOrderId: (orderId: string) => DiagnosticReport[];
+  getReportByOrderId: (orderId: string, testId?: string) => DiagnosticReport | undefined;
   saveReportDraft: (reportData: Partial<DiagnosticReport> & { orderId: string; testId: string }) => DiagnosticReport;
-  authorizeReport: (reportId: string, doctorDetails: { name: string; specialty: string; regNo: string; signatureUrl?: string; sealUrl?: string }) => void;
-  dispatchReportViaWhatsApp: (orderId: string, patientPhone: string) => string;
+  authorizeReport: (reportId: string, doctorDetails: { name: string; specialty: string; regNo: string; signatureUrl?: string; sealUrl?: string }) => { success: boolean; error?: string };
+  amendReport: (reportId: string, payload: { findingsHtml?: string; impression?: string; recommendations?: string; reason: string }) => { success: boolean; error?: string; report?: DiagnosticReport };
+  dispatchReportViaWhatsApp: (orderId: string, patientPhone: string, testId?: string) => string;
   dispatchReportViaEmail: (orderId: string) => void;
 
   // Staff & Payroll
@@ -357,11 +376,100 @@ export const synthesizeOrderActivity = (ord: DiagnosticOrder): ActivityLogItem =
 };
 
 
+/** Default permissions baseline by user role when individual overrides are absent. */
+export const getDefaultRolePermissions = (role: UserRole): StaffPermissions => {
+  switch (role) {
+    case 'SUPER_ADMIN':
+      return {
+        canCreateInvoices: true,
+        canCollectPayments: true,
+        canProcessRefunds: true,
+        canEditCatalog: true,
+        canViewMISReports: true,
+        canApproveDeletions: true,
+        canManageStaff: true,
+        canManageReferrals: true,
+        canAccessAppointments: true,
+        canAuthorizeReports: true
+      };
+    case 'CENTER_MANAGER':
+      return {
+        canCreateInvoices: true,
+        canCollectPayments: true,
+        canProcessRefunds: true,
+        canEditCatalog: false,
+        canViewMISReports: true,
+        canApproveDeletions: false,
+        canManageStaff: false,
+        canManageReferrals: true,
+        canAccessAppointments: true,
+        canAuthorizeReports: false
+      };
+    case 'RECEPTIONIST':
+      return {
+        canCreateInvoices: true,
+        canCollectPayments: true,
+        canProcessRefunds: false,
+        canEditCatalog: false,
+        canViewMISReports: false,
+        canApproveDeletions: false,
+        canManageStaff: false,
+        canManageReferrals: false,
+        canAccessAppointments: true,
+        canAuthorizeReports: false
+      };
+    case 'DIAGNOSTIC_DOCTOR':
+      return {
+        canCreateInvoices: false,
+        canCollectPayments: false,
+        canProcessRefunds: false,
+        canEditCatalog: false,
+        canViewMISReports: false,
+        canApproveDeletions: false,
+        canManageStaff: false,
+        canManageReferrals: false,
+        canAccessAppointments: false,
+        canAuthorizeReports: true
+      };
+    case 'LAB_TECHNICIAN':
+    case 'PATIENT':
+    case 'REFERRING_DOCTOR':
+    default:
+      return {
+        canCreateInvoices: false,
+        canCollectPayments: false,
+        canProcessRefunds: false,
+        canEditCatalog: false,
+        canViewMISReports: false,
+        canApproveDeletions: false,
+        canManageStaff: false,
+        canManageReferrals: false,
+        canAccessAppointments: false,
+        canAuthorizeReports: false
+      };
+  }
+};
+
+const stripPasswordsFromStaffList = (list: StaffEmployee[]): StaffEmployee[] =>
+  list.map(emp => ({ ...emp, password: '' }));
+
 export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => {
     try {
       const saved = localStorage.getItem(AUTH_STORAGE_KEY);
-      return saved ? JSON.parse(saved) : null;
+      if (!saved) return null;
+      const parsed: AuthUser = JSON.parse(saved);
+      if (!parsed || !parsed.role) return null;
+      if (parsed.sessionToken) {
+        setAuthSessionToken(parsed.sessionToken);
+        return parsed;
+      }
+      if (parsed.role === 'PATIENT' && parsed.username) {
+        return parsed;
+      }
+      // Invalidate legacy passwordless / tokenless sessions cleanly
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+      return null;
     } catch {
       return null;
     }
@@ -941,8 +1049,12 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   });
 
   const [reports, setReports] = useState<DiagnosticReport[]>(() => {
-    const saved = localStorage.getItem(`${STORAGE_PREFIX}REPORTS`);
-    return saved ? JSON.parse(saved) : [];
+    try {
+      const saved = localStorage.getItem(`${STORAGE_PREFIX}REPORTS`);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
   });
 
   const CLEAN_STAFF: StaffEmployee[] = [
@@ -954,7 +1066,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       phone: '9876543210',
       email: 'admin@atlas.com',
       username: 'admin',
-      password: 'admin@123',
+      password: '',
       status: 'Active',
       shift: 'All Hours (24/7)',
       monthlySalary: 0,
@@ -965,8 +1077,9 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       joinedDate: '2025-01-01',
       permissions: {
         canCreateInvoices: true, canCollectPayments: true, canProcessRefunds: true,
-        canEditCatalog: true, canViewMISReports: true, canManageStaff: true,
-        canManageReferrals: true, canAccessAppointments: true, canAuthorizeReports: true
+        canEditCatalog: true, canViewMISReports: true, canApproveDeletions: true,
+        canManageStaff: true, canManageReferrals: true, canAccessAppointments: true,
+        canAuthorizeReports: true
       }
     },
     {
@@ -977,7 +1090,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       phone: '9455910933',
       email: 'tashmiya@atlas.com',
       username: 'TASHI',
-      password: 'Atlas@123',
+      password: '',
       status: 'Active',
       shift: 'Morning (8:00 AM - 4:00 PM)',
       monthlySalary: 16000,
@@ -986,7 +1099,10 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       totalShiftsCompleted: 0,
       attendancePct: 100,
       joinedDate: '2025-01-01',
-      permissions: { canCreateInvoices: true, canCollectPayments: true, canAccessAppointments: true }
+      permissions: {
+        canCreateInvoices: true, canCollectPayments: true, canAccessAppointments: true,
+        canAuthorizeReports: false, canApproveDeletions: false
+      }
     },
     {
       id: 'emp-rahul',
@@ -996,7 +1112,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       phone: '7000413530',
       email: 'rahul@atlas.com',
       username: 'RAHUL_MGR',
-      password: 'Atlas@123',
+      password: '',
       status: 'Active',
       shift: 'Custom (10:00 AM - 10:00 PM)',
       monthlySalary: 12000,
@@ -1007,8 +1123,9 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       joinedDate: '2025-01-01',
       permissions: {
         canCreateInvoices: true, canCollectPayments: true, canProcessRefunds: true,
-        canEditCatalog: true, canViewMISReports: true, canManageStaff: true,
-        canManageReferrals: true, canAccessAppointments: true
+        canEditCatalog: false, canViewMISReports: true, canApproveDeletions: false,
+        canManageStaff: false, canManageReferrals: true, canAccessAppointments: true,
+        canAuthorizeReports: false
       }
     },
     {
@@ -1019,7 +1136,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       phone: '9111229044',
       email: 'khushi@atlas.com',
       username: 'KHUSHI-TECH3',
-      password: 'Atlas@123',
+      password: '',
       status: 'Active',
       shift: 'Custom (10:00 AM - 08:30 PM)',
       monthlySalary: 20000,
@@ -1028,7 +1145,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       totalShiftsCompleted: 0,
       attendancePct: 100,
       joinedDate: '2025-01-01',
-      permissions: { canAuthorizeReports: true }
+      permissions: { canAuthorizeReports: false }
     }
   ];
 
@@ -1326,7 +1443,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           role: raw.role || 'Receptionist',
           assignedCenterId: raw.assignedCenterId || 'cnt-01',
           username: (raw.username && raw.username.trim() !== '') ? raw.username.trim() : (raw.name || '').toLowerCase().replace(/\s+/g, ''),
-          password: (raw.password && raw.password.trim() !== '') ? raw.password.trim() : 'Atlas@123',
+          password: '',
           status: raw.status || 'Active',
           shift: raw.shift || 'Morning (8:00 AM - 4:00 PM)',
           monthlySalary: raw.monthlySalary || 0,
@@ -1444,7 +1561,10 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     | { key: string; kind: 'PATIENT_DELETE'; patientId: string; uhid?: string; phone?: string; name?: string }
     | { key: string; kind: 'EXPENSE_DELETE'; expenseId: string; receiptNo?: string }
     | { key: string; kind: 'APPOINTMENT_DELETE'; appointmentId: string; patientPhone?: string; patientName?: string }
-    | { key: string; kind: 'DOCTOR_DELETE'; doctorId: string; name?: string; phone?: string };
+    | { key: string; kind: 'DOCTOR_DELETE'; doctorId: string; name?: string; phone?: string }
+    | { key: string; kind: 'STAFF_DELETE'; staffId: string; username?: string; phone?: string; email?: string }
+    | { key: string; kind: 'ROSTER_DELETE'; doctorId: string; name?: string; phone?: string }
+    | { key: string; kind: 'TEST_DELETE'; testId: string; name?: string; code?: string };
 
   const loadPendingDeletes = (): PendingDeleteTask[] => {
     try {
@@ -1502,8 +1622,14 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         res = await deleteAppointmentFromGoogleSheets(task.appointmentId, task.patientPhone, task.patientName);
       } else if (task.kind === 'DOCTOR_DELETE') {
         res = await deleteReferringDoctorFromGoogleSheets(task.doctorId, task.name, task.phone);
+      } else if (task.kind === 'STAFF_DELETE') {
+        res = await deleteStaffFromGoogleSheets(task.staffId, task.username, task.phone, task.email);
+      } else if (task.kind === 'ROSTER_DELETE') {
+        res = await deleteDoctorRosterFromGoogleSheets(task.doctorId, task.name, task.phone);
+      } else if (task.kind === 'TEST_DELETE') {
+        res = await deleteTestFromGoogleSheets(task.testId, task.name, task.code);
       }
-      if (res?.success) {
+      if (res?.success && res?.verified === true) {
         removePendingDelete(task.key);
         return true;
       }
@@ -1528,188 +1654,199 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const isPullInFlightRef = React.useRef<Promise<{ success: boolean; count: number; message: string }> | null>(null);
+  const isSyncQueueInFlightRef = React.useRef<Promise<{ syncedCount: number; failedCount: number }> | null>(null);
 
   const syncOfflineQueue = async (): Promise<{ syncedCount: number; failedCount: number }> => {
-    if (!navigator.onLine) {
+    if (!navigator.onLine || !getAuthSessionToken()) {
       return { syncedCount: 0, failedCount: 0 };
     }
-    let syncedCount = 0;
-    let failedCount = 0;
+    if (isSyncQueueInFlightRef.current) {
+      return isSyncQueueInFlightRef.current;
+    }
+    const execQueueSync = async (): Promise<{ syncedCount: number; failedCount: number }> => {
+      let syncedCount = 0;
+      let failedCount = 0;
 
-    // 0. Flush any pending deletions / soft-delete requests FIRST so pulled snapshots never resurrect deleted rows
-    const delFlush = await flushPendingDeletes();
-    syncedCount += delFlush.flushed;
-    failedCount += delFlush.remaining;
+      // 0. Flush any pending deletions / soft-delete requests FIRST so pulled snapshots never resurrect deleted rows
+      const delFlush = await flushPendingDeletes();
+      syncedCount += delFlush.flushed;
+      failedCount += delFlush.remaining;
 
-    // 1. Sync pending orders directly to Google Sheets (reading live refs so interval closures never use stale mount arrays)
-    const liveOrdersList = ordersRef.current;
-    const syncedOrderKeys = new Set<string>();
-    const pendingOrdersToSync: DiagnosticOrder[] = [];
+      // 1. Sync pending orders directly to Google Sheets (reading live refs so interval closures never use stale mount arrays)
+      const liveOrdersList = ordersRef.current;
+      const syncedOrderKeys = new Set<string>();
+      const pendingOrdersToSync: DiagnosticOrder[] = [];
 
-    liveOrdersList.forEach(o => {
-      if (!o.syncedToGoogleSheets && !(o.isDeleted && !o.deletionPendingApproval)) {
+      liveOrdersList.forEach(o => {
+        if (!o.syncedToGoogleSheets && !(o.isDeleted && !o.deletionPendingApproval)) {
+          const k = String(o.id || o.invoiceNumber || '').trim().toLowerCase();
+          if (k) syncedOrderKeys.add(k);
+          pendingOrdersToSync.push(o);
+        }
+      });
+      dirtyOrderUpdatesRef.current.forEach(entry => {
+        const o = entry.order;
         const k = String(o.id || o.invoiceNumber || '').trim().toLowerCase();
-        if (k) syncedOrderKeys.add(k);
-        pendingOrdersToSync.push(o);
-      }
-    });
-    dirtyOrderUpdatesRef.current.forEach(entry => {
-      const o = entry.order;
-      const k = String(o.id || o.invoiceNumber || '').trim().toLowerCase();
-      if (o && !(o.isDeleted && !o.deletionPendingApproval) && k && !syncedOrderKeys.has(k)) {
-        syncedOrderKeys.add(k);
-        pendingOrdersToSync.push(o);
-      }
-    });
+        if (o && !(o.isDeleted && !o.deletionPendingApproval) && k && !syncedOrderKeys.has(k)) {
+          syncedOrderKeys.add(k);
+          pendingOrdersToSync.push(o);
+        }
+      });
 
-    for (const ord of pendingOrdersToSync) {
-      try {
-        const payloadOrder = ord.isDeleted ? ord : { ...ord, isUpdate: Boolean((ord as any).updatedAt) };
-        const res = await syncOrderToGoogleSheets(payloadOrder as DiagnosticOrder, ord.centerCode || selectedCenter.code);
-        if (res.success) {
-          syncedCount++;
-          const assignedInv = res.data?.assignedInvoiceNumber;
-          const assignedId = res.data?.assignedOrderId;
-          const assignedBar = res.data?.assignedBarcode;
-          const invChanged = assignedInv && assignedInv !== ord.invoiceNumber;
-          const verifiedByCloud = res.verified === true;
+      for (const ord of pendingOrdersToSync) {
+        try {
+          const payloadOrder = ord.isDeleted ? ord : { ...ord, isUpdate: Boolean((ord as any).updatedAt) };
+          const res = await syncOrderToGoogleSheets(payloadOrder as DiagnosticOrder, ord.centerCode || selectedCenter.code);
+          if (res.success) {
+            const assignedInv = res.data?.assignedInvoiceNumber;
+            const assignedId = res.data?.assignedOrderId;
+            const assignedBar = res.data?.assignedBarcode;
+            const invChanged = assignedInv && assignedInv !== ord.invoiceNumber;
+            const verifiedByCloud = res.verified === true;
+            if (verifiedByCloud) syncedCount++;
+            else failedCount++;
 
-          if (verifiedByCloud || invChanged) {
-            setAllOrders(prev => {
-              const mapped = prev.map(o => {
-                if (o.id !== ord.id) return o;
-                const updatedOrd: DiagnosticOrder = invChanged
-                  ? {
-                      ...o,
-                      invoiceNumber: assignedInv,
-                      id: assignedId || `ATL-ORD-${assignedInv}`,
-                      barcode: assignedBar || `ATL-BAR-${assignedInv}`,
-                      syncedToGoogleSheets: verifiedByCloud
-                    }
-                  : { ...o, syncedToGoogleSheets: verifiedByCloud };
-                return updatedOrd;
+            if (verifiedByCloud || invChanged) {
+              setAllOrders(prev => {
+                const mapped = prev.map(o => {
+                  if (o.id !== ord.id) return o;
+                  const updatedOrd: DiagnosticOrder = invChanged
+                    ? {
+                        ...o,
+                        invoiceNumber: assignedInv,
+                        id: assignedId || `ATL-ORD-${assignedInv}`,
+                        barcode: assignedBar || `ATL-BAR-${assignedInv}`,
+                        syncedToGoogleSheets: verifiedByCloud
+                      }
+                    : { ...o, syncedToGoogleSheets: verifiedByCloud };
+                  return updatedOrd;
+                });
+                try {
+                  localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(mapped));
+                } catch {}
+                return mapped;
               });
-              try {
-                localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(mapped));
-              } catch {}
-              return mapped;
-            });
+            }
+
+            if (invChanged && assignedId) {
+              setReports(prev =>
+                prev.map(r => {
+                  if (r.orderId === ord.id) {
+                    const updatedRep = { ...r, orderId: assignedId };
+                    scheduleReportCloudSync(updatedRep);
+                    return updatedRep;
+                  }
+                  return r;
+                })
+              );
+            }
+          } else {
+            failedCount++;
           }
+        } catch {
+          failedCount++;
+        }
+      }
 
-          if (invChanged && assignedId) {
-            setReports(prev =>
-              prev.map(r => {
-                if (r.orderId === ord.id) {
-                  const updatedRep = { ...r, orderId: assignedId };
-                  scheduleReportCloudSync(updatedRep);
-                  return updatedRep;
-                }
-                return r;
-              })
-            );
+      // 2. Sync pending patients directly to Google Sheets
+      const pendingPatients = patientsRef.current.filter(p => !p.syncedToGoogleSheets && !p.isDeleted);
+      for (const pat of pendingPatients) {
+        try {
+          const res = await syncPatientToGoogleSheets(pat);
+          if (res.success && res.verified === true) {
+            syncedCount++;
+            setPatients(prev => prev.map(p => p.id === pat.id ? { ...p, syncedToGoogleSheets: true } : p));
+          } else {
+            failedCount++;
           }
-        } else {
+        } catch {
           failedCount++;
         }
-      } catch {
-        failedCount++;
       }
-    }
 
-    // 2. Sync pending patients directly to Google Sheets
-    const pendingPatients = patientsRef.current.filter(p => !p.syncedToGoogleSheets && !p.isDeleted);
-    for (const pat of pendingPatients) {
-      try {
-        const res = await syncPatientToGoogleSheets(pat);
-        if (res.success) {
-          syncedCount++;
-          setPatients(prev => prev.map(p => p.id === pat.id ? { ...p, syncedToGoogleSheets: true } : p));
-        } else {
+      // 3. Sync pending expenses directly to Google Sheets
+      const pendingExpenses = expensesRef.current.filter(e => !e.syncedToGoogleSheets && !e.isDeleted);
+      for (const exp of pendingExpenses) {
+        try {
+          const res = await syncExpenseToGoogleSheets(exp);
+          if (res.success && res.verified === true) {
+            syncedCount++;
+            setAllExpenses(prev => prev.map(e => e.id === exp.id ? { ...e, syncedToGoogleSheets: true } : e));
+          } else {
+            failedCount++;
+          }
+        } catch {
           failedCount++;
         }
-      } catch {
-        failedCount++;
       }
-    }
 
-    // 3. Sync pending expenses directly to Google Sheets
-    const pendingExpenses = expensesRef.current.filter(e => !e.syncedToGoogleSheets && !e.isDeleted);
-    for (const exp of pendingExpenses) {
-      try {
-        const res = await syncExpenseToGoogleSheets(exp);
-        if (res.success) {
-          syncedCount++;
-          setAllExpenses(prev => prev.map(e => e.id === exp.id ? { ...e, syncedToGoogleSheets: true } : e));
-        } else {
+      // 4. Sync pending appointments directly to Google Sheets
+      const pendingAppointments = appointmentsRef.current.filter(a => !(a as any).syncedToGoogleSheets);
+      for (const apt of pendingAppointments) {
+        try {
+          const res = await syncAppointmentToGoogleSheets(apt);
+          if (res.success && res.verified === true) {
+            syncedCount++;
+            setAllAppointments(prev => prev.map(a => a.id === apt.id ? { ...a, syncedToGoogleSheets: true } : a));
+          } else {
+            failedCount++;
+          }
+        } catch {
           failedCount++;
         }
-      } catch {
-        failedCount++;
       }
-    }
 
-    // 4. Sync pending appointments directly to Google Sheets
-    const pendingAppointments = appointmentsRef.current.filter(a => !(a as any).syncedToGoogleSheets);
-    for (const apt of pendingAppointments) {
-      try {
-        const res = await syncAppointmentToGoogleSheets(apt);
-        if (res.success) {
-          syncedCount++;
-          setAllAppointments(prev => prev.map(a => a.id === apt.id ? { ...a, syncedToGoogleSheets: true } : a));
-        } else {
+      // 4b. Sync pending dirty referring doctors & beneficiaries directly to Google Sheets
+      const processedRefIds = new Set<string>();
+      for (const [, entry] of Array.from(dirtyReferrerUpdatesRef.current.entries())) {
+        const doc = entry.doctor;
+        const docKey = String(doc?.id || doc?.name || '').trim().toLowerCase();
+        if (!doc || !docKey || processedRefIds.has(docKey)) continue;
+        processedRefIds.add(docKey);
+        try {
+          const res = await syncReferringDoctorToGoogleSheets(doc);
+          if (res.success && res.verified === true) {
+            syncedCount++;
+          } else {
+            failedCount++;
+          }
+        } catch {
           failedCount++;
         }
-      } catch {
-        failedCount++;
       }
-    }
 
-    // 4b. Sync pending dirty referring doctors & beneficiaries directly to Google Sheets
-    const processedRefIds = new Set<string>();
-    for (const [, entry] of Array.from(dirtyReferrerUpdatesRef.current.entries())) {
-      const doc = entry.doctor;
-      const docKey = String(doc?.id || doc?.name || '').trim().toLowerCase();
-      if (!doc || !docKey || processedRefIds.has(docKey)) continue;
-      processedRefIds.add(docKey);
-      try {
-        const res = await syncReferringDoctorToGoogleSheets(doc);
-        if (res.success) {
-          syncedCount++;
-        } else {
-          failedCount++;
-        }
-      } catch {
-        failedCount++;
-      }
-    }
-
-    // 5. Sync pending dirty diagnostic reports directly to Google Sheets
-    for (const [rKey, entry] of Array.from(dirtyReportUpdatesRef.current.entries())) {
-      try {
-        const res = await syncReportToGoogleSheets(entry.report);
-        if (res.success) {
-          syncedCount++;
-          if (res.verified) {
+      // 5. Sync pending dirty diagnostic reports directly to Google Sheets
+      for (const [rKey, entry] of Array.from(dirtyReportUpdatesRef.current.entries())) {
+        try {
+          const res = await syncReportToGoogleSheets(entry.report);
+          if (res.success && res.verified === true) {
+            syncedCount++;
             dirtyReportUpdatesRef.current.delete(rKey);
             savePersistentReportEdits(dirtyReportUpdatesRef.current);
+          } else {
+            failedCount++;
           }
-        } else {
+        } catch {
           failedCount++;
         }
-      } catch {
-        failedCount++;
       }
-    }
 
-    if (syncedCount > 0) {
-      triggerDebouncedFullBackupToSheets(200);
-      logActivity(
-        'SYNC_PERFORMED',
-        `Synchronized ${syncedCount} records directly with Google Sheets.`
-      );
-    }
+      if (syncedCount > 0) {
+        triggerDebouncedFullBackupToSheets(200);
+        logActivity(
+          'SYNC_PERFORMED',
+          `Synchronized ${syncedCount} records directly with Google Sheets.`
+        );
+      }
 
-    return { syncedCount, failedCount };
+      return { syncedCount, failedCount };
+    };
+
+    const runPromise = execQueueSync().finally(() => {
+      isSyncQueueInFlightRef.current = null;
+    });
+    isSyncQueueInFlightRef.current = runPromise;
+    return runPromise;
   };
 
   const [lastCloudSyncTime, setLastCloudSyncTime] = useState<string>(new Date().toISOString());
@@ -1773,6 +1910,9 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setCloudSyncStatus('OFFLINE');
       return { success: false, count: 0, message: 'Device is offline' };
     }
+    if (!getAuthSessionToken()) {
+      return { success: false, count: 0, message: 'Sign in required before loading clinical data' };
+    }
     if (isPullInFlightRef.current && !forceNotify) {
       return isPullInFlightRef.current;
     }
@@ -1783,6 +1923,10 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         await flushPendingDeletes();
 
         const sheetRes = await fetchOrdersAndDataFromGoogleSheets();
+        if (sheetRes.unauthorized) {
+          setCloudSyncStatus('OFFLINE');
+          return { success: false, count: 0, message: sheetRes.message || 'Session expired — please sign in again' };
+        }
         let totalNewOrUpdated = 0;
 
         // Merge cloud-level Deleted_Tombstones with local tombstones so deletions never resurrect across devices
@@ -1833,8 +1977,26 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           });
         }
         const liveDelStaff = getLiveDeletedStaffIds();
+        if (Array.isArray(sheetRes.deletedStaffIds)) {
+          sheetRes.deletedStaffIds.forEach(id => {
+            const clean = String(id || '').trim().toLowerCase();
+            if (clean) liveDelStaff.add(clean);
+          });
+        }
         const liveDelRoster = getLiveDeletedDoctorRosterIds();
+        if (Array.isArray(sheetRes.deletedRosterIds)) {
+          sheetRes.deletedRosterIds.forEach(id => {
+            const clean = String(id || '').trim().toLowerCase();
+            if (clean) liveDelRoster.add(clean);
+          });
+        }
         const liveDelReferrers = getLiveDeletedReferrerIds();
+        if (Array.isArray(sheetRes.deletedDoctorIds)) {
+          sheetRes.deletedDoctorIds.forEach(id => {
+            const clean = String(id || '').trim().toLowerCase();
+            if (clean) liveDelReferrers.add(clean);
+          });
+        }
 
         // Also include any in-flight local pending deletes so they cannot flash back in while retrying
         const pendingTasks = loadPendingDeletes();
@@ -1861,6 +2023,12 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             liveDelExpenses.add(String(t.expenseId).trim().toLowerCase());
           } else if (t.kind === 'APPOINTMENT_DELETE') {
             liveDelAppointments.add(String(t.appointmentId).trim().toLowerCase());
+          } else if (t.kind === 'DOCTOR_DELETE') {
+            liveDelReferrers.add(String(t.doctorId).trim().toLowerCase());
+          } else if (t.kind === 'STAFF_DELETE') {
+            liveDelStaff.add(String(t.staffId).trim().toLowerCase());
+          } else if (t.kind === 'ROSTER_DELETE') {
+            liveDelRoster.add(String(t.doctorId).trim().toLowerCase());
           }
         });
 
@@ -2067,26 +2235,52 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           });
         }
 
-        // 2. PATIENTS
+        // 2. PATIENTS (Preserve pending unsynced local patient edits until confirmed in cloud)
         if (sheetRes.patients !== undefined) {
-          const cleanPatients = (sheetRes.patients || []).filter((p: Patient) => !liveDelPatients.has(String(p.id || '').trim().toLowerCase()));
-          setPatients(cleanPatients);
-          try {
-            localStorage.setItem(`${STORAGE_PREFIX}PATIENTS`, JSON.stringify(cleanPatients));
-          } catch (e) {
-            console.warn(e);
-          }
+          setPatients(prev => {
+            const pMap = new Map<string, Patient>();
+            (sheetRes.patients || []).forEach((p: Patient) => {
+              const k = String(p.id || '').trim().toLowerCase();
+              if (k && !liveDelPatients.has(k)) pMap.set(k, p);
+            });
+            prev.forEach(lp => {
+              const k = String(lp.id || '').trim().toLowerCase();
+              if (k && !liveDelPatients.has(k) && (!pMap.has(k) || lp.syncedToGoogleSheets === false)) {
+                pMap.set(k, lp);
+              }
+            });
+            const mergedPatients = Array.from(pMap.values());
+            try {
+              localStorage.setItem(`${STORAGE_PREFIX}PATIENTS`, JSON.stringify(mergedPatients));
+            } catch (e) {
+              console.warn(e);
+            }
+            return mergedPatients;
+          });
         }
 
-        // 3. EXPENSES
+        // 3. EXPENSES (Preserve unsynced local expenses until synced)
         if (sheetRes.expenses !== undefined) {
-          const cleanExpenses = (sheetRes.expenses || []).filter((e: OperatingExpense) => !liveDelExpenses.has(String(e.id || '').trim().toLowerCase()));
-          setAllExpenses(cleanExpenses);
-          try {
-            localStorage.setItem(`${STORAGE_PREFIX}EXPENSES`, JSON.stringify(cleanExpenses));
-          } catch (e) {
-            console.warn(e);
-          }
+          setAllExpenses(prev => {
+            const eMap = new Map<string, OperatingExpense>();
+            (sheetRes.expenses || []).forEach((e: OperatingExpense) => {
+              const k = String(e.id || '').trim().toLowerCase();
+              if (k && !liveDelExpenses.has(k)) eMap.set(k, e);
+            });
+            prev.forEach(le => {
+              const k = String(le.id || '').trim().toLowerCase();
+              if (k && !liveDelExpenses.has(k) && (!eMap.has(k) || le.syncedToGoogleSheets === false)) {
+                eMap.set(k, le);
+              }
+            });
+            const mergedExpenses = Array.from(eMap.values());
+            try {
+              localStorage.setItem(`${STORAGE_PREFIX}EXPENSES`, JSON.stringify(mergedExpenses));
+            } catch (e) {
+              console.warn(e);
+            }
+            return mergedExpenses;
+          });
         }
 
         // 4. REFERRING DOCTORS (Protect pending/dirty Super Admin beneficiary & commission edits from being overwritten)
@@ -2166,32 +2360,46 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           }
         }
 
-        // 5. APPOINTMENTS
+        // 5. APPOINTMENTS (Preserve local unsynced appointments)
         if (sheetRes.appointments !== undefined) {
-          const cleanAppointments = (sheetRes.appointments || [])
-            .filter((a: PatientAppointment) => !liveDelAppointments.has(String(a.id || '').trim().toLowerCase()))
-            .map(a => ({
-              ...a,
-              appointmentTime: a.appointmentTime ? convert24To12HourTime(a.appointmentTime) : a.appointmentTime
-            }));
-          setAllAppointments(cleanAppointments);
-          try {
-            localStorage.setItem(`${STORAGE_PREFIX}APPOINTMENTS`, JSON.stringify(cleanAppointments));
-          } catch (e) {
-            console.warn(e);
-          }
+          setAllAppointments(prev => {
+            const aMap = new Map<string, PatientAppointment>();
+            (sheetRes.appointments || []).forEach((a: PatientAppointment) => {
+              const k = String(a.id || '').trim().toLowerCase();
+              if (k && !liveDelAppointments.has(k)) {
+                aMap.set(k, {
+                  ...a,
+                  appointmentTime: a.appointmentTime ? convert24To12HourTime(a.appointmentTime) : a.appointmentTime
+                });
+              }
+            });
+            prev.forEach(la => {
+              const k = String(la.id || '').trim().toLowerCase();
+              if (k && !liveDelAppointments.has(k) && (!aMap.has(k) || (la as any).syncedToGoogleSheets === false)) {
+                aMap.set(k, la);
+              }
+            });
+            const mergedApts = Array.from(aMap.values());
+            try {
+              localStorage.setItem(`${STORAGE_PREFIX}APPOINTMENTS`, JSON.stringify(mergedApts));
+            } catch (e) {
+              console.warn(e);
+            }
+            return mergedApts;
+          });
         }
 
-        // 6. STAFF
+        // 6. STAFF (Never persist plaintext passwords to localStorage)
         if (sheetRes.staff !== undefined) {
           const cleanStaff = (sheetRes.staff || [])
             .filter((s: StaffEmployee) => !liveDelStaff.has(String(s.id || '').trim().toLowerCase()))
             .map(s => ({
               ...s,
+              password: '',
               shiftStartTime: s.shiftStartTime ? convert24To12HourTime(s.shiftStartTime) : s.shiftStartTime,
               shiftEndTime: s.shiftEndTime ? convert24To12HourTime(s.shiftEndTime) : s.shiftEndTime
             }));
-          const cleanedStaff = deduplicateAndCleanStaff(cleanStaff);
+          const cleanedStaff = stripPasswordsFromStaffList(deduplicateAndCleanStaff(cleanStaff));
           setStaff(cleanedStaff);
           try {
             localStorage.setItem(`${STORAGE_PREFIX}STAFF`, JSON.stringify(cleanedStaff));
@@ -2357,36 +2565,31 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     });
   }, [patients]);
 
-  // Automatic startup doctor roster cleaner: Purge test/mock doctors on boot and record tombstones
+  // Automatic startup doctor roster cleaner: Purge test/mock doctors on boot without React setState side effects
   useEffect(() => {
-    setDoctorRoster(prev => {
-      const badDoctors = prev.filter(d => {
-        const idLower = String(d.id || '').trim().toLowerCase();
-        const nameLower = String(d.name || '').trim().toLowerCase();
-        return idLower.startsWith('doc-ros-0') || nameLower.includes('rahul sharma') || nameLower.includes('sameer khan');
-      });
-
-      if (badDoctors.length > 0) {
-        const badIds = badDoctors.map(d => d.id);
-        const newDeleted = Array.from(new Set([...deletedDoctorRosterIds, ...badIds]));
-        setDeletedDoctorRosterIds(newDeleted);
-        try {
-          localStorage.setItem(`${STORAGE_PREFIX}DELETED_DOCTOR_ROSTER_IDS`, JSON.stringify(newDeleted));
-        } catch (e) {}
-
-        badIds.forEach(id => {
-          deleteDoctorRosterFromGoogleSheets(id).catch(() => {});
-        });
-
-        const cleaned = prev.filter(d => !badIds.includes(d.id));
-        try {
-          localStorage.setItem(`${STORAGE_PREFIX}DOCTOR_ROSTER`, JSON.stringify(cleaned));
-        } catch (e) {}
-        pushCurrentStateToCloud({ doctorRoster: cleaned });
-        return cleaned;
-      }
-      return prev;
+    const badDoctors = rosterRef.current.filter(d => {
+      const idLower = String(d.id || '').trim().toLowerCase();
+      const nameLower = String(d.name || '').trim().toLowerCase();
+      return idLower.startsWith('doc-ros-0') || nameLower.includes('rahul sharma') || nameLower.includes('sameer khan');
     });
+
+    if (badDoctors.length > 0) {
+      const badIds = badDoctors.map(d => d.id);
+      const newDeleted = Array.from(new Set([...deletedRosterRef.current, ...badIds]));
+      setDeletedDoctorRosterIds(newDeleted);
+      try {
+        localStorage.setItem(`${STORAGE_PREFIX}DELETED_DOCTOR_ROSTER_IDS`, JSON.stringify(newDeleted));
+      } catch {}
+      badIds.forEach(id => {
+        deleteDoctorRosterFromGoogleSheets(id).catch(() => {});
+      });
+      const cleaned = rosterRef.current.filter(d => !badIds.includes(d.id));
+      rosterRef.current = cleaned;
+      setDoctorRoster(cleaned);
+      try {
+        localStorage.setItem(`${STORAGE_PREFIX}DOCTOR_ROSTER`, JSON.stringify(cleaned));
+      } catch {}
+    }
   }, []);
 
   // Auto-backfill: Ensure every active order in the system has a corresponding activity audit entry
@@ -2423,20 +2626,27 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   latestSyncQueueRef.current = syncOfflineQueue;
   const latestPullOrdersRef = React.useRef(pullOrdersFromGoogleSheets);
   latestPullOrdersRef.current = pullOrdersFromGoogleSheets;
+  const latestFullSyncRef = React.useRef(triggerFullTwoWaySync);
+  latestFullSyncRef.current = triggerFullTwoWaySync;
 
-  // Multi-Device, Browser Storage & Google Sheets Continuous 10-Second Synchronization Engine
+  // Multi-Device, Browser Storage & Google Sheets Continuous 10-Second Synchronization Engine (only while authenticated as staff)
   useEffect(() => {
-    // 1. Initial pull on startup from Google Sheets
-    latestPullOrdersRef.current(false).catch(() => {});
+    const canSyncCloudData = () =>
+      Boolean(isAuthenticated && currentRole !== 'PATIENT' && getAuthSessionToken());
+
+    // 1. Initial pull on startup / login from Google Sheets
+    if (canSyncCloudData()) {
+      latestPullOrdersRef.current(false).catch(() => {});
+    }
 
     // 2. Auto-pull when window gains focus or switching back to the tab
     const handleFocus = () => {
-      if (navigator.onLine) {
+      if (navigator.onLine && canSyncCloudData()) {
         latestSyncQueueRef.current().then(() => latestPullOrdersRef.current(false)).catch(() => {});
       }
     };
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && navigator.onLine) {
+      if (document.visibilityState === 'visible' && navigator.onLine && canSyncCloudData()) {
         latestSyncQueueRef.current().then(() => latestPullOrdersRef.current(false)).catch(() => {});
       }
     };
@@ -2447,7 +2657,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     // 3. Automated 10-second continuous synchronization loop (sync outbound queue/deletes BEFORE pulling cloud state)
     let isSyncActive = false;
     const intervalId = setInterval(async () => {
-      if (navigator.onLine && !isSyncActive) {
+      if (navigator.onLine && canSyncCloudData() && !isSyncActive) {
         isSyncActive = true;
         try {
           await latestSyncQueueRef.current();
@@ -2516,7 +2726,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       clearInterval(intervalId);
       window.removeEventListener('storage', handleStorage);
     };
-  }, []);
+  }, [isAuthenticated, currentRole]);
 
   useEffect(() => {
     const handleOnline = async () => {
@@ -2524,7 +2734,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setCloudSyncStatus('SYNCING');
       logActivity('SYNC_PERFORMED', 'Connection restored. Synchronizing live with Google Sheets...');
 
-      await syncOfflineQueue();
+      await latestSyncQueueRef.current();
 
       try {
         const rateRes = await fetchTestsFromGoogleSheets();
@@ -2537,8 +2747,10 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         }
       } catch {}
 
-      await pullOrdersFromGoogleSheets(true);
-      await triggerFullTwoWaySync(false);
+      if (getAuthSessionToken()) {
+        await latestPullOrdersRef.current(true);
+        await latestFullSyncRef.current(false);
+      }
 
       setCloudSyncStatus('SYNCED');
     };
@@ -2546,7 +2758,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const handleOffline = () => {
       setIsOnline(false);
       setCloudSyncStatus('OFFLINE');
-      logActivity('SYNC_PERFORMED', 'Internet connection lost. System paused until Google Sheets connection is restored.');
+      logActivity('SYNC_PERFORMED', 'Internet connection lost. Offline queue active until connection is restored.');
     };
 
     window.addEventListener('online', handleOnline);
@@ -2556,7 +2768,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [allOrders, patients, allExpenses, allAppointments, selectedCenter]);
+  }, []);
 
   const updateGoogleSheetsUrl = (newUrl: string) => {
     try {
@@ -2587,14 +2799,32 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const isCenterLocked = currentRole !== 'SUPER_ADMIN';
 
-  // Dynamic Login Authentication
-  const login = (userIn: string, passIn: string): { success: boolean; error?: string } => {
-    const u = (userIn || "").trim();
-    const p = (passIn || "").trim();
-    const uLower = u.toLowerCase();
-    const uAlpha = uLower.replace(/[^a-z0-9]/g, "");
+  const hasPermission = React.useCallback(
+    (perm: keyof StaffPermissions): boolean => {
+      if (currentRole === 'SUPER_ADMIN' || currentUser?.role === 'SUPER_ADMIN') return true;
+      if (currentUser?.permissions && currentUser.permissions[perm] !== undefined) {
+        return Boolean(currentUser.permissions[perm]);
+      }
+      if (currentStaff?.permissions && currentStaff.permissions[perm] !== undefined) {
+        return Boolean(currentStaff.permissions[perm]);
+      }
+      return Boolean(getDefaultRolePermissions(currentRole)[perm]);
+    },
+    [currentRole, currentUser, currentStaff]
+  );
+
+  // Server-authenticated Login (Zero client-side password secrets or hardcoded backdoors)
+  const login = async (userIn: string, passIn: string): Promise<{ success: boolean; error?: string }> => {
+    const u = (userIn || '').trim();
+    const p = (passIn || '').trim();
+    if (!u || !p) {
+      return { success: false, error: 'Please enter both username and password.' };
+    }
 
     const recordLoginSuccess = (authUser: AuthUser, staffEmp?: StaffEmployee) => {
+      if (authUser.sessionToken) {
+        setAuthSessionToken(authUser.sessionToken);
+      }
       setCurrentUser(authUser);
       setCurrentRole(authUser.role);
       if (authUser.staffId) {
@@ -2607,258 +2837,178 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
 
       if (staffEmp) {
-        setStaff(prev => prev.map(s => s.id === staffEmp.id ? {
-          ...s,
-          isLoggedIn: true,
-          lastLoginAt: new Date().toISOString()
-        } : s));
+        const loginNow = new Date().toISOString();
+        setStaff(prev => {
+          const next = prev.map(s => s.id === staffEmp.id ? {
+            ...s,
+            isLoggedIn: true,
+            lastLoginAt: loginNow,
+            password: ''
+          } : s);
+          try {
+            localStorage.setItem(`${STORAGE_PREFIX}STAFF`, JSON.stringify(stripPasswordsFromStaffList(next)));
+          } catch {}
+          return next;
+        });
       }
 
-      const newAttLog: StaffAttendanceLog = {
-        id: `att-${Date.now()}`,
-        staffId: authUser.staffId || "admin-01",
-        staffName: authUser.name,
-        role: authUser.designation || authUser.role,
-        centerId: authUser.assignedCenterId || selectedCenter.id,
-        centerCode: selectedCenter.code,
-        loginAt: new Date().toISOString(),
-        status: "ONLINE"
-      };
-      setAttendanceLogs(prev => [newAttLog, ...prev]);
-      syncStaffAttendanceToGoogleSheets(newAttLog).catch((err: any) => console.warn('Attendance sync error:', err));
-      if (staffEmp) {
-        syncStaffToGoogleSheets({ ...staffEmp, isLoggedIn: true, lastLoginAt: newAttLog.loginAt }).catch(() => {});
+      if (authUser.role !== 'PATIENT') {
+        const newAttLog: StaffAttendanceLog = {
+          id: `att-${Date.now()}`,
+          staffId: authUser.staffId || authUser.username,
+          staffName: authUser.name,
+          role: authUser.designation || authUser.role,
+          centerId: authUser.assignedCenterId || selectedCenter.id,
+          centerCode: selectedCenter.code,
+          loginAt: new Date().toISOString(),
+          status: 'ONLINE'
+        };
+        setAttendanceLogs(prev => [newAttLog, ...prev]);
+        syncStaffAttendanceToGoogleSheets(newAttLog).catch((err: any) => console.warn('Attendance sync error:', err));
+        if (staffEmp) {
+          syncStaffToGoogleSheets({ ...staffEmp, password: '', isLoggedIn: true, lastLoginAt: newAttLog.loginAt }).catch(() => {});
+        }
       }
 
-      logActivity("STAFF_LOGIN", `${authUser.name} (${authUser.designation}) logged into system`, {
+      logActivity('STAFF_LOGIN', `${authUser.name} (${authUser.designation}) signed in`, {
         username: authUser.username,
         role: authUser.role
       });
     };
 
-    // Direct Super Admin / Executive Director bypass check
-    if (uLower === 'admin' || uLower === 'superadmin' || uAlpha === 'admin' || uAlpha === 'superadmin') {
-      const adminStaff = staff.find(s => (s.username || '').toLowerCase() === 'admin' || s.role === 'Super Admin' || s.role === 'Center Director');
-      const pClean = p.toLowerCase().replace(/\s/g, '');
-      const validAdminPasswords = ['mosh@97', 'admin@123', 'atlas@123'];
-      if (adminStaff?.password) {
-        validAdminPasswords.push(adminStaff.password.trim().toLowerCase().replace(/\s/g, ''));
-      }
-      if (validAdminPasswords.includes(pClean) || p === 'MOSH@97' || p === 'admin@123' || p === 'Atlas@123' || p === adminStaff?.password) {
-        recordLoginSuccess({
-          username: adminStaff?.username || 'admin',
-          name: adminStaff?.name || 'Mohsina Akhtar',
-          role: 'SUPER_ADMIN',
-          designation: adminStaff?.role || 'Center Director & Super Admin',
-          staffId: adminStaff?.id || 'emp-superadmin',
-          assignedCenterId: adminStaff?.assignedCenterId || 'ALL'
-        }, adminStaff);
-        return { success: true };
-      }
-      return { success: false, error: 'Invalid password for Super Admin. (Accepted: MOSH@97 or admin@123)' };
-    }
-
-    const matchingStaff = staff.find(s => {
-      const sUser = (s.username || "").toLowerCase();
-      const sName = (s.name || "").toLowerCase();
-      const sEmail = (s.email || "").toLowerCase();
-      if (sUser === uLower || sName === uLower || sEmail === uLower) return true;
-      if (sUser.replace(/[^a-z0-9]/g, "") === uAlpha || sName.replace(/[^a-z0-9]/g, "") === uAlpha) return true;
-      if ((uAlpha.includes("khushi") || uAlpha === "khushitech3" || uAlpha === "khushitec3" || uAlpha === "khushipatel" || uAlpha === "khushibamnele") &&
-          (sName.includes("khushi") || sUser.includes("khushi"))) {
-        return true;
-      }
-      return false;
-    });
-
-    if (matchingStaff) {
-      const expectedPassword = (matchingStaff.password && matchingStaff.password.trim() !== '') ? matchingStaff.password.trim() : "Atlas@123";
-      const pTrimmed = p.trim();
-      const pClean = p.toLowerCase().replace(/\s/g, "");
-      const expectedClean = expectedPassword.toLowerCase().replace(/\s/g, "");
-
-      const isExactMatch = pTrimmed === expectedPassword;
-      const isCleanMatch = pClean === expectedClean;
-      // If a custom password has been set and is NOT Atlas@123/admin@123, STRICTLY require that custom password!
-      const hasCustomPassword = expectedPassword !== "Atlas@123" && expectedPassword !== "admin@123";
-      const isDefaultFallback = !hasCustomPassword && (pClean === "atlas@123" || pClean === "atlas123");
-      const isAdminFallback = !hasCustomPassword && uLower === "admin" && pClean === "admin@123";
-
-      if (isExactMatch || isCleanMatch || (!hasCustomPassword && (isDefaultFallback || isAdminFallback))) {
-        let mappedRole: UserRole = "RECEPTIONIST";
-        if (matchingStaff.role === "Super Admin" || matchingStaff.role === "Center Director") mappedRole = "SUPER_ADMIN";
-        else if (matchingStaff.role === "Center Manager") mappedRole = "CENTER_MANAGER";
-        else if (matchingStaff.role === "Radiologist" || matchingStaff.role === "Pathologist") mappedRole = "DIAGNOSTIC_DOCTOR";
-        else if (matchingStaff.role === "Lab Technician" || matchingStaff.role === "Phlebotomist") mappedRole = "LAB_TECHNICIAN";
-        
-        recordLoginSuccess({
-          username: matchingStaff.username || matchingStaff.name,
-          name: matchingStaff.name,
-          role: mappedRole,
-          designation: matchingStaff.role,
-          staffId: matchingStaff.id,
-          assignedCenterId: matchingStaff.assignedCenterId
-        }, matchingStaff);
-        return { success: true };
-      }
-      return { success: false, error: `Incorrect password for ${matchingStaff.name}.` };
-    }
-
-    // Direct fallback for Khushi Singh (Lab Technician)
-    if (uAlpha === "khushitech3" || uAlpha === "khushitec3" || uAlpha === "khushi" || uAlpha === "khushisingh" || uAlpha === "khushipatel" || uAlpha === "khushibamnele" || uAlpha === "labtech" || uAlpha === "labtechnician") {
-      const pClean = p.toLowerCase().replace(/\s/g, "");
-      if (pClean === "atlas@123" || pClean === "tech@123") {
-        const emp = staff.find(s => (s.name && s.name.toLowerCase().includes("khushi")) || (s.username && s.username.toLowerCase().includes("khushi")));
-        recordLoginSuccess({
-          username: "KHUSHI-TECH3",
-          name: emp?.name || "Khushi Singh",
-          role: "LAB_TECHNICIAN",
-          designation: "Lab Technician",
-          staffId: emp?.id || "emp-khushi",
-          assignedCenterId: emp?.assignedCenterId || "cnt-01"
-        }, emp);
-        return { success: true };
-      }
-      return { success: false, error: "Incorrect password for Khushi Singh (Lab Technician)." };
-    }
-
-    if (uLower === "admin") {
-      const adminStaff = staff.find(s => (s.username || '').toLowerCase() === 'admin' || (s.role === 'Super Admin' || s.role === 'Center Director'));
-      const activeAdminPass = adminStaff?.password?.trim() || 'admin@123';
-      const pTrimmed = p.trim();
-      const pClean = p.toLowerCase().replace(/\s/g, "");
-      const activeClean = activeAdminPass.toLowerCase().replace(/\s/g, "");
-
-      if (pTrimmed === activeAdminPass || pClean === activeClean) {
-        recordLoginSuccess({
-          username: adminStaff?.username || "admin",
-          name: adminStaff?.name || "Mohsina Akhtar",
-          role: "SUPER_ADMIN",
-          designation: adminStaff?.role || "Center Director & Super Admin",
-          staffId: adminStaff?.id || "emp-superadmin",
-          assignedCenterId: adminStaff?.assignedCenterId || "ALL"
-        }, adminStaff);
-        return { success: true };
-      }
-      return { success: false, error: "Invalid credentials. Please verify your password." };
-    }
-
-    if (uLower === "manager" || uLower === "centermanager" || uLower === "branchmanager") {
-      if (p === "Manager@123" || p === "manager@123" || p === "Atlas@123") {
-        recordLoginSuccess({
-          username: "manager",
-          name: "Center Branch Manager",
-          role: "CENTER_MANAGER",
-          designation: "Operations & Branch Manager",
-          staffId: "emp-mgr-01",
-          assignedCenterId: "cnt-01"
-        });
-        return { success: true };
-      }
-      return { success: false, error: "Incorrect password for Manager. (Password: Manager@123)" };
-    }
-
-    if (uAlpha === "reception" || uAlpha === "receptionist" || uAlpha === "frontdesk") {
-      if (p === "REC@123" || p === "rec@123") {
-        const emp = staff.find(s => s.id === "emp-01");
-        recordLoginSuccess({
-          username: "reception",
-          name: emp?.name || "Front-Desk Reception",
-          role: "RECEPTIONIST",
-          designation: "Patient Registration & Billing",
-          staffId: "emp-01",
-          assignedCenterId: "cnt-01"
-        }, emp);
-        return { success: true };
-      }
-      return { success: false, error: "Incorrect password for reception. (Password: REC@123)" };
-    }
-
-    if (uAlpha === "drradio" || uAlpha === "radio" || uAlpha === "radiologist" || uAlpha === "doctorradio") {
-      if (p === "Radiologist@123") {
-        const emp = staff.find(s => s.id === "emp-02");
-        recordLoginSuccess({
-          username: "Dr. Radio",
-          name: emp?.name || "Consultant Radiologist",
-          role: "DIAGNOSTIC_DOCTOR",
-          designation: "Consultant Radiologist",
-          staffId: "emp-02",
-          assignedCenterId: "cnt-01"
-        }, emp);
-        return { success: true };
-      }
-      return { success: false, error: "Incorrect password for Dr. Radio. (Password: Radiologist@123)" };
-    }
-
-    // 5. Guest Patient Session// 5. Guest Patient Session
-    if (uLower === 'patient_guest' || uLower === 'patient') {
-      recordLoginSuccess({
-        username: 'patient',
-        name: 'Patient Guest Session',
-        role: 'PATIENT',
-        designation: 'Patient Report Viewer'
-      });
+    const serverRes = await authenticateStaffWithGoogleSheets(u, p);
+    if (serverRes.success && serverRes.user && serverRes.token) {
+      const authenticatedUser: AuthUser = {
+        ...serverRes.user,
+        sessionToken: serverRes.token
+      };
+      const matchedEmp = staffRef.current.find(
+        s => s.id === authenticatedUser.staffId || (s.username || '').toLowerCase() === authenticatedUser.username.toLowerCase()
+      );
+      recordLoginSuccess(authenticatedUser, matchedEmp);
+      latestPullOrdersRef.current(false).catch(() => {});
       return { success: true };
     }
 
     return {
       success: false,
-      error: 'Invalid username. Please enter your staff credentials or use admin / reception / Dr. Radio.'
+      error: serverRes.offline
+        ? 'Cannot reach Atlas authentication server while offline. Connect to internet to verify credentials.'
+        : (serverRes.message || 'Invalid username or password.')
+    };
+  };
+
+  // Patient Self-Service Lookup (Requires UHID/Bill ID + Registered 10-digit Mobile)
+  const loginPatientPortal = async (
+    query: string,
+    phone: string
+  ): Promise<{ success: boolean; error?: string; orders?: DiagnosticOrder[]; reports?: DiagnosticReport[] }> => {
+    const cleanQuery = String(query || '').trim();
+    const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10);
+    if (cleanQuery.length < 4 || cleanPhone.length !== 10) {
+      return {
+        success: false,
+        error: 'Enter your Bill / UHID number and exact 10-digit registered mobile number.'
+      };
+    }
+
+    const res = await lookupPatientReportsInGoogleSheets(cleanQuery, cleanPhone);
+    if (res.success && res.orders.length > 0) {
+      setAllOrders(prev => {
+        const merged = new Map<string, DiagnosticOrder>();
+        prev.forEach(o => merged.set(o.id, o));
+        res.orders.forEach(o => merged.set(o.id, o));
+        return Array.from(merged.values());
+      });
+      if (res.reports.length > 0) {
+        setReports(prev => {
+          const merged = new Map<string, DiagnosticReport>();
+          prev.forEach(r => merged.set(getReportIdentityKey(r), r));
+          res.reports.forEach(r => merged.set(getReportIdentityKey(r), r));
+          return Array.from(merged.values());
+        });
+      }
+      const primaryOrder = res.orders[0];
+      const patUhid = primaryOrder.patientId || primaryOrder.patient?.id || '';
+      const patName = primaryOrder.patient?.name || 'Patient Portal User';
+      const patientAuthUser: AuthUser = {
+        username: `patient:${patUhid || primaryOrder.invoiceNumber}`,
+        name: patName,
+        role: 'PATIENT',
+        designation: 'Patient Report Viewer',
+        staffId: patUhid
+      };
+      setAuthSessionToken(null);
+      setCurrentUser(patientAuthUser);
+      setCurrentRole('PATIENT');
+      setActivePatientUHID(patUhid || primaryOrder.invoiceNumber);
+      try {
+        localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(patientAuthUser));
+      } catch {}
+      return { success: true, orders: res.orders, reports: res.reports };
+    }
+
+    return {
+      success: false,
+      error: res.message || 'No matching diagnostic record found for those details.'
     };
   };
 
   const logout = () => {
-    if (currentUser?.staffId) {
+    if (currentUser?.staffId && currentRole !== 'PATIENT') {
       const now = new Date().toISOString();
-      // Update staff logout time
-      let updatedStaffRecord: StaffEmployee | null = null;
-      setStaff(prev => prev.map(s => {
-        if (s.id === currentUser.staffId) {
-          const matchingLog = attendanceLogs.find(a => a.staffId === s.id && a.status === 'ONLINE');
-          let addedHours = 0;
-          if (matchingLog) {
-            const mins = Math.max(1, Math.round((new Date(now).getTime() - new Date(matchingLog.loginAt).getTime()) / 60000));
-            addedHours = Math.round((mins / 60) * 10) / 10;
-          }
-          const updated = {
-            ...s,
-            isLoggedIn: false,
-            lastLogoutAt: now,
-            workedHoursThisMonth: Math.round(((s.workedHoursThisMonth || 0) + addedHours) * 10) / 10,
-            totalShiftsCompleted: (s.totalShiftsCompleted || 0) + (addedHours >= 4 ? 1 : 0)
-          };
-          updatedStaffRecord = updated;
-          return updated;
-        }
-        return s;
-      }));
-      if (updatedStaffRecord) {
+      const targetStaff = staffRef.current.find(s => s.id === currentUser.staffId);
+      const openAtt = attendanceLogs.find(a => a.staffId === currentUser.staffId && a.status === 'ONLINE');
+
+      let addedHours = 0;
+      if (openAtt) {
+        const mins = Math.max(1, Math.round((new Date(now).getTime() - new Date(openAtt.loginAt).getTime()) / 60000));
+        addedHours = Math.round((mins / 60) * 10) / 10;
+      }
+
+      if (targetStaff) {
+        const updatedStaffRecord: StaffEmployee = {
+          ...targetStaff,
+          password: '',
+          isLoggedIn: false,
+          lastLogoutAt: now,
+          workedHoursThisMonth: Math.round(((targetStaff.workedHoursThisMonth || 0) + addedHours) * 10) / 10,
+          totalShiftsCompleted: (targetStaff.totalShiftsCompleted || 0) + (addedHours >= 4 ? 1 : 0)
+        };
+        setStaff(prev => {
+          const next = prev.map(s => (s.id === targetStaff.id ? updatedStaffRecord : s));
+          try {
+            localStorage.setItem(`${STORAGE_PREFIX}STAFF`, JSON.stringify(stripPasswordsFromStaffList(next)));
+          } catch {}
+          return next;
+        });
         syncStaffToGoogleSheets(updatedStaffRecord).catch(() => {});
       }
 
-      // Close open attendance session
-      setAttendanceLogs(prev => prev.map(att => {
-        if (att.staffId === currentUser.staffId && att.status === 'ONLINE') {
-          const loginTime = new Date(att.loginAt).getTime();
-          const logoutTime = new Date(now).getTime();
-          const duration = Math.max(1, Math.round((logoutTime - loginTime) / 60000));
-          const closedLog = {
-            ...att,
-            logoutAt: now,
-            durationMinutes: duration,
-            status: 'LOGGED_OUT' as const
-          };
-          syncStaffAttendanceToGoogleSheets(closedLog).catch((err: any) => console.warn('Attendance sync error:', err));
-          return closedLog;
-        }
-        return att;
-      }));
+      if (openAtt) {
+        const loginTime = new Date(openAtt.loginAt).getTime();
+        const logoutTime = new Date(now).getTime();
+        const duration = Math.max(1, Math.round((logoutTime - loginTime) / 60000));
+        const closedLog: StaffAttendanceLog = {
+          ...openAtt,
+          logoutAt: now,
+          durationMinutes: duration,
+          status: 'LOGGED_OUT'
+        };
+        setAttendanceLogs(prev => prev.map(att => (att.id === openAtt.id ? closedLog : att)));
+        syncStaffAttendanceToGoogleSheets(closedLog).catch((err: any) => console.warn('Attendance sync error:', err));
+      }
 
       logActivity('STAFF_LOGOUT', `${currentUser.name} signed out of session`, {
         staffId: currentUser.staffId
       });
     }
 
+    setAuthSessionToken(null);
+    setActivePatientUHID(undefined);
+    setActiveReferrerId(undefined);
+    setActiveReportToView(undefined);
+    setOrderBeingEdited(null);
     setCurrentUser(null);
     try {
       localStorage.removeItem(AUTH_STORAGE_KEY);
@@ -2989,12 +3139,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   // Request & Approval Methods
   const requestDeleteOrder = (orderId: string, reason?: string) => {
-    if (
-      currentRole === 'SUPER_ADMIN' ||
-      currentRole === 'CENTER_MANAGER' ||
-      currentUser?.role === 'SUPER_ADMIN' ||
-      currentUser?.role === 'CENTER_MANAGER'
-    ) {
+    if (hasPermission('canApproveDeletions')) {
       approveDeleteOrder(orderId);
       return;
     }
@@ -3170,12 +3315,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const requestDeletePatient = (patientId: string, reason?: string) => {
-    if (
-      currentRole === 'SUPER_ADMIN' ||
-      currentRole === 'CENTER_MANAGER' ||
-      currentUser?.role === 'SUPER_ADMIN' ||
-      currentUser?.role === 'CENTER_MANAGER'
-    ) {
+    if (hasPermission('canApproveDeletions')) {
       approveDeletePatient(patientId);
       return;
     }
@@ -3290,12 +3430,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const requestDeleteExpense = (expenseId: string, reason?: string) => {
-    if (
-      currentRole === 'SUPER_ADMIN' ||
-      currentRole === 'CENTER_MANAGER' ||
-      currentUser?.role === 'SUPER_ADMIN' ||
-      currentUser?.role === 'CENTER_MANAGER'
-    ) {
+    if (hasPermission('canApproveDeletions')) {
       approveDeleteExpense(expenseId);
       return;
     }
@@ -3367,15 +3502,15 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   // Sync state changes to localStorage
   useEffect(() => {
-    localStorage.setItem(`${STORAGE_PREFIX}TESTS`, JSON.stringify(tests));
-  }, [tests]);
-
-  useEffect(() => {
-    localStorage.setItem(`${STORAGE_PREFIX}REFERRERS`, JSON.stringify(referrers));
+    try {
+      localStorage.setItem(`${STORAGE_PREFIX}REFERRERS`, JSON.stringify(referrers));
+    } catch {}
   }, [referrers]);
 
   useEffect(() => {
-    localStorage.setItem(`${STORAGE_PREFIX}PATIENTS`, JSON.stringify(patients));
+    try {
+      localStorage.setItem(`${STORAGE_PREFIX}PATIENTS`, JSON.stringify(patients));
+    } catch {}
   }, [patients]);
 
   useEffect(() => {
@@ -3499,15 +3634,22 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         );
         const calculatedCount = matchedOrders.length > 0 ? matchedOrders.length : (r.totalReferralsCount || 0);
         const calculatedRev = matchedOrders.length > 0
-          ? matchedOrders.reduce((sum, o) => sum + (Number(o.totalAmount) || Number(o.subtotal) || 0), 0)
+          ? matchedOrders.reduce((sum, o) => sum + Math.max(0, (Number(o.totalAmount) || Number(o.subtotal) || 0) - (Number(o.refundAmount) || 0)), 0)
           : (r.totalRevenueGenerated || 0);
+        const effectivePct = getEffectiveCommissionRate(r.commissionPct, 0);
+        const calculatedComm = matchedOrders.length > 0
+          ? (r.status === 'APPROVED'
+              ? Math.round(matchedOrders.reduce((sum, o) => sum + calculateOrderCommission(o, effectivePct), 0))
+              : 0)
+          : (r.totalCommissionEarned || 0);
 
         return {
           ...r,
           specialty: cleanSpec,
           organizationName: cleanOrg,
           totalReferralsCount: calculatedCount,
-          totalRevenueGenerated: calculatedRev
+          totalRevenueGenerated: calculatedRev,
+          totalCommissionEarned: calculatedComm
         };
       })
       .filter(r => {
@@ -3777,11 +3919,30 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
-  const recordDoctorPayout = (id: string, amount: number) => {
+  const recordDoctorPayout = (id: string, amount: number, options?: { mode?: string; notes?: string }) => {
+    const cleanAmount = Math.max(0, Math.round(Number(amount) || 0));
+    if (cleanAmount <= 0) return;
+
+    const nowIso = new Date().toISOString();
+    const payoutMode = (options?.mode || 'Bank Transfer').trim();
+    const payoutNotes = options?.notes?.trim() || undefined;
     let updatedDoc: ReferringDoctor | null = null;
     const next = referrersRef.current.map(doc => {
       if (doc.id === id) {
-        updatedDoc = { ...doc, payoutPaid: (doc.payoutPaid || 0) + amount };
+        const entry = {
+          id: `pay-${Date.now().toString().slice(-6)}`,
+          amount: cleanAmount,
+          date: nowIso,
+          mode: payoutMode,
+          ...(payoutNotes ? { notes: payoutNotes } : {}),
+          recordedBy: currentUser?.name || 'Admin'
+        };
+        updatedDoc = {
+          ...doc,
+          payoutPaid: (doc.payoutPaid || 0) + cleanAmount,
+          payoutHistory: [entry, ...(doc.payoutHistory || [])],
+          updatedAt: nowIso
+        };
         markReferrerDirty(updatedDoc);
         return updatedDoc;
       }
@@ -3794,7 +3955,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         localStorage.setItem(`${STORAGE_PREFIX}REFERRERS`, JSON.stringify(next));
       } catch {}
       syncReferringDoctorToGoogleSheets(updatedDoc).catch(() => {});
-      logActivity('PAYMENT_RECEIVED', `Recorded payout of ₹${amount.toLocaleString()} to ${(updatedDoc as ReferringDoctor).name}`, { doctorId: id, amount });
+      logActivity('PAYMENT_RECEIVED', `Recorded payout of ₹${cleanAmount.toLocaleString()} to ${(updatedDoc as ReferringDoctor).name}`, { doctorId: id, amount: cleanAmount });
     }
   };
 
@@ -3868,40 +4029,36 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const deleteDoctorFromRoster = (id: string) => {
-    const match = doctorRoster.find(d => d.id === id);
+    const match = rosterRef.current.find(d => d.id === id);
     const idsToBlacklist: string[] = [id];
     if (match?.name) idsToBlacklist.push(match.name);
     if (match?.phone) idsToBlacklist.push(match.phone);
 
-    setDeletedDoctorRosterIds(prev => {
-      const currentSaved: string[] = (() => {
-        try {
-          const s = localStorage.getItem(`${STORAGE_PREFIX}DELETED_DOCTOR_ROSTER_IDS`);
-          return s ? JSON.parse(s) : [];
-        } catch {
-          return [];
-        }
-      })();
-      const newDeleted = Array.from(new Set([...currentSaved, ...prev, ...idsToBlacklist]));
-      try {
-        localStorage.setItem(`${STORAGE_PREFIX}DELETED_DOCTOR_ROSTER_IDS`, JSON.stringify(newDeleted));
-      } catch (e) {}
-      return newDeleted;
-    });
+    const newDeleted = Array.from(new Set([...deletedRosterRef.current, ...idsToBlacklist]));
+    setDeletedDoctorRosterIds(newDeleted);
+    try {
+      localStorage.setItem(`${STORAGE_PREFIX}DELETED_DOCTOR_ROSTER_IDS`, JSON.stringify(newDeleted));
+    } catch {}
 
-    setDoctorRoster(prev => {
-      if (match) {
-        logActivity('DELETION_APPROVED', `Removed ${match.name} from Doctor Roster`, { doctorId: id });
-      }
-      const next = prev.filter(d => !idsToBlacklist.includes(d.id) && (!match?.name || d.name !== match.name));
-      try {
-        localStorage.setItem(`${STORAGE_PREFIX}DOCTOR_ROSTER`, JSON.stringify(next));
-      } catch (e) {}
-      pushCurrentStateToCloud({ doctorRoster: next });
-      return next;
-    });
+    const next = rosterRef.current.filter(d => !idsToBlacklist.includes(d.id) && (!match?.name || d.name !== match.name));
+    rosterRef.current = next;
+    setDoctorRoster(next);
+    try {
+      localStorage.setItem(`${STORAGE_PREFIX}DOCTOR_ROSTER`, JSON.stringify(next));
+    } catch {}
+    if (match) {
+      logActivity('DELETION_APPROVED', `Removed ${match.name} from Doctor Roster`, { doctorId: id });
+    }
 
-    deleteDoctorRosterFromGoogleSheets(id, match?.name, match?.phone).catch(() => {});
+    const rosterDelTask: PendingDeleteTask = {
+      key: `ROSTER_DELETE:${String(id).trim().toLowerCase()}`,
+      kind: 'ROSTER_DELETE',
+      doctorId: id,
+      name: match?.name,
+      phone: match?.phone
+    };
+    enqueuePendingDelete(rosterDelTask);
+    executePendingDeleteTask(rosterDelTask).catch(() => {});
     triggerDebouncedFullBackupToSheets(500);
   };
 
@@ -4140,86 +4297,68 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const updateAppointment = (id: string, updates: Partial<PatientAppointment>) => {
-    let updatedApt: PatientAppointment | null = null;
-    let oldApt: PatientAppointment | null = null;
-
-    setAllAppointments(prev => {
-      const next = prev.map(a => {
-        if (a.id === id) {
-          oldApt = a;
-          updatedApt = {
-            ...a,
-            ...updates,
-            id: a.id,
-            createdAt: a.createdAt
-          };
-          return updatedApt;
-        }
-        return a;
-      });
-      try {
-        localStorage.setItem(`${STORAGE_PREFIX}APPOINTMENTS`, JSON.stringify(next));
-      } catch (e) {
-        console.warn(e);
-      }
-      pushCurrentStateToCloud({ appointments: next });
-      if (updatedApt) {
-        syncAppointmentToGoogleSheets(updatedApt).catch(() => {});
-      }
-      triggerDebouncedFullBackupToSheets(1000);
-      return next;
-    });
-
-    if (updatedApt) {
-      const actorName = currentStaff?.name || currentUser?.name || 'Staff User';
-      const actorRole = currentStaff?.role || currentUser?.role || 'RECEPTIONIST';
-      const changes: string[] = [];
-      if (updates.patientName && updates.patientName !== (oldApt as any)?.patientName) changes.push(`Name: ${updates.patientName}`);
-      if (updates.patientPhone && updates.patientPhone !== (oldApt as any)?.patientPhone) changes.push(`Phone: ${updates.patientPhone}`);
-      if (updates.appointmentDate && updates.appointmentDate !== (oldApt as any)?.appointmentDate) changes.push(`Date: ${updates.appointmentDate}`);
-      if (updates.appointmentTime && updates.appointmentTime !== (oldApt as any)?.appointmentTime) changes.push(`Time: ${updates.appointmentTime}`);
-      if (updates.status && updates.status !== (oldApt as any)?.status) changes.push(`Status: ${updates.status}`);
-      if (updates.testsRequested) changes.push(`Tests: ${updates.testsRequested.join(', ')}`);
-      if (updates.referringDoctorName && updates.referringDoctorName !== (oldApt as any)?.referringDoctorName) changes.push(`Dr: ${updates.referringDoctorName}`);
-
-      const changeDesc = changes.length > 0 ? changes.join('; ') : 'Details modified';
-      logActivity(
-        'APPOINTMENT_UPDATED',
-        `Updated appointment #${id} for ${(updatedApt as any).patientName} by ${actorName} (${actorRole}): ${changeDesc}`,
-        { appointmentId: id, actor: actorName, role: actorRole, changes }
-      );
+    const oldApt = appointmentsRef.current.find(a => a.id === id);
+    if (!oldApt) return;
+    const updatedApt: PatientAppointment = {
+      ...oldApt,
+      ...updates,
+      id: oldApt.id,
+      createdAt: oldApt.createdAt,
+      updatedAt: new Date().toISOString()
+    };
+    const next = appointmentsRef.current.map(a => (a.id === id ? updatedApt : a));
+    appointmentsRef.current = next;
+    setAllAppointments(next);
+    try {
+      localStorage.setItem(`${STORAGE_PREFIX}APPOINTMENTS`, JSON.stringify(next));
+    } catch (e) {
+      console.warn(e);
     }
+    syncAppointmentToGoogleSheets(updatedApt).catch(() => {});
+    triggerDebouncedFullBackupToSheets(1000);
+
+    const actorName = currentStaff?.name || currentUser?.name || 'Staff User';
+    const actorRole = currentStaff?.role || currentUser?.role || 'RECEPTIONIST';
+    const changes: string[] = [];
+    if (updates.patientName && updates.patientName !== oldApt.patientName) changes.push(`Name: ${updates.patientName}`);
+    if (updates.patientPhone && updates.patientPhone !== oldApt.patientPhone) changes.push(`Phone: ${updates.patientPhone}`);
+    if (updates.appointmentDate && updates.appointmentDate !== oldApt.appointmentDate) changes.push(`Date: ${updates.appointmentDate}`);
+    if (updates.appointmentTime && updates.appointmentTime !== oldApt.appointmentTime) changes.push(`Time: ${updates.appointmentTime}`);
+    if (updates.status && updates.status !== oldApt.status) changes.push(`Status: ${updates.status}`);
+    if (updates.testsRequested) changes.push(`Tests: ${updates.testsRequested.join(', ')}`);
+    if (updates.referringDoctorName && updates.referringDoctorName !== oldApt.referringDoctorName) changes.push(`Dr: ${updates.referringDoctorName}`);
+
+    const changeDesc = changes.length > 0 ? changes.join('; ') : 'Details modified';
+    logActivity(
+      'APPOINTMENT_UPDATED',
+      `Updated appointment #${id} for ${updatedApt.patientName} by ${actorName} (${actorRole}): ${changeDesc}`,
+      { appointmentId: id, actor: actorName, role: actorRole, changes }
+    );
   };
 
   const updateAppointmentStatus = (id: string, status: AppointmentStatus, notes?: string) => {
-    setAllAppointments(prev => {
-      const next = prev.map(a => {
-        if (a.id === id) {
-          const mod = {
-            ...a,
-            status,
-            isMissed: status === 'MISSED',
-            notes: notes !== undefined ? notes : a.notes
-          };
-          syncAppointmentToGoogleSheets(mod).catch(() => {});
-          return mod;
-        }
-        return a;
-      });
-      pushCurrentStateToCloud({ appointments: next });
-      triggerDebouncedFullBackupToSheets(1000);
-      return next;
-    });
+    const target = appointmentsRef.current.find(a => a.id === id);
+    if (!target) return;
+    const mod: PatientAppointment = {
+      ...target,
+      status,
+      isMissed: status === 'MISSED',
+      notes: notes !== undefined ? notes : target.notes,
+      updatedAt: new Date().toISOString()
+    };
+    const next = appointmentsRef.current.map(a => (a.id === id ? mod : a));
+    appointmentsRef.current = next;
+    setAllAppointments(next);
+    try {
+      localStorage.setItem(`${STORAGE_PREFIX}APPOINTMENTS`, JSON.stringify(next));
+    } catch {}
+    syncAppointmentToGoogleSheets(mod).catch(() => {});
+    triggerDebouncedFullBackupToSheets(1000);
     logActivity('APPOINTMENT_UPDATED', `Updated appointment #${id} status to ${status}`);
   };
 
   const requestDeleteAppointment = (appointmentId: string, reason?: string) => {
-    if (
-      currentRole === 'SUPER_ADMIN' ||
-      currentRole === 'CENTER_MANAGER' ||
-      currentUser?.role === 'SUPER_ADMIN' ||
-      currentUser?.role === 'CENTER_MANAGER'
-    ) {
+    if (hasPermission('canApproveDeletions')) {
       approveDeleteAppointment(appointmentId);
       return;
     }
@@ -4298,15 +4437,10 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const deleteAppointment = (id: string) => {
-    if (
-      currentRole === 'SUPER_ADMIN' ||
-      currentRole === 'CENTER_MANAGER' ||
-      currentUser?.role === 'SUPER_ADMIN' ||
-      currentUser?.role === 'CENTER_MANAGER'
-    ) {
+    if (hasPermission('canApproveDeletions')) {
       approveDeleteAppointment(id);
     } else {
-      requestDeleteAppointment(id, 'Receptionist removed appointment');
+      requestDeleteAppointment(id, 'Staff requested appointment removal');
     }
   };
 
@@ -4329,7 +4463,8 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     notes,
     patientStatusRemark,
     hasMissedAppointment,
-    missedAppointmentNotes
+    missedAppointmentNotes,
+    pcpndtDetails
   }: {
     patientId: string;
     patient?: Patient;
@@ -4364,6 +4499,13 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     patientStatusRemark?: string;
     hasMissedAppointment?: boolean;
     missedAppointmentNotes?: string;
+    pcpndtDetails?: {
+      indication?: string;
+      lmpDate?: string;
+      gravidaPara?: string;
+      declarationSigned?: boolean;
+      formFRef?: string;
+    };
   }): DiagnosticOrder => {
     let patient = directPatient || patients.find(p => p.id === patientId);
     if (!patient && patientId) {
@@ -4455,11 +4597,14 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
 
     const selectedTests = tests.filter(t => testIds.includes(t.id));
+    if (selectedTests.length === 0) {
+      throw new Error('Cannot create bill without at least one selected investigation.');
+    }
     const subtotal = selectedTests.reduce((acc, t) => acc + t.price, 0);
     const safeDiscountPct = Math.min(100, Math.max(0, Number(discountPct) || 0));
     const discountAmount = Math.round(subtotal * (safeDiscountPct / 100));
     const totalAmount = Math.max(0, subtotal - discountAmount);
-    const numericPaid = Math.round(Number(paidAmount) || 0);
+    const numericPaid = Math.min(totalAmount, Math.max(0, Math.round(Number(paidAmount) || 0)));
     const dueAmount = Math.max(0, totalAmount - numericPaid);
     const paymentStatus = dueAmount === 0 ? 'PAID' : numericPaid > 0 ? 'PARTIAL' : 'DUE';
 
@@ -4608,6 +4753,8 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       barcode,
       status: 'ORDER_PLACED', // Initial status before sample is collected
       createdAt: buildSafeISOFromLocalDateAndTime(rawTargetDate, appointmentTime),
+      entryCreatedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
       appointmentDate: rawTargetDate,
       appointmentTime: appointmentTime || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       sampleCollected: false,
@@ -4619,6 +4766,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       patientStatusRemark,
       hasMissedAppointment: !!hasMissedAppointment,
       missedAppointmentNotes,
+      pcpndtDetails,
       syncedToGoogleSheets: false
     };
 
@@ -4661,31 +4809,34 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         const assignedId = res.data?.assignedOrderId;
         const assignedBar = res.data?.assignedBarcode;
         const invChanged = assignedInv && assignedInv !== newOrder.invoiceNumber;
+        const verifiedByCloud = res.verified === true;
 
-        setAllOrders(prev => {
-          const updated = prev.map(o => {
-            if (o.id !== newOrder.id) return o;
-            const resolvedOrd: DiagnosticOrder = invChanged
-              ? {
-                  ...o,
-                  invoiceNumber: assignedInv,
-                  id: assignedId || `ATL-ORD-${assignedInv}`,
-                  barcode: assignedBar || `ATL-BAR-${assignedInv}`,
-                  syncedToGoogleSheets: true
-                }
-              : { ...o, syncedToGoogleSheets: true };
-            if (invChanged) {
-              dirtyOrderUpdatesRef.current.delete(String(o.id).toLowerCase());
-              dirtyOrderUpdatesRef.current.delete(String(o.invoiceNumber).toLowerCase());
-              markOrderDirty(resolvedOrd);
-            }
-            return resolvedOrd;
+        if (verifiedByCloud || invChanged) {
+          setAllOrders(prev => {
+            const updated = prev.map(o => {
+              if (o.id !== newOrder.id) return o;
+              const resolvedOrd: DiagnosticOrder = invChanged
+                ? {
+                    ...o,
+                    invoiceNumber: assignedInv,
+                    id: assignedId || `ATL-ORD-${assignedInv}`,
+                    barcode: assignedBar || `ATL-BAR-${assignedInv}`,
+                    syncedToGoogleSheets: verifiedByCloud
+                  }
+                : { ...o, syncedToGoogleSheets: verifiedByCloud };
+              if (invChanged) {
+                dirtyOrderUpdatesRef.current.delete(String(o.id).toLowerCase());
+                dirtyOrderUpdatesRef.current.delete(String(o.invoiceNumber).toLowerCase());
+                markOrderDirty(resolvedOrd);
+              }
+              return resolvedOrd;
+            });
+            try {
+              localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(updated));
+            } catch {}
+            return updated;
           });
-          try {
-            localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(updated));
-          } catch {}
-          return updated;
-        });
+        }
 
         if (invChanged && assignedId) {
           setReports(prev =>
@@ -4723,18 +4874,28 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const processOrderRefund = (orderId: string, refundAmount: number, refundReason: string, refundMode: PaymentMode) => {
-    const numAmount = Math.max(0, Number(refundAmount) || 0);
+    if (!hasPermission('canProcessRefunds')) return;
+    const numAmount = Math.max(0, Math.round(Number(refundAmount) || 0));
     if (!numAmount || !refundReason.trim()) return;
 
     let updatedRefundOrder: DiagnosticOrder | undefined;
+    let appliedRefund = 0;
     const next = ordersRef.current.map(ord => {
       if (ord.id === orderId || ord.invoiceNumber === orderId) {
         const existingRefund = ord.refundAmount || 0;
-        const totalRefund = Math.min(ord.paidAmount, existingRefund + numAmount);
+        const refundableLeft = Math.max(0, ord.paidAmount - existingRefund);
+        if (refundableLeft <= 0) return ord;
+        appliedRefund = Math.min(numAmount, refundableLeft);
+        const totalRefund = existingRefund + appliedRefund;
         const isFull = totalRefund >= ord.paidAmount;
+        const newDue = isFull ? 0 : Math.min(ord.dueAmount, Math.max(0, ord.totalAmount - ord.paidAmount));
+        const newPayStatus = isFull ? 'REFUNDED' : (newDue > 0 ? 'PARTIAL' : 'PAID');
 
         const updated: DiagnosticOrder = {
           ...ord,
+          dueAmount: newDue,
+          paymentStatus: newPayStatus,
+          status: (isFull && ord.status === 'ORDER_PLACED') ? 'CANCELLED' : ord.status,
           refundAmount: totalRefund,
           refundReason: refundReason.trim(),
           refundMode: refundMode || 'Cash',
@@ -4742,9 +4903,9 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           refundedByStaffName: currentUser?.name || 'Authorized Staff',
           isRefunded: true,
           refundStatus: isFull ? 'FULL_REFUND' : 'PARTIAL_REFUND',
-          syncedToGoogleSheets: false
+          syncedToGoogleSheets: false,
+          updatedAt: new Date().toISOString()
         };
-        (updated as any).updatedAt = new Date().toISOString();
         markOrderDirty(updated);
         updatedRefundOrder = updated;
         return updated;
@@ -4752,7 +4913,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return ord;
     });
 
-    if (updatedRefundOrder) {
+    if (updatedRefundOrder && appliedRefund > 0) {
       ordersRef.current = next;
       setAllOrders(next);
       try {
@@ -4760,8 +4921,8 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       } catch {}
       logActivity(
         'ORDER_REFUNDED',
-        `Processed ${updatedRefundOrder.refundStatus === 'FULL_REFUND' ? 'full' : 'partial'} refund of ₹${numAmount} for Order #${updatedRefundOrder.invoiceNumber} (${updatedRefundOrder.patient.name}). Reason: ${refundReason.trim()} [Mode: ${refundMode}]`,
-        { orderId, refundAmount: numAmount, refundReason, refundMode, refundedBy: currentUser?.name }
+        `Processed ${updatedRefundOrder.refundStatus === 'FULL_REFUND' ? 'full' : 'partial'} refund of ₹${appliedRefund} for Order #${updatedRefundOrder.invoiceNumber} (${updatedRefundOrder.patient.name}). Reason: ${refundReason.trim()} [Mode: ${refundMode}]`,
+        { orderId, refundAmount: appliedRefund, refundReason, refundMode, refundedBy: currentUser?.name }
       );
       syncOrderToGoogleSheets(updatedRefundOrder, updatedRefundOrder.centerCode || selectedCenter.code, true).then(res => {
         if (res.success && res.verified === true) {
@@ -4780,45 +4941,88 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const collector = staffName || currentUser?.name || 'Lab Phlebotomist';
     const now = new Date().toISOString();
     let updatedOrder: DiagnosticOrder | undefined;
-    setAllOrders(prev => {
-      const next = prev.map(ord => {
-        if (ord.id === orderId || ord.invoiceNumber === orderId) {
-          updatedOrder = {
-            ...ord,
-            status: 'SAMPLE_COLLECTED' as OrderStatus,
-            sampleCollected: true,
-            sampleCollectedAt: now,
-            sampleCollectedBy: collector,
-            syncedToGoogleSheets: false
-          };
-          (updatedOrder as any).updatedAt = new Date().toISOString();
-          markOrderDirty(updatedOrder);
-          return updatedOrder;
-        }
-        return ord;
-      });
-      const sortedNext = sortOrdersChronologicallyDescending(next);
-      try {
-        localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(sortedNext));
-      } catch (e) {}
-      pushCurrentStateToCloud({ orders: sortedNext });
-      return sortedNext;
+    const next = ordersRef.current.map(ord => {
+      if (ord.id === orderId || ord.invoiceNumber === orderId) {
+        updatedOrder = {
+          ...ord,
+          status: 'SAMPLE_COLLECTED' as OrderStatus,
+          sampleCollected: true,
+          sampleCollectedAt: now,
+          sampleCollectedBy: collector,
+          sampleRejectedReason: undefined,
+          syncedToGoogleSheets: false,
+          updatedAt: now
+        };
+        markOrderDirty(updatedOrder);
+        return updatedOrder;
+      }
+      return ord;
     });
-    logActivity('SAMPLE_COLLECTED', `Sample collected for Order #${orderId} by ${collector}`, { orderId, collector });
-    if (updatedOrder) {
-      syncOrderToGoogleSheets(updatedOrder, (updatedOrder as DiagnosticOrder).centerCode || selectedCenter.code, true).then(res => {
-        if (res.success) {
-          setAllOrders(prev => {
-            const next = prev.map(o => (o.id === updatedOrder?.id ? { ...o, syncedToGoogleSheets: true } : o));
-            try {
-              localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(next));
-            } catch (e) {}
-            return next;
-          });
-        }
-      });
-      triggerDebouncedFullBackupToSheets(1000);
-    }
+    if (!updatedOrder) return;
+
+    const sortedNext = sortOrdersChronologicallyDescending(next);
+    ordersRef.current = sortedNext;
+    setAllOrders(sortedNext);
+    try {
+      localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(sortedNext));
+    } catch {}
+    logActivity('SAMPLE_COLLECTED', `Sample collected for Order #${updatedOrder.invoiceNumber} by ${collector}`, { orderId: updatedOrder.id, collector });
+    syncOrderToGoogleSheets(updatedOrder, updatedOrder.centerCode || selectedCenter.code, true).then(res => {
+      if (res.success && res.verified === true) {
+        setAllOrders(prev => {
+          const syncedNext = prev.map(o => (o.id === updatedOrder?.id ? { ...o, syncedToGoogleSheets: true } : o));
+          try {
+            localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(syncedNext));
+          } catch {}
+          return syncedNext;
+        });
+      }
+    });
+    triggerDebouncedFullBackupToSheets(1000);
+  };
+
+  const rejectSample = (orderId: string, reason: string, staffName?: string) => {
+    const cleanReason = String(reason || '').trim();
+    if (!cleanReason) return;
+    const collector = staffName || currentUser?.name || 'Lab Technician';
+    const now = new Date().toISOString();
+    let updatedOrder: DiagnosticOrder | undefined;
+    const next = ordersRef.current.map(ord => {
+      if (ord.id === orderId || ord.invoiceNumber === orderId) {
+        updatedOrder = {
+          ...ord,
+          status: 'SAMPLE_REJECTED' as OrderStatus,
+          sampleCollected: false,
+          sampleRejectedAt: now,
+          sampleRejectedBy: collector,
+          sampleRejectedReason: cleanReason,
+          syncedToGoogleSheets: false,
+          updatedAt: now
+        };
+        markOrderDirty(updatedOrder);
+        return updatedOrder;
+      }
+      return ord;
+    });
+    if (!updatedOrder) return;
+
+    const sortedNext = sortOrdersChronologicallyDescending(next);
+    ordersRef.current = sortedNext;
+    setAllOrders(sortedNext);
+    try {
+      localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(sortedNext));
+    } catch {}
+    logActivity('SAMPLE_REJECTED', `Sample rejected for Order #${updatedOrder.invoiceNumber} by ${collector}: ${cleanReason}`, { orderId: updatedOrder.id, reason: cleanReason });
+    syncOrderToGoogleSheets(updatedOrder, updatedOrder.centerCode || selectedCenter.code, true).then(res => {
+      if (res.success && res.verified === true) {
+        setAllOrders(prev => {
+          const syncedNext = prev.map(o => (o.id === updatedOrder?.id ? { ...o, syncedToGoogleSheets: true } : o));
+          try { localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(syncedNext)); } catch {}
+          return syncedNext;
+        });
+      }
+    });
+    triggerDebouncedFullBackupToSheets(1000);
   };
 
   const updateOrder = (orderId: string, updates: Partial<DiagnosticOrder>) => {
@@ -4961,109 +5165,154 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, []);
 
   const updateOrderStatus = (orderId: string, newStatus: OrderStatus) => {
+    const now = new Date().toISOString();
     let updatedOrder: DiagnosticOrder | undefined;
-    setAllOrders(prev => {
-      const next = prev.map(ord => {
-        if (ord.id === orderId || ord.invoiceNumber === orderId) {
-          const mod: DiagnosticOrder = {
-            ...ord,
-            status: newStatus,
-            reportReadyAt: (newStatus === 'VERIFIED' || newStatus === 'DISPATCHED') ? (ord.reportReadyAt || new Date().toISOString()) : ord.reportReadyAt,
-            dispatchedAt: newStatus === 'DISPATCHED' ? new Date().toISOString() : ord.dispatchedAt,
-            syncedToGoogleSheets: false
-          };
-          (mod as any).updatedAt = new Date().toISOString();
-          markOrderDirty(mod);
-          updatedOrder = mod;
-          return mod;
-        }
-        return ord;
-      });
-      const sortedNext = sortOrdersChronologicallyDescending(next);
-      try {
-        localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(sortedNext));
-      } catch (e) {}
-      pushCurrentStateToCloud({ orders: sortedNext });
-      return sortedNext;
+    const next = ordersRef.current.map(ord => {
+      if (ord.id === orderId || ord.invoiceNumber === orderId) {
+        const mod: DiagnosticOrder = {
+          ...ord,
+          status: newStatus,
+          reportReadyAt: (newStatus === 'VERIFIED' || newStatus === 'DISPATCHED') ? (ord.reportReadyAt || now) : ord.reportReadyAt,
+          dispatchedAt: newStatus === 'DISPATCHED' ? now : ord.dispatchedAt,
+          syncedToGoogleSheets: false,
+          updatedAt: now
+        };
+        markOrderDirty(mod);
+        updatedOrder = mod;
+        return mod;
+      }
+      return ord;
     });
+    if (!updatedOrder) return;
 
-    if (updatedOrder) {
-      syncOrderToGoogleSheets(updatedOrder, (updatedOrder as DiagnosticOrder).centerCode || selectedCenter.code, true).then(res => {
-        if (res.success) {
-          setAllOrders(prev => {
-            const next = prev.map(o => (o.id === updatedOrder?.id ? { ...o, syncedToGoogleSheets: true } : o));
-            try {
-              localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(next));
-            } catch (e) {}
-            return next;
-          });
-        }
-      });
-      triggerDebouncedFullBackupToSheets(1000);
-    }
+    const sortedNext = sortOrdersChronologicallyDescending(next);
+    ordersRef.current = sortedNext;
+    setAllOrders(sortedNext);
+    try {
+      localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(sortedNext));
+    } catch {}
+
+    syncOrderToGoogleSheets(updatedOrder, updatedOrder.centerCode || selectedCenter.code, true).then(res => {
+      if (res.success && res.verified === true) {
+        setAllOrders(prev => {
+          const syncedNext = prev.map(o => (o.id === updatedOrder?.id ? { ...o, syncedToGoogleSheets: true } : o));
+          try {
+            localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(syncedNext));
+          } catch {}
+          return syncedNext;
+        });
+      }
+    });
+    triggerDebouncedFullBackupToSheets(1000);
   };
 
   const markPaymentReceived = (orderId: string, additionalAmount: number, paymentMode: PaymentMode) => {
+    const rawAdd = Math.max(0, Math.round(Number(additionalAmount) || 0));
+    if (rawAdd <= 0) return;
+
+    const now = new Date().toISOString();
     let updatedOrder: DiagnosticOrder | undefined;
-    setAllOrders(prev => {
-      const next = prev.map(ord => {
-        if (ord.id === orderId || ord.invoiceNumber === orderId) {
-          const newPaid = ord.paidAmount + additionalAmount;
-          const newDue = Math.max(0, ord.totalAmount - newPaid);
-          updatedOrder = {
-            ...ord,
-            paidAmount: newPaid,
-            dueAmount: newDue,
-            paymentMode,
-            paymentStatus: newDue === 0 ? 'PAID' : 'PARTIAL',
-            syncedToGoogleSheets: false
-          };
-          (updatedOrder as any).updatedAt = new Date().toISOString();
-          markOrderDirty(updatedOrder);
-          return updatedOrder;
-        }
-        return ord;
-      });
-      const sortedNext = sortOrdersChronologicallyDescending(next);
-      try {
-        localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(sortedNext));
-      } catch (e) {}
-      pushCurrentStateToCloud({ orders: sortedNext });
-      return sortedNext;
+    let appliedAdd = 0;
+
+    const next = ordersRef.current.map(ord => {
+      if (ord.id === orderId || ord.invoiceNumber === orderId) {
+        const remainingDue = Math.max(0, ord.dueAmount);
+        appliedAdd = remainingDue > 0 ? Math.min(rawAdd, remainingDue) : rawAdd;
+        const newPaid = Math.min(ord.totalAmount, ord.paidAmount + appliedAdd);
+        const newDue = Math.max(0, ord.totalAmount - newPaid);
+
+        // Preserve prior payment channel split instead of overwriting Cash <-> Online history
+        const priorSplit = getOrderPaymentSplit(ord);
+        const addCash = paymentMode === 'Cash' ? appliedAdd : 0;
+        const addOnline = paymentMode !== 'Cash' ? appliedAdd : 0;
+        const nextCash = priorSplit.cash + addCash;
+        const nextOnline = priorSplit.online + addOnline;
+        const resolvedMode: PaymentMode =
+          nextCash > 0 && nextOnline > 0 ? 'Split Payment' : paymentMode;
+        const onlineChannel: 'UPI / QR' | 'Card' | 'Bank Transfer' =
+          paymentMode === 'Credit / Debit Card'
+            ? 'Card'
+            : (ord.splitPaymentDetails?.onlineMode || (ord.paymentMode === 'Credit / Debit Card' ? 'Card' : 'UPI / QR'));
+
+        updatedOrder = {
+          ...ord,
+          paidAmount: newPaid,
+          dueAmount: newDue,
+          paymentMode: resolvedMode,
+          splitPaymentDetails:
+            nextCash > 0 || nextOnline > 0
+              ? {
+                  cashAmount: nextCash,
+                  onlineAmount: nextOnline,
+                  onlineMode: onlineChannel
+                }
+              : ord.splitPaymentDetails,
+          paymentStatus: newDue === 0 ? 'PAID' : 'PARTIAL',
+          syncedToGoogleSheets: false,
+          updatedAt: now
+        };
+        markOrderDirty(updatedOrder);
+        return updatedOrder;
+      }
+      return ord;
     });
+    if (!updatedOrder) return;
 
-    logActivity('PAYMENT_RECEIVED', `Received ₹${additionalAmount} payment (${paymentMode}) for Bill #${updatedOrder?.invoiceNumber || orderId}`, { orderId, additionalAmount, paymentMode });
+    const sortedNext = sortOrdersChronologicallyDescending(next);
+    ordersRef.current = sortedNext;
+    setAllOrders(sortedNext);
+    try {
+      localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(sortedNext));
+    } catch {}
 
-    if (updatedOrder) {
-      syncOrderToGoogleSheets(updatedOrder, (updatedOrder as DiagnosticOrder).centerCode || selectedCenter.code, true).then(res => {
-        if (res.success) {
-          setAllOrders(prev => {
-            const next = prev.map(o => (o.id === updatedOrder?.id ? { ...o, syncedToGoogleSheets: true } : o));
-            try {
-              localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(next));
-            } catch (e) {}
-            return next;
-          });
-        }
-      });
-      triggerDebouncedFullBackupToSheets(1000);
-    }
+    logActivity('PAYMENT_RECEIVED', `Received ₹${appliedAdd} payment (${paymentMode}) for Bill #${updatedOrder.invoiceNumber}`, { orderId: updatedOrder.id, additionalAmount: appliedAdd, paymentMode });
+
+    syncOrderToGoogleSheets(updatedOrder, updatedOrder.centerCode || selectedCenter.code, true).then(res => {
+      if (res.success && res.verified === true) {
+        setAllOrders(prev => {
+          const syncedNext = prev.map(o => (o.id === updatedOrder?.id ? { ...o, syncedToGoogleSheets: true } : o));
+          try {
+            localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(syncedNext));
+          } catch {}
+          return syncedNext;
+        });
+      }
+    });
+    triggerDebouncedFullBackupToSheets(1000);
   };
 
-  const getReportByOrderId = (orderId: string) => {
+  const getReportsByOrderId = (orderId: string): DiagnosticReport[] => {
     const cleanId = String(orderId || '').trim().toLowerCase();
-    if (!cleanId) return undefined;
+    if (!cleanId) return [];
     const cleanNoPrefix = cleanId.replace(/^(atl-ord-|atl-bar-)/i, '');
-    return reports.find(r => {
+    return reports.filter(r => {
       const rOrd = String(r.orderId || '').trim().toLowerCase();
       return rOrd === cleanId || (cleanNoPrefix && rOrd.replace(/^(atl-ord-|atl-bar-)/i, '') === cleanNoPrefix);
     });
   };
 
+  const getReportByOrderId = (orderId: string, testId?: string): DiagnosticReport | undefined => {
+    const matching = getReportsByOrderId(orderId);
+    if (matching.length === 0) return undefined;
+    if (testId) {
+      const targetTest = String(testId).trim().toLowerCase();
+      const exact = matching.find(r => String(r.testId || '').trim().toLowerCase() === targetTest);
+      if (exact) return exact;
+    }
+    return matching.find(r => r.status === 'AUTHORIZED') || matching[0];
+  };
+
   const saveReportDraft = (reportData: Partial<DiagnosticReport> & { orderId: string; testId: string }): DiagnosticReport => {
     const currentReports = reportsRef.current;
     const existingIndex = currentReports.findIndex(r => r.orderId === reportData.orderId && r.testId === reportData.testId);
-    const order = allOrders.find(o => o.id === reportData.orderId);
+    const existing = existingIndex >= 0 ? currentReports[existingIndex] : undefined;
+
+    // Protect already-authorized clinical reports from accidental silent overwrite/downgrade
+    if (existing?.status === 'AUTHORIZED' && reportData.status !== 'AUTHORIZED') {
+      return existing;
+    }
+
+    const order = ordersRef.current.find(o => o.id === reportData.orderId);
     const orderTest = order?.tests.find(t => t.id === reportData.testId);
     const test = tests.find(t => t.id === reportData.testId);
     const resolvedTestName =
@@ -5073,30 +5322,38 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       order?.tests[0]?.name ||
       'Diagnostic Investigation';
 
+    const allowAuthorize = reportData.status === 'AUTHORIZED' && hasPermission('canAuthorizeReports');
+    const cleanFindings = sanitizeClinicalHtml(reportData.findingsHtml || '<p>Report details in progress...</p>');
+    const nowIso = new Date().toISOString();
+
     const fullReport: DiagnosticReport = {
-      id: existingIndex >= 0 ? currentReports[existingIndex].id : `REP-${Date.now().toString().slice(-6)}`,
+      ...(existing || {}),
+      id: existing ? existing.id : `REP-${Date.now().toString().slice(-6)}`,
       orderId: reportData.orderId,
       testId: reportData.testId,
       testName: resolvedTestName,
-      patientId: order?.patientId || (existingIndex >= 0 ? currentReports[existingIndex].patientId : 'ATL-P-000'),
-      patientName: order?.patient?.name || (existingIndex >= 0 ? currentReports[existingIndex].patientName : 'Patient'),
-      patientAge: order?.patient?.age || (existingIndex >= 0 ? currentReports[existingIndex].patientAge : 30),
-      patientGender: order?.patient?.gender || (existingIndex >= 0 ? currentReports[existingIndex].patientGender : 'Male'),
-      category: orderTest?.category || test?.category || (existingIndex >= 0 ? currentReports[existingIndex].category : 'Radiology'),
-      findingsHtml: reportData.findingsHtml || '<p>Report details in progress...</p>',
-      impression: reportData.impression || '',
-      recommendations: reportData.recommendations ?? '',
-      doctorName: reportData.doctorName || 'Consultant Radiologist',
-      doctorSpecialty: reportData.doctorSpecialty || 'Consultant Radiologist / Pathologist',
-      doctorRegistrationNo: reportData.doctorRegistrationNo || 'DMC / 48291',
-      doctorSignatureUrl: reportData.doctorSignatureUrl,
-      doctorSealUrl: reportData.doctorSealUrl,
-      status: reportData.status || 'DRAFT',
-      authorizedAt: reportData.status === 'AUTHORIZED' ? new Date().toISOString() : undefined,
-      attachments: reportData.attachments || [],
-      analyzerGenerated: reportData.analyzerGenerated || false,
-      fontSize: reportData.fontSize,
-      lineHeight: reportData.lineHeight
+      patientId: order?.patientId || existing?.patientId || 'ATL-P-000',
+      patientName: order?.patient?.name || existing?.patientName || 'Patient',
+      patientAge: order?.patient?.age ?? existing?.patientAge ?? 0,
+      patientGender: order?.patient?.gender || existing?.patientGender || 'Male',
+      category: orderTest?.category || test?.category || existing?.category || 'Radiology',
+      findingsHtml: cleanFindings,
+      impression: reportData.impression ?? existing?.impression ?? '',
+      recommendations: reportData.recommendations ?? existing?.recommendations ?? '',
+      doctorName: reportData.doctorName || existing?.doctorName || 'Consultant Pathologist / Radiologist',
+      doctorSpecialty: reportData.doctorSpecialty || existing?.doctorSpecialty || 'Consultant Radiologist / Pathologist',
+      doctorRegistrationNo: reportData.doctorRegistrationNo || existing?.doctorRegistrationNo || 'DMC / 48291',
+      doctorSignatureUrl: reportData.doctorSignatureUrl ?? existing?.doctorSignatureUrl,
+      doctorSealUrl: reportData.doctorSealUrl ?? existing?.doctorSealUrl,
+      status: allowAuthorize ? 'AUTHORIZED' : 'DRAFT',
+      authorizedAt: allowAuthorize ? (existing?.authorizedAt || nowIso) : undefined,
+      authorizedByRole: allowAuthorize ? currentRole : existing?.authorizedByRole,
+      attachments: reportData.attachments ?? existing?.attachments ?? [],
+      analyzerGenerated: reportData.analyzerGenerated ?? existing?.analyzerGenerated ?? false,
+      structuredResults: reportData.structuredResults ?? existing?.structuredResults,
+      fontSize: reportData.fontSize ?? existing?.fontSize,
+      lineHeight: reportData.lineHeight ?? existing?.lineHeight,
+      updatedAt: nowIso
     };
 
     const nextReports = existingIndex >= 0
@@ -5109,6 +5366,12 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     } catch {}
     scheduleReportCloudSync(fullReport);
 
+    if (order && order.status === 'ORDER_PLACED') {
+      updateOrderStatus(order.id, 'REPORT_DRAFTED');
+    } else if (order && order.status === 'SAMPLE_COLLECTED' && fullReport.status === 'DRAFT') {
+      updateOrderStatus(order.id, 'REPORT_DRAFTED');
+    }
+
     logActivity('REPORT_DRAFTED', `Saved clinical report draft for ${fullReport.patientName} (${fullReport.testName})`, {
       orderId: reportData.orderId,
       reportId: fullReport.id
@@ -5120,70 +5383,120 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const authorizeReport = (
     reportId: string,
     doctorDetails: { name: string; specialty: string; regNo: string; signatureUrl?: string; sealUrl?: string }
-  ) => {
-    const existing = reportsRef.current.find(rep => rep.id === reportId);
-    const authorizedTimestamp = new Date().toISOString();
-    const updatedReport: DiagnosticReport | undefined = existing
-      ? {
-          ...existing,
-          status: 'AUTHORIZED',
-          authorizedAt: authorizedTimestamp,
-          doctorName: doctorDetails.name,
-          doctorSpecialty: doctorDetails.specialty,
-          doctorRegistrationNo: doctorDetails.regNo,
-          doctorSignatureUrl: doctorDetails.signatureUrl || existing.doctorSignatureUrl,
-          doctorSealUrl: doctorDetails.sealUrl || existing.doctorSealUrl
-        }
-      : undefined;
+  ): { success: boolean; error?: string } => {
+    if (!hasPermission('canAuthorizeReports')) {
+      return {
+        success: false,
+        error: 'Final report sign-off requires Consultant Doctor or Super Admin authorization privilege.'
+      };
+    }
 
-    if (updatedReport) {
-      const nextReports = reportsRef.current.map(rep => (rep.id === reportId ? updatedReport : rep));
-      reportsRef.current = nextReports;
-      setReports(nextReports);
-      try {
-        localStorage.setItem(`${STORAGE_PREFIX}REPORTS`, JSON.stringify(nextReports));
-      } catch {}
-      scheduleReportCloudSync(updatedReport);
-      if (updatedReport.orderId) {
-        updateOrderStatus(updatedReport.orderId, 'VERIFIED');
-      }
-    } else {
-      // Fallback functional state update in case caller invokes before ref populated
-      let fallbackOrderId = '';
-      setReports(prev =>
-        prev.map(rep => {
-          if (rep.id === reportId) {
-            fallbackOrderId = rep.orderId;
-            const mod: DiagnosticReport = {
-              ...rep,
-              status: 'AUTHORIZED',
-              authorizedAt: authorizedTimestamp,
-              doctorName: doctorDetails.name,
-              doctorSpecialty: doctorDetails.specialty,
-              doctorRegistrationNo: doctorDetails.regNo,
-              doctorSignatureUrl: doctorDetails.signatureUrl || rep.doctorSignatureUrl,
-              doctorSealUrl: doctorDetails.sealUrl || rep.doctorSealUrl
-            };
-            scheduleReportCloudSync(mod);
-            return mod;
-          }
-          return rep;
-        })
-      );
-      if (fallbackOrderId) {
-        updateOrderStatus(fallbackOrderId, 'VERIFIED');
-      }
+    const existing = reportsRef.current.find(rep => rep.id === reportId);
+    if (!existing) {
+      return { success: false, error: 'Report record not found. Save draft before authorizing.' };
+    }
+
+    const authorizedTimestamp = new Date().toISOString();
+    const updatedReport: DiagnosticReport = {
+      ...existing,
+      findingsHtml: sanitizeClinicalHtml(existing.findingsHtml),
+      status: 'AUTHORIZED',
+      authorizedAt: authorizedTimestamp,
+      authorizedByRole: currentRole,
+      doctorName: doctorDetails.name,
+      doctorSpecialty: doctorDetails.specialty,
+      doctorRegistrationNo: doctorDetails.regNo,
+      doctorSignatureUrl: doctorDetails.signatureUrl || existing.doctorSignatureUrl,
+      doctorSealUrl: doctorDetails.sealUrl || existing.doctorSealUrl,
+      updatedAt: authorizedTimestamp
+    };
+
+    const nextReports = reportsRef.current.map(rep => (rep.id === reportId ? updatedReport : rep));
+    reportsRef.current = nextReports;
+    setReports(nextReports);
+    try {
+      localStorage.setItem(`${STORAGE_PREFIX}REPORTS`, JSON.stringify(nextReports));
+    } catch {}
+    scheduleReportCloudSync(updatedReport);
+
+    if (updatedReport.orderId) {
+      const parentOrder = ordersRef.current.find(o => o.id === updatedReport.orderId);
+      const orderTests = parentOrder?.tests || [];
+      const allTestsAuthorized =
+        orderTests.length <= 1 ||
+        orderTests.every(t =>
+          nextReports.some(r => r.orderId === updatedReport.orderId && r.testId === t.id && r.status === 'AUTHORIZED')
+        );
+      updateOrderStatus(updatedReport.orderId, allTestsAuthorized ? 'VERIFIED' : 'REPORT_DRAFTED');
     }
 
     logActivity('REPORT_AUTHORIZED', `Authorized & signed report #${reportId} by ${doctorDetails.name}`, {
       reportId,
       doctorName: doctorDetails.name
     });
+    return { success: true };
   };
 
-  const dispatchReportViaWhatsApp = (orderId: string, patientPhone: string): string => {
+  const amendReport = (
+    reportId: string,
+    payload: { findingsHtml?: string; impression?: string; recommendations?: string; reason: string }
+  ): { success: boolean; error?: string; report?: DiagnosticReport } => {
+    if (!hasPermission('canAuthorizeReports')) {
+      return { success: false, error: 'Only Consultant Doctors or Super Admin may issue report addendums.' };
+    }
+    const cleanReason = String(payload.reason || '').trim();
+    if (cleanReason.length < 3) {
+      return { success: false, error: 'A clinical amendment reason is required for the audit trail.' };
+    }
+
+    const existing = reportsRef.current.find(r => r.id === reportId);
+    if (!existing) {
+      return { success: false, error: 'Report not found.' };
+    }
+
+    const nowIso = new Date().toISOString();
+    const amendmentEntry: ReportAmendmentEntry = {
+      amendedAt: nowIso,
+      amendedBy: currentUser?.name || existing.doctorName || 'Authorized Signatory',
+      amendedByRole: currentUser?.designation || currentRole,
+      reason: cleanReason,
+      previousImpression: existing.impression
+    };
+
+    const addendumNote = `<div style="margin-top:12px;padding:8px 10px;border-left:3px solid #d97706;background:#fffbeb;font-size:12px;"><strong>ADDENDUM (${new Date(nowIso).toLocaleString('en-IN')} by ${amendmentEntry.amendedBy}):</strong> ${cleanReason}</div>`;
+    const nextFindings = sanitizeClinicalHtml(
+      payload.findingsHtml !== undefined ? payload.findingsHtml : `${existing.findingsHtml}${addendumNote}`
+    );
+
+    const amendedReport: DiagnosticReport = {
+      ...existing,
+      findingsHtml: nextFindings,
+      impression: payload.impression !== undefined ? payload.impression : existing.impression,
+      recommendations: payload.recommendations !== undefined ? payload.recommendations : existing.recommendations,
+      status: 'AUTHORIZED',
+      isAmended: true,
+      amendments: [...(existing.amendments || []), amendmentEntry],
+      updatedAt: nowIso
+    };
+
+    const nextReports = reportsRef.current.map(r => (r.id === reportId ? amendedReport : r));
+    reportsRef.current = nextReports;
+    setReports(nextReports);
+    try {
+      localStorage.setItem(`${STORAGE_PREFIX}REPORTS`, JSON.stringify(nextReports));
+    } catch {}
+    scheduleReportCloudSync(amendedReport);
+
+    logActivity('REPORT_AMENDED', `Issued clinical addendum for report #${reportId} (${existing.testName}): ${cleanReason}`, {
+      reportId,
+      reason: cleanReason
+    });
+    return { success: true, report: amendedReport };
+  };
+
+  const dispatchReportViaWhatsApp = (orderId: string, patientPhone: string, testId?: string): string => {
     const order = allOrders.find(o => o.id === orderId);
-    const rep = reports.find(r => r.orderId === orderId);
+    const rep = getReportByOrderId(orderId, testId);
     const cleanPhone = patientPhone.replace(/[^0-9]/g, '');
     let phoneWithCountry = cleanPhone;
     if (cleanPhone.length === 10) {
@@ -5212,7 +5525,31 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     const whatsappUrl = `https://wa.me/${phoneWithCountry}?text=${message}`;
 
-    setAllOrders(prev => prev.map(ord => (ord.id === orderId ? { ...ord, whatsappSent: true, status: 'DISPATCHED' } : ord)));
+    const now = new Date().toISOString();
+    let updatedDispatchedOrder: DiagnosticOrder | undefined;
+    const nextOrders = ordersRef.current.map(ord => {
+      if (ord.id === orderId) {
+        const nextOrd: DiagnosticOrder = {
+          ...ord,
+          whatsappSent: true,
+          dispatchedAt: now,
+          status: ord.status === 'VERIFIED' || (ord.tests.length <= 1 && rep?.status === 'AUTHORIZED') ? 'DISPATCHED' : ord.status,
+          syncedToGoogleSheets: false,
+          updatedAt: now
+        };
+        markOrderDirty(nextOrd);
+        updatedDispatchedOrder = nextOrd;
+        return nextOrd;
+      }
+      return ord;
+    });
+    if (updatedDispatchedOrder) {
+      ordersRef.current = nextOrders;
+      setAllOrders(nextOrders);
+      try { localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(nextOrders)); } catch {}
+      syncOrderToGoogleSheets(updatedDispatchedOrder, updatedDispatchedOrder.centerCode || selectedCenter.code, true).catch(() => {});
+    }
+
     logActivity('REPORT_DISPATCHED', `Dispatched report for Order #${orderId} (${order?.patient.name}) via WhatsApp to ${phoneWithCountry}`, {
       orderId,
       phone: phoneWithCountry
@@ -5229,11 +5566,16 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const addStaff = (employeeData: Omit<StaffEmployee, 'id'>) => {
     const newEmp: StaffEmployee = {
       ...employeeData,
-      id: `emp-${Date.now().toString().slice(-4)}`
+      id: `emp-${Date.now().toString().slice(-4)}`,
+      password: ''
     };
-    setStaff(prev => [newEmp, ...prev]);
-    pushCurrentStateToCloud({ staff: [newEmp, ...staff] });
-    syncStaffToGoogleSheets(newEmp).catch(() => {});
+    const nextStaff = [newEmp, ...staffRef.current];
+    staffRef.current = nextStaff;
+    setStaff(nextStaff);
+    try {
+      localStorage.setItem(`${STORAGE_PREFIX}STAFF`, JSON.stringify(stripPasswordsFromStaffList(nextStaff)));
+    } catch {}
+    syncStaffToGoogleSheets({ ...employeeData, id: newEmp.id }).catch(() => {});
     triggerDebouncedFullBackupToSheets(1000);
     logActivity('STAFF_ADDED', `Registered employee: ${newEmp.name} (${newEmp.role}) with username: ${newEmp.username || 'auto'}`, {
       staffId: newEmp.id,
@@ -5242,28 +5584,35 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const deleteStaff = (id: string) => {
-    const match = staff.find(s => s.id === id);
+    const match = staffRef.current.find(s => s.id === id);
     const idsToBlacklist: string[] = [id];
     if (match?.username) idsToBlacklist.push(match.username);
     if (match?.phone) idsToBlacklist.push(match.phone);
 
-    const newDeleted = Array.from(new Set([...deletedStaffIds, ...idsToBlacklist]));
+    const newDeleted = Array.from(new Set([...deletedStaffRef.current, ...idsToBlacklist]));
     setDeletedStaffIds(newDeleted);
     try {
       localStorage.setItem(`${STORAGE_PREFIX}DELETED_STAFF_IDS`, JSON.stringify(newDeleted));
-    } catch (e) {}
+    } catch {}
 
-    setStaff(prev => {
-      const next = prev.filter(s => !idsToBlacklist.includes(s.id) && (!match?.username || s.username !== match.username));
-      try {
-        localStorage.setItem(`${STORAGE_PREFIX}STAFF`, JSON.stringify(next));
-      } catch (e) {}
-      pushCurrentStateToCloud({ staff: next });
-      logActivity('STAFF_LOGOUT', `Removed staff member ${match?.name || id}`, { staffId: id });
-      return next;
-    });
+    const next = staffRef.current.filter(s => !idsToBlacklist.includes(s.id) && (!match?.username || s.username !== match.username));
+    staffRef.current = next;
+    setStaff(next);
+    try {
+      localStorage.setItem(`${STORAGE_PREFIX}STAFF`, JSON.stringify(stripPasswordsFromStaffList(next)));
+    } catch {}
+    logActivity('STAFF_LOGOUT', `Removed staff member ${match?.name || id}`, { staffId: id });
 
-    deleteStaffFromGoogleSheets(id, match?.username, match?.phone, match?.email).catch(() => {});
+    const staffDelTask: PendingDeleteTask = {
+      key: `STAFF_DELETE:${String(id).trim().toLowerCase()}`,
+      kind: 'STAFF_DELETE',
+      staffId: id,
+      username: match?.username,
+      phone: match?.phone,
+      email: match?.email
+    };
+    enqueuePendingDelete(staffDelTask);
+    executePendingDeleteTask(staffDelTask).catch(() => {});
     triggerDebouncedFullBackupToSheets(500);
   };
 
@@ -5288,96 +5637,90 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const updateStaffCredentials = (id: string, updates: Partial<Omit<StaffEmployee, 'id'>>) => {
     const nowIso = new Date().toISOString();
-    setStaff(prev => {
-      let found = false;
-      const updated = prev.map(emp => {
-        if (emp.id === id) {
-          found = true;
-          return {
-            ...emp,
-            ...updates,
-            id, // Ensure ID remains immutable
-            updatedAt: nowIso
-          };
-        }
-        return emp;
-      });
-
-      // If id didn't match directly, try matching by username or phone
-      if (!found) {
-        const uTarget = updates.username?.trim().toLowerCase();
-        const pTarget = updates.phone ? updates.phone.replace(/[^0-9]/g, '').slice(-10) : '';
-        const idx = updated.findIndex(e => {
-          if (uTarget && e.username && e.username.trim().toLowerCase() === uTarget) return true;
-          if (pTarget && e.phone && e.phone.replace(/[^0-9]/g, '').slice(-10) === pTarget) return true;
-          return false;
-        });
-        if (idx >= 0) {
-          found = true;
-          updated[idx] = {
-            ...updated[idx],
-            ...updates,
-            updatedAt: nowIso
-          };
-        }
+    const prevList = staffRef.current;
+    let found = false;
+    const rawNewPass = typeof updates.password === 'string' && updates.password.trim() !== '' ? updates.password.trim() : '';
+    const updated = prevList.map(emp => {
+      if (emp.id === id) {
+        found = true;
+        return {
+          ...emp,
+          ...updates,
+          password: '',
+          hasCustomPassword: rawNewPass ? true : emp.hasCustomPassword,
+          id, // Ensure ID remains immutable
+          updatedAt: nowIso
+        };
       }
-
-      // Run deduplication to guarantee zero duplicate / ghost records
-      const cleaned = deduplicateAndCleanStaff(updated);
-      staffRef.current = cleaned;
-
-      const target = cleaned.find(e => e.id === id) ||
-                     (updates.username ? cleaned.find(e => e.username && e.username.toLowerCase() === updates.username!.toLowerCase()) : undefined) ||
-                     (updates.name ? cleaned.find(e => e.name && e.name.toLowerCase() === updates.name!.toLowerCase()) : undefined);
-
-      if (target) {
-        const nowTs = Date.now();
-        if (target.id) dirtyStaffUpdatesRef.current.set(target.id.toLowerCase(), { staff: target, timestamp: nowTs });
-        if (target.username) dirtyStaffUpdatesRef.current.set(target.username.toLowerCase(), { staff: target, timestamp: nowTs });
-        if (target.phone) {
-          const pDigits = target.phone.replace(/[^0-9]/g, '').slice(-10);
-          if (pDigits) dirtyStaffUpdatesRef.current.set(pDigits, { staff: target, timestamp: nowTs });
-        }
-        syncStaffToGoogleSheets(target).catch(() => {});
-      }
-
-      try {
-        localStorage.setItem(`${STORAGE_PREFIX}STAFF`, JSON.stringify(cleaned));
-      } catch (e) {
-        console.warn(e);
-      }
-      pushCurrentStateToCloud({ staff: cleaned });
-
-      // Pass fresh cleaned staff array to backup, avoiding any stale closures
-      triggerDebouncedFullBackupToSheets(500, cleaned);
-      return cleaned;
+      return emp;
     });
 
+    if (!found) {
+      const uTarget = updates.username?.trim().toLowerCase();
+      const pTarget = updates.phone ? updates.phone.replace(/[^0-9]/g, '').slice(-10) : '';
+      const idx = updated.findIndex(e => {
+        if (uTarget && e.username && e.username.trim().toLowerCase() === uTarget) return true;
+        if (pTarget && e.phone && e.phone.replace(/[^0-9]/g, '').slice(-10) === pTarget) return true;
+        return false;
+      });
+      if (idx >= 0) {
+        found = true;
+        updated[idx] = {
+          ...updated[idx],
+          ...updates,
+          password: '',
+          hasCustomPassword: rawNewPass ? true : updated[idx].hasCustomPassword,
+          updatedAt: nowIso
+        };
+      }
+    }
+
+    const cleaned = stripPasswordsFromStaffList(deduplicateAndCleanStaff(updated));
+    staffRef.current = cleaned;
+    setStaff(cleaned);
+    try {
+      localStorage.setItem(`${STORAGE_PREFIX}STAFF`, JSON.stringify(cleaned));
+    } catch {}
+
+    const target = cleaned.find(e => e.id === id) ||
+                   (updates.username ? cleaned.find(e => e.username && e.username.toLowerCase() === updates.username!.toLowerCase()) : undefined) ||
+                   (updates.name ? cleaned.find(e => e.name && e.name.toLowerCase() === updates.name!.toLowerCase()) : undefined);
+
+    if (target) {
+      const nowTs = Date.now();
+      if (target.id) dirtyStaffUpdatesRef.current.set(target.id.toLowerCase(), { staff: target, timestamp: nowTs });
+      if (target.username) dirtyStaffUpdatesRef.current.set(target.username.toLowerCase(), { staff: target, timestamp: nowTs });
+      if (target.phone) {
+        const pDigits = target.phone.replace(/[^0-9]/g, '').slice(-10);
+        if (pDigits) dirtyStaffUpdatesRef.current.set(pDigits, { staff: target, timestamp: nowTs });
+      }
+      // Forward non-empty new password only over HTTPS POST to Google Apps Script, never keeping it in client storage
+      syncStaffToGoogleSheets(rawNewPass ? { ...target, password: rawNewPass } : target).catch(() => {});
+    }
+
+    triggerDebouncedFullBackupToSheets(500, cleaned);
     logActivity(
       'STAFF_UPDATED',
       `Updated login credentials & profile for staff member (${updates.name || id})`,
-      { staffId: id, updates }
+      { staffId: id, name: updates.name, role: updates.role }
     );
   };
 
   const forceLogoutStaff = (staffId: string) => {
     const now = new Date().toISOString();
-    let staffName = '';
-    let centerCode = '';
+    const targetEmp = staffRef.current.find(s => s.id === staffId);
+    const staffName = targetEmp?.name || '';
+    const center = centers.find(c => c.id === targetEmp?.assignedCenterId);
+    const centerCode = center?.code || 'ATL-MAIN';
 
-    setStaff(prev => prev.map(s => {
-      if (s.id === staffId) {
-        staffName = s.name;
-        const center = centers.find(c => c.id === s.assignedCenterId);
-        centerCode = center?.code || 'ATL-MAIN';
-        return {
-          ...s,
-          isLoggedIn: false,
-          lastLogoutAt: now
-        };
-      }
-      return s;
-    }));
+    const nextStaff = staffRef.current.map(s =>
+      s.id === staffId ? { ...s, isLoggedIn: false, lastLogoutAt: now } : s
+    );
+    staffRef.current = nextStaff;
+    setStaff(nextStaff);
+    try {
+      localStorage.setItem(`${STORAGE_PREFIX}STAFF`, JSON.stringify(stripPasswordsFromStaffList(nextStaff)));
+    } catch {}
 
     setAttendanceLogs(prev => prev.map(att => {
       if (att.staffId === staffId && att.status === 'ONLINE') {
@@ -5555,7 +5898,15 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return next;
     });
     logActivity('TEST_DELETED', `Removed test ${t?.name || id} from catalog`, { testId: id });
-    deleteTestFromGoogleSheets(id, t?.name, t?.code).catch(() => {});
+    const testDelTask: PendingDeleteTask = {
+      key: `TEST_DELETE:${String(id).trim().toLowerCase()}`,
+      kind: 'TEST_DELETE',
+      testId: id,
+      name: t?.name,
+      code: t?.code
+    };
+    enqueuePendingDelete(testDelTask);
+    executePendingDeleteTask(testDelTask).catch(() => {});
     triggerDebouncedFullBackupToSheets(500);
   };
 
@@ -5618,7 +5969,17 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, [orders, expenses, staff, currentRole, selectedCenter]);
 
   const resetAllData = () => {
+    const activeToken = getAuthSessionToken();
+    const activeAuthJson = (() => {
+      try { return localStorage.getItem(AUTH_STORAGE_KEY); } catch { return null; }
+    })();
     localStorage.clear();
+    if (activeAuthJson) {
+      try { localStorage.setItem(AUTH_STORAGE_KEY, activeAuthJson); } catch {}
+    }
+    if (activeToken) {
+      setAuthSessionToken(activeToken);
+    }
     setTests(INITIAL_TESTS);
     setReferrers([]);
     setPatients([]);
@@ -5637,126 +5998,169 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     pullOrdersFromGoogleSheets(true).catch(() => {});
   };
 
+  const contextValue = useMemo<DiagnosticContextType>(() => ({
+    isAuthenticated,
+    currentUser,
+    login,
+    loginPatientPortal,
+    logout,
+    hasPermission,
+    currentRole,
+    setCurrentRole,
+    currentStaffId,
+    setCurrentStaffId,
+    currentStaff,
+    selectedCenter,
+    setSelectedCenter,
+    centers,
+    addCenter,
+    isCenterLocked,
+    tests,
+    addTest,
+    updateTest,
+    deleteTest,
+    syncCatalogToSheets,
+    reloadCatalogFromSheets,
+    referrers,
+    pendingReferrers,
+    approvedReferrers,
+    addReferringDoctor,
+    approveReferringDoctor,
+    updateReferringDoctor,
+    rejectReferringDoctor,
+    deleteReferringDoctor,
+    updateDoctorCommission,
+    recordDoctorPayout,
+    sendWelcomeDoctorWhatsApp,
+    doctorRoster,
+    addDoctorToRoster,
+    updateDoctorRoster,
+    deleteDoctorFromRoster,
+    getDoctorWhatsAppUrl,
+    patients: activePatients,
+    allPatients: patients,
+    deletedPatientIds,
+    registerPatient,
+    updatePatient,
+    deletePatient,
+    sendWelcomePatientWhatsApp,
+    orders,
+    allOrders,
+    purgeDuplicateOrders,
+    createOrder,
+    updateOrder,
+    orderBeingEdited,
+    startEditingOrder,
+    cancelEditingOrder,
+    updateOrderStatus,
+    markSampleCollected,
+    rejectSample,
+    markPaymentReceived,
+    processOrderRefund,
+    pendingDeletions,
+    requestDeleteOrder,
+    approveDeleteOrder,
+    rejectDeleteOrder,
+    requestDeletePatient,
+    approveDeletePatient,
+    rejectDeletePatient,
+    requestDeleteExpense,
+    approveDeleteExpense,
+    rejectDeleteExpense,
+    requestDeleteAppointment,
+    approveDeleteAppointment,
+    rejectDeleteAppointment,
+    appointments,
+    allAppointments,
+    addAppointment,
+    updateAppointment,
+    updateAppointmentStatus,
+    deleteAppointment,
+    reports,
+    getReportsByOrderId,
+    getReportByOrderId,
+    saveReportDraft,
+    authorizeReport,
+    amendReport,
+    dispatchReportViaWhatsApp,
+    dispatchReportViaEmail,
+    staff,
+    addStaff,
+    deleteStaff,
+    updateStaffHours,
+    updateStaffStatus,
+    updateStaffCredentials,
+    sendWelcomeStaffWhatsApp,
+    forceLogoutStaff,
+    deleteAttendanceLog,
+    activities,
+    logActivity, clearActivities,
+    attendanceLogs,
+    expenses,
+    allExpenses,
+    addExpense,
+    financialSummary,
+    googleSheetsConfig,
+    updateGoogleSheetsUrl,
+    activePatientUHID,
+    setActivePatientUHID,
+    activeReferrerId,
+    setActiveReferrerId,
+    activeReportToView,
+    setActiveReportToView,
+    resetAllData,
+    isOnline,
+    unsyncedOrdersCount,
+    syncOfflineQueue,
+    pullOrdersFromGoogleSheets,
+    lastCloudSyncTime,
+    cloudSyncStatus,
+    syncWithGlobalCloud,
+    pushCurrentStateToCloud,
+    triggerFullTwoWaySync,
+    triggerDebouncedFullBackupToSheets
+  }), [
+    isAuthenticated,
+    currentUser,
+    currentRole,
+    currentStaffId,
+    currentStaff,
+    selectedCenter,
+    centers,
+    isCenterLocked,
+    tests,
+    referrers,
+    pendingReferrers,
+    approvedReferrers,
+    doctorRoster,
+    activePatients,
+    patients,
+    deletedPatientIds,
+    orders,
+    allOrders,
+    orderBeingEdited,
+    pendingDeletions,
+    appointments,
+    allAppointments,
+    reports,
+    staff,
+    activities,
+    attendanceLogs,
+    expenses,
+    allExpenses,
+    financialSummary,
+    googleSheetsConfig,
+    activePatientUHID,
+    activeReferrerId,
+    activeReportToView,
+    isOnline,
+    unsyncedOrdersCount,
+    lastCloudSyncTime,
+    cloudSyncStatus
+  ]);
+
   return (
-    <DiagnosticContext.Provider
-      value={{
-        isAuthenticated,
-        currentUser,
-        login,
-        logout,
-        currentRole,
-        setCurrentRole,
-        currentStaffId,
-        setCurrentStaffId,
-        currentStaff,
-        selectedCenter,
-        setSelectedCenter,
-        centers,
-        addCenter,
-        isCenterLocked,
-        tests,
-        addTest,
-        updateTest,
-        deleteTest,
-        syncCatalogToSheets,
-        reloadCatalogFromSheets,
-        referrers,
-        pendingReferrers,
-        approvedReferrers,
-        addReferringDoctor,
-        approveReferringDoctor,
-        updateReferringDoctor,
-        rejectReferringDoctor,
-        deleteReferringDoctor,
-        updateDoctorCommission,
-        recordDoctorPayout,
-        sendWelcomeDoctorWhatsApp,
-        doctorRoster,
-        addDoctorToRoster,
-        updateDoctorRoster,
-        deleteDoctorFromRoster,
-        getDoctorWhatsAppUrl,
-        patients: activePatients,
-        allPatients: patients,
-        deletedPatientIds,
-        registerPatient,
-        updatePatient,
-        deletePatient,
-        sendWelcomePatientWhatsApp,
-        orders,
-        allOrders,
-        purgeDuplicateOrders,
-        createOrder,
-        updateOrder,
-        orderBeingEdited,
-        startEditingOrder,
-        cancelEditingOrder,
-        updateOrderStatus,
-        markSampleCollected,
-        markPaymentReceived,
-        processOrderRefund,
-        pendingDeletions,
-        requestDeleteOrder,
-        approveDeleteOrder,
-        rejectDeleteOrder,
-        requestDeletePatient,
-        approveDeletePatient,
-        rejectDeletePatient,
-        requestDeleteExpense,
-        approveDeleteExpense,
-        rejectDeleteExpense,
-        requestDeleteAppointment,
-        approveDeleteAppointment,
-        rejectDeleteAppointment,
-        appointments,
-        allAppointments,
-        addAppointment,
-        updateAppointment,
-        updateAppointmentStatus,
-        deleteAppointment,
-        reports,
-        getReportByOrderId,
-        saveReportDraft,
-        authorizeReport,
-        dispatchReportViaWhatsApp,
-        dispatchReportViaEmail,
-        staff,
-        addStaff,
-        deleteStaff,
-        updateStaffHours,
-        updateStaffStatus,
-        updateStaffCredentials,
-        sendWelcomeStaffWhatsApp,
-        forceLogoutStaff,
-        deleteAttendanceLog,
-        activities,
-        logActivity, clearActivities,
-        attendanceLogs,
-        expenses,
-        allExpenses,
-        addExpense,
-        financialSummary,
-        googleSheetsConfig,
-        updateGoogleSheetsUrl,
-        activePatientUHID,
-        setActivePatientUHID,
-        activeReferrerId,
-        setActiveReferrerId,
-        activeReportToView,
-        setActiveReportToView,
-        resetAllData,
-        isOnline,
-        unsyncedOrdersCount,
-        syncOfflineQueue,
-        pullOrdersFromGoogleSheets,
-        lastCloudSyncTime,
-        cloudSyncStatus,
-        syncWithGlobalCloud,
-        pushCurrentStateToCloud,
-        triggerFullTwoWaySync,
-        triggerDebouncedFullBackupToSheets
-      }}
-    >
+    <DiagnosticContext.Provider value={contextValue}>
       {children}
     </DiagnosticContext.Provider>
   );

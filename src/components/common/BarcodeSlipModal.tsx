@@ -1,27 +1,52 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { X, Printer, Barcode, ShieldAlert, Check } from 'lucide-react';
-import { DiagnosticOrder } from '../../types';
+import { X, Printer, Barcode, ShieldAlert, Check, TestTube } from 'lucide-react';
+import { CenterBranch, DiagnosticOrder } from '../../types';
 import { printElement } from '../../utils/printUtility';
+import { encodeCode128B, groupOrderTestsByTube } from '../../utils/barcodeGenerator';
+import { formatPatientAgeDisplay } from '../../utils/dateUtils';
 
 interface BarcodeSlipModalProps {
   order: DiagnosticOrder;
+  center?: CenterBranch;
   onClose: () => void;
 }
 
-export const BarcodeSlipModal: React.FC<BarcodeSlipModalProps> = ({ order, onClose }) => {
+const VectorCode128Barcode: React.FC<{ value: string; height?: number }> = ({ value, height = 30 }) => {
+  const { bars, totalWidth } = encodeCode128B(value);
+  return (
+    <svg
+      viewBox={`0 0 ${totalWidth} ${height}`}
+      width="100%"
+      height={height}
+      preserveAspectRatio="none"
+      className="block mx-auto"
+      aria-label={`Barcode ${value}`}
+    >
+      <rect x={0} y={0} width={totalWidth} height={height} fill="#ffffff" />
+      {bars.map((bar, idx) => (
+        <rect key={idx} x={bar.x} y={0} width={bar.width} height={height} fill="#000000" />
+      ))}
+    </svg>
+  );
+};
+
+export const BarcodeSlipModal: React.FC<BarcodeSlipModalProps> = ({ order, center, onClose }) => {
+  const tubeGroups = groupOrderTestsByTube(order.tests || []);
+  const [selectedTubeIdx, setSelectedTubeIdx] = useState<'ALL' | number>('ALL');
+
   const handlePrintSlip = () => {
     printElement('printable-barcode-slip', {
       title: `Atlas_Barcode_${order.barcode}`,
-      pageSize: '50mm 35mm',
-      pageMargin: '2mm'
+      pageSize: '50mm 25mm',
+      pageMargin: '1.5mm'
     });
   };
 
-  React.useEffect(() => {
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
-      if ((e.ctrlKey || e.metaKey) && e.key === 'p') {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
         e.preventDefault();
         handlePrintSlip();
       }
@@ -30,9 +55,30 @@ export const BarcodeSlipModal: React.FC<BarcodeSlipModalProps> = ({ order, onClo
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose, order.barcode]);
 
+  const ageDisplay = formatPatientAgeDisplay(
+    order.patient?.age,
+    order.patient?.ageMonths,
+    order.patient?.ageDays
+  );
+  const genderChar = order.patient?.gender ? order.patient.gender.charAt(0).toUpperCase() : 'M';
+  const slipsToRender =
+    selectedTubeIdx === 'ALL'
+      ? tubeGroups
+      : tubeGroups.filter((_, i) => i === selectedTubeIdx);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-      <div className="relative w-full max-w-md bg-white border border-slate-200 rounded-3xl shadow-2xl overflow-hidden">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 overflow-y-auto"
+      onClick={e => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="barcode-modal-title"
+        className="relative w-full max-w-lg bg-white border border-slate-200 rounded-3xl shadow-2xl overflow-hidden my-4"
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 bg-sky-50 border-b border-sky-100 text-slate-900 no-print">
           <div className="flex items-center gap-2.5">
@@ -40,78 +86,137 @@ export const BarcodeSlipModal: React.FC<BarcodeSlipModalProps> = ({ order, onClo
               <Barcode className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-bold text-slate-900">Thermal Barcode Tube Label</h3>
-              <p className="text-xs text-slate-500">Order: {order.id}</p>
+              <h3 id="barcode-modal-title" className="font-bold text-slate-900">
+                Specimen Container &amp; Thermal Labels ({tubeGroups.length})
+              </h3>
+              <p className="text-xs text-slate-500">Order: {order.invoiceNumber}{center?.code ? ` • ${center.code}` : ''} • Standard 50×25mm</p>
             </div>
           </div>
           <button
+            type="button"
+            aria-label="Close Barcode Slip Modal"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 rounded-xl transition-colors cursor-pointer"
+            className="text-slate-500 hover:text-slate-900 p-1.5 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Barcode Visual Preview */}
-        <div className="p-6 flex flex-col items-center bg-slate-50">
-          <div id="printable-barcode-slip" className="w-full bg-white text-slate-900 p-5 rounded-2xl border-2 border-dashed border-sky-200 shadow-inner flex flex-col items-center">
-            {/* Header label */}
-            <div className="w-full flex justify-between items-center text-[10px] font-extrabold tracking-wider text-sky-900 border-b border-slate-200 pb-1 mb-2">
-              <span>ATLAS DIAGNOSTICS CENTER</span>
-              <span>{order.patient.gender[0]}/{order.patient.age}Y</span>
-            </div>
+        {/* Tube Selector Tabs when multiple specimen containers exist */}
+        {tubeGroups.length > 1 && (
+          <div className="px-6 pt-3 pb-1 flex flex-wrap gap-1.5 no-print bg-slate-50 border-b border-slate-100">
+            <button
+              type="button"
+              onClick={() => setSelectedTubeIdx('ALL')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                selectedTubeIdx === 'ALL'
+                  ? 'bg-sky-600 text-white'
+                  : 'bg-white border border-slate-200 text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Print All ({tubeGroups.length})
+            </button>
+            {tubeGroups.map((grp, idx) => (
+              <button
+                key={grp.tubeKey}
+                type="button"
+                onClick={() => setSelectedTubeIdx(idx)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                  selectedTubeIdx === idx
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <TestTube className="w-3 h-3" style={{ color: selectedTubeIdx === idx ? '#ffffff' : grp.capColorHex }} />
+                <span>{grp.capColorName} ({grp.tests.length})</span>
+              </button>
+            ))}
+          </div>
+        )}
 
-            {/* Patient Name */}
-            <h4 className="font-black text-slate-900 text-sm tracking-tight text-center">
-              {order.patient.name}
-            </h4>
-            <p className="text-[11px] font-mono text-slate-600 font-bold mb-2">
-              UHID: {order.patientId}
-            </p>
+        {/* Barcode Body */}
+        <div className="p-6 flex flex-col items-center">
+          <div id="printable-barcode-slip" className="w-full space-y-3 flex flex-col items-center">
+            {slipsToRender.map((grp, idx) => {
+              const tubeCode = tubeGroups.length > 1
+                ? `${order.barcode}-${grp.suffixCode}`
+                : order.barcode;
+              const qrPayload = JSON.stringify({
+                b: tubeCode,
+                inv: order.invoiceNumber,
+                uhid: order.patientId,
+                tube: grp.capColorName
+              });
+              return (
+                <div
+                  key={grp.tubeKey}
+                  style={{ pageBreakAfter: idx < slipsToRender.length - 1 ? 'always' : 'auto' }}
+                  className="bg-white text-black border border-slate-300 rounded-xl p-3 w-full max-w-[310px] shadow-xs font-mono text-left"
+                >
+                  <div className="flex items-start justify-between border-b border-slate-200 pb-1.5 mb-2 gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-black uppercase text-slate-900 truncate">
+                        {order.patient.name}
+                      </p>
+                      <p className="text-[9px] text-slate-700 font-bold">
+                        {ageDisplay} / {genderChar} • UHID: {order.patientId}
+                      </p>
+                      <p className="text-[9px] text-slate-600">
+                        Bill: {order.invoiceNumber}
+                      </p>
+                    </div>
+                    <div className="shrink-0 p-0.5 bg-white border border-slate-200 rounded">
+                      <QRCodeSVG value={qrPayload} size={36} level="M" />
+                    </div>
+                  </div>
 
-            {/* Simulated Barcode Stripes */}
-            <div className="w-full py-2 px-3 bg-slate-50 rounded-xl flex flex-col items-center my-1 border border-slate-200">
-              <div className="flex items-center justify-center gap-1 h-12 w-full">
-                {[...order.barcode].map((char, i) => (
-                  <div
-                    key={i}
-                    className="h-full bg-slate-900"
-                    style={{
-                      width: `${(char.charCodeAt(0) % 4) + 1.5}px`,
-                      marginRight: `${(i % 3) + 1}px`
-                    }}
-                  />
-                ))}
-              </div>
-              <span className="font-mono font-bold text-xs tracking-widest text-slate-900 mt-1">
-                *{order.barcode}*
-              </span>
-            </div>
+                  {/* Real Scannable Code128B Barcode */}
+                  <div className="py-1 bg-white">
+                    <VectorCode128Barcode value={tubeCode} height={32} />
+                    <p className="text-center text-[10px] font-black tracking-widest mt-1 text-slate-900">
+                      {tubeCode}
+                    </p>
+                  </div>
 
-            {/* Tests in sample */}
-            <div className="w-full mt-2 pt-1.5 border-t border-slate-200 text-[10px] text-slate-600">
-              <p className="font-bold text-slate-800 truncate">
-                Tests: {order.tests.map(t => t.code).join(' | ')}
-              </p>
-              <div className="flex justify-between items-center text-[9px] text-slate-500 mt-1">
-                <span>Ref: {order.referringDoctorName?.split(',')[0]}</span>
-                <span>{new Date(order.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-              </div>
-            </div>
+                  <div className="border-t border-slate-200 pt-1.5 mt-1.5 flex items-center justify-between gap-2 text-[9px]">
+                    <span
+                      className="px-1.5 py-0.5 rounded font-bold uppercase text-white shrink-0"
+                      style={{ backgroundColor: grp.capColorHex }}
+                    >
+                      {grp.capColorName} • {grp.label}
+                    </span>
+                    <span className="truncate font-semibold text-slate-700">
+                      {grp.tests.map(t => t.name).join(', ')}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
 
-          <div className="w-full mt-5 flex gap-3 no-print">
+          <div className="mt-4 w-full p-3 bg-amber-50 border border-amber-200 rounded-2xl flex items-start gap-2.5 text-xs text-amber-800 no-print">
+            <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <p>
+              <strong>Specimen Segregation:</strong> Distinct Code128B barcodes are generated per vacutainer/container type to prevent cross-tube contamination.
+            </p>
+          </div>
+
+          {/* Action Buttons */}
+          <div className="flex gap-3 w-full mt-5 no-print">
             <button
+              type="button"
               onClick={handlePrintSlip}
-              className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-sky-600 hover:bg-sky-500 text-white font-bold rounded-2xl transition-all shadow-md active:scale-95 text-xs cursor-pointer"
+              className="flex-1 flex items-center justify-center gap-2 py-2.5 px-4 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-xl shadow-md transition-all cursor-pointer active:scale-95"
             >
               <Printer className="w-4 h-4" />
-              Print Thermal Label (50x25mm)
+              Print Barcode Label{slipsToRender.length > 1 ? 's' : ''}
             </button>
             <button
+              type="button"
               onClick={onClose}
-              className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-2xl transition-colors text-xs cursor-pointer"
+              className="flex items-center justify-center gap-1 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-md transition-all cursor-pointer active:scale-95"
             >
+              <Check className="w-4 h-4" />
               Done
             </button>
           </div>

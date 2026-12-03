@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   formatSafeDate,
   formatSafeTime,
+  formatPatientAgeDisplay,
   parseSafeDate,
   buildSafeISOFromLocalDateAndTime,
   getLocalYYYYMMDD,
@@ -21,8 +22,7 @@ import {
 } from '../../utils/entityMatching';
 import {
   dispatchReportPdfAndWhatsApp,
-  downloadOrderReportPdf,
-  resolveReportForOrder
+  downloadOrderReportPdf
 } from '../../utils/reportPdfGenerator';
 import {
   UserPlus,
@@ -67,9 +67,10 @@ import {
   Download
 } from 'lucide-react';
 import { useDiagnostic } from '../../context/DiagnosticContext';
-import { DiagnosticOrder, DiagnosticTestItem, PaymentMode, Patient, PatientAppointment, AppointmentStatus } from '../../types';
+import { DiagnosticOrder, DiagnosticReport, DiagnosticTestItem, PaymentMode, Patient, PatientAppointment, AppointmentStatus } from '../../types';
 import { InvoiceReceiptModal } from '../common/InvoiceReceiptModal';
 import { ReportPrintView } from '../common/ReportPrintView';
+import { BarcodeSlipModal } from '../common/BarcodeSlipModal';
 import { PatientDetailsModal } from '../patient/PatientDetailsModal';
 import { EditPatientModal } from '../patient/EditPatientModal';
 import { DateRangeFilter, DatePresetType, isDateInSelectedRange } from '../common/DateRangeFilter';
@@ -114,6 +115,8 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
     financialSummary,
     dispatchReportViaWhatsApp,
     getReportByOrderId,
+    getReportsByOrderId,
+    hasPermission,
     requestDeleteOrder,
     approveDeleteOrder,
     requestDeletePatient,
@@ -292,7 +295,10 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
           map.set(id, {
             id,
             name: p.name,
-            age: p.age || 30,
+            age: p.age !== undefined && p.age !== null ? p.age : 0,
+            ageMonths: p.ageMonths,
+            ageDays: p.ageDays,
+            ageDisplay: p.ageDisplay,
             gender: p.gender || 'Male',
             phone: p.phone || '',
             email: p.email || '',
@@ -315,7 +321,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
           map.set(id, {
             id,
             name: apt.patientName,
-            age: apt.patientAge || 30,
+            age: apt.patientAge !== undefined && apt.patientAge !== null ? apt.patientAge : 0,
             gender: (apt.patientGender as any) || 'Male',
             phone: apt.patientPhone || '',
             email: apt.patientEmail || '',
@@ -774,6 +780,11 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
       setPatientStatusRemark(orderBeingEdited.patientStatusRemark || 'Standard Walk-in');
       setHasMissedAppointment(Boolean(orderBeingEdited.hasMissedAppointment));
       setMissedAppointmentNotes(orderBeingEdited.missedAppointmentNotes || '');
+      setPcpndtIndication(orderBeingEdited.pcpndtDetails?.indication || '');
+      setPcpndtLmpDate(orderBeingEdited.pcpndtDetails?.lmpDate || '');
+      setPcpndtGestationalAge(orderBeingEdited.pcpndtDetails?.gestationalAge || '');
+      setPcpndtFormFRef(orderBeingEdited.pcpndtDetails?.formFRef || '');
+      setPcpndtDeclarationSigned(Boolean(orderBeingEdited.pcpndtDetails?.declaredAt));
     }
   }, [orderBeingEdited, tests]);
 
@@ -863,11 +874,48 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
 
   // Modals & Popups
   const [invoiceModalOrder, setInvoiceModalOrder] = useState<DiagnosticOrder | null>(null);
-  const [reportPrintModalOrder, setReportPrintModalOrder] = useState<DiagnosticOrder | null>(null);
+  const [reportPrintModalItem, setReportPrintModalItem] = useState<{ order: DiagnosticOrder; report: DiagnosticReport } | null>(null);
+  const [barcodeSlipOrder, setBarcodeSlipOrder] = useState<DiagnosticOrder | null>(null);
+  const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
+  const [pcpndtIndication, setPcpndtIndication] = useState('');
+  const [pcpndtLmpDate, setPcpndtLmpDate] = useState('');
+  const [pcpndtGestationalAge, setPcpndtGestationalAge] = useState('');
+  const [pcpndtFormFRef, setPcpndtFormFRef] = useState('');
+  const [pcpndtDeclarationSigned, setPcpndtDeclarationSigned] = useState(false);
+  const [confirmReasonInput, setConfirmReasonInput] = useState('');
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    alternateLabel?: string;
+    variant?: 'danger' | 'primary';
+    withReasonInput?: boolean;
+    reasonPlaceholder?: string;
+    onConfirm: (reason?: string) => void;
+    onAlternate?: () => void;
+  } | null>(null);
   const [whatsappBusyOrderId, setWhatsappBusyOrderId] = useState<string | null>(null);
   const [pdfBusyOrderId, setPdfBusyOrderId] = useState<string | null>(null);
   const [dueCollectOrder, setDueCollectOrder] = useState<DiagnosticOrder | null>(null);
   const [collectAmount, setCollectAmount] = useState<number>(0);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setBarcodeSlipOrder(null);
+        setReportPrintModalItem(null);
+        setInvoiceModalOrder(null);
+        setConfirmDialog(null);
+        setDueCollectOrder(null);
+        setIsStandaloneDoctorModalOpen(false);
+        setIsRegisterBeneficiaryModalOpen(false);
+        setEditingAppointment(null);
+        setIsScheduleModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
   const [collectMode, setCollectMode] = useState<PaymentMode>('Cash');
 
   // Return & Refund Modal State
@@ -940,96 +988,114 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
       return;
     }
 
+    const completeNewDoctorRegistration = () => {
+      const createdId = addReferringDoctor({
+        name: newDoctorName.trim(),
+        qualification: newDoctorQualification.trim(),
+        specialty: newDoctorSpecialty.trim(),
+        hospital: newDoctorHospital.trim() || '',
+        registrationNo: newDoctorRegNo.trim(),
+        phone: newDoctorPhone.trim(),
+        email: newDoctorEmail.trim() || '',
+        notes: newDoctorNotes.trim(),
+        commissionPct: 0, // Commission is allotted by Super Admin upon approval
+        affiliationType: newDoctorAffiliationType,
+        organizationName: newDoctorAffiliationType === 'ORGANIZATION' ? newDoctorOrganizationName.trim() : undefined,
+        status: isSuperAdmin ? 'APPROVED' : 'PENDING_APPROVAL',
+        addedByRole: isSuperAdmin ? 'SUPER_ADMIN' : (isManager ? 'CENTER_MANAGER' : 'RECEPTIONIST')
+      });
+
+      if (isSuperAdmin) {
+        showToast(`${newDoctorName.trim()} registered and directly approved to doctor roster!`);
+      } else {
+        showToast(`${newDoctorName.trim()} registered! Submitted for Super Admin approval & commission allotment.`);
+      }
+
+      if (newDoctorPhone.trim()) {
+        sendWelcomeDoctorWhatsApp({
+          name: newDoctorName.trim(),
+          phone: newDoctorPhone.trim(),
+          specialty: newDoctorSpecialty.trim() || '',
+          hospital: newDoctorHospital.trim() || '',
+        });
+      }
+
+      setSelectedDoctorId(createdId);
+      setIsBeneficiaryDifferent(true);
+      setSelectedBeneficiaryId(ATLAS_SELF_BENEFICIARY.id);
+      setIsAddingNewDoctor(false);
+      setIsStandaloneDoctorModalOpen(false);
+      setNewDoctorName('');
+      setNewDoctorQualification('');
+      setNewDoctorSpecialty('');
+      setNewDoctorHospital('');
+      setNewDoctorRegNo('');
+      setNewDoctorPhone('');
+      setNewDoctorEmail('');
+      setNewDoctorOrganizationName('');
+      setNewDoctorNotes('');
+    };
+
     if (matchedExistingDoctors.length > 0) {
       const match = matchedExistingDoctors[0];
-      const chooseExisting = window.confirm(
-        `Doctor "${match.name}" already exists in the master roster (${match.specialty || 'Consultant'}${match.hospital ? ` at ${match.hospital}` : ''})!\n\n` +
-        `• Click "OK" to SELECT this existing doctor (Recommended to avoid duplicate records).\n` +
-        `• Click "Cancel" if this is a different doctor and you wish to submit a separate new registration.`
-      );
-      if (chooseExisting) {
-        setSelectedDoctorId(match.id);
-        if (!isBeneficiaryDifferent) setSelectedBeneficiaryId(match.id);
-        setIsAddingNewDoctor(false);
-        setIsStandaloneDoctorModalOpen(false);
-        setNewDoctorName('');
-        setNewDoctorQualification('');
-        setNewDoctorSpecialty('');
-        setNewDoctorHospital('');
-        setNewDoctorRegNo('');
-        setNewDoctorPhone('');
-        setNewDoctorEmail('');
-        setNewDoctorOrganizationName('');
-        setNewDoctorNotes('');
-        showToast(`Linked to existing doctor: ${match.name} (${match.id})`);
-        return;
-      }
-    }
-
-    const createdId = addReferringDoctor({
-      name: newDoctorName.trim(),
-      qualification: newDoctorQualification.trim(),
-      specialty: newDoctorSpecialty.trim(),
-      hospital: newDoctorHospital.trim() || '',
-      registrationNo: newDoctorRegNo.trim(),
-      phone: newDoctorPhone.trim(),
-      email: newDoctorEmail.trim() || '',
-      notes: newDoctorNotes.trim(),
-      commissionPct: 0, // Commission is allotted by Super Admin upon approval
-      affiliationType: newDoctorAffiliationType,
-      organizationName: newDoctorAffiliationType === 'ORGANIZATION' ? newDoctorOrganizationName.trim() : undefined,
-      status: isSuperAdmin ? 'APPROVED' : 'PENDING_APPROVAL',
-      addedByRole: isSuperAdmin ? 'SUPER_ADMIN' : (isManager ? 'CENTER_MANAGER' : 'RECEPTIONIST')
-    });
-
-    if (isSuperAdmin) {
-      showToast(`${newDoctorName.trim()} registered and directly approved to doctor roster!`);
-    } else {
-      showToast(`${newDoctorName.trim()} registered! Submitted for Super Admin approval & commission allotment.`);
-    }
-    
-    if (newDoctorPhone.trim()) {
-      sendWelcomeDoctorWhatsApp({
-        name: newDoctorName.trim(),
-        phone: newDoctorPhone.trim(),
-        specialty: newDoctorSpecialty.trim() || '',
-        hospital: newDoctorHospital.trim() || '',
+      setConfirmDialog({
+        title: 'Duplicate Referring Doctor Detected',
+        message: `Doctor "${match.name}" already exists in the master roster (${match.specialty || 'Consultant'}${match.hospital ? ` at ${match.hospital}` : ''}). Select this existing doctor or submit separately?`,
+        confirmLabel: 'Use Existing Doctor',
+        alternateLabel: 'Submit Separate New',
+        variant: 'primary',
+        onConfirm: () => {
+          setSelectedDoctorId(match.id);
+          if (!isBeneficiaryDifferent) setSelectedBeneficiaryId(match.id);
+          setIsAddingNewDoctor(false);
+          setIsStandaloneDoctorModalOpen(false);
+          setNewDoctorName('');
+          setNewDoctorQualification('');
+          setNewDoctorSpecialty('');
+          setNewDoctorHospital('');
+          setNewDoctorRegNo('');
+          setNewDoctorPhone('');
+          setNewDoctorEmail('');
+          setNewDoctorOrganizationName('');
+          setNewDoctorNotes('');
+          showToast(`Linked to existing doctor: ${match.name} (${match.id})`);
+        },
+        onAlternate: completeNewDoctorRegistration
       });
+      return;
     }
 
-    setSelectedDoctorId(createdId);
-    // When new doctor is registered, set beneficiary option to Atlas Self
-    setIsBeneficiaryDifferent(true);
-    setSelectedBeneficiaryId(ATLAS_SELF_BENEFICIARY.id);
-    setIsAddingNewDoctor(false);
-    setIsStandaloneDoctorModalOpen(false);
-    setNewDoctorName('');
-    setNewDoctorQualification('');
-    setNewDoctorSpecialty('');
-    setNewDoctorHospital('');
-    setNewDoctorRegNo('');
-    setNewDoctorPhone('');
-    setNewDoctorEmail('');
-    setNewDoctorOrganizationName('');
-    setNewDoctorNotes('');
+    completeNewDoctorRegistration();
   };
 
-  // Selected tests memo: includes catalog matches AND any preserved tests from orderBeingEdited
+  // Selected tests memo: preserves historical price for tests already on orderBeingEdited and resolves newly added catalog tests
   const selectedTests: DiagnosticTestItem[] = useMemo(() => {
-    const catalogMatched = tests.filter(t => selectedTestIds.includes(t.id));
+    const editedMap = new Map<string, DiagnosticTestItem>();
     if (orderBeingEdited && Array.isArray(orderBeingEdited.tests)) {
-      const extraFromOrder = orderBeingEdited.tests.filter(ot => {
-        if (!selectedTestIds.includes(ot.id)) return false;
-        const existsInCatalog = catalogMatched.some(ct => 
-          ct.id === ot.id || 
-          (ct.name && ot.name && ct.name.trim().toLowerCase() === ot.name.trim().toLowerCase())
-        );
-        return !existsInCatalog;
+      orderBeingEdited.tests.forEach(ot => {
+        if (ot?.id) editedMap.set(ot.id, ot);
       });
-      return [...catalogMatched, ...extraFromOrder];
     }
-    return catalogMatched;
+    return selectedTestIds
+      .map(id => {
+        if (editedMap.has(id)) return editedMap.get(id)!;
+        const catalogMatched = tests.find(t => t.id === id);
+        if (catalogMatched) return catalogMatched;
+        if (orderBeingEdited && Array.isArray(orderBeingEdited.tests)) {
+          return orderBeingEdited.tests.find(ot => ot.id === id);
+        }
+        return undefined;
+      })
+      .filter((t): t is DiagnosticTestItem => Boolean(t));
   }, [tests, selectedTestIds, orderBeingEdited]);
+
+  const requiresPcpndt = useMemo(() => {
+    return selectedTests.some(t =>
+      /(ultrasound|usg|sonography|anc|obstetric|fetal|tvs|nt\s*scan|anomaly|growth scan|level[\s-]*ii)/i.test(
+        `${t.name || ''} ${t.department || ''} ${t.category || ''}`
+      )
+    );
+  }, [selectedTests]);
 
   const computedSubtotal = selectedTests.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
   const subtotal = computedSubtotal > 0
@@ -1038,9 +1104,11 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
   const safeDiscountPct = Math.min(100, Math.max(0, discountPct));
   const discountAmount = Math.round(subtotal * (safeDiscountPct / 100));
   const netTotal = Math.max(0, subtotal - discountAmount);
-  const numericPaid = paymentMode === 'Split Payment'
-    ? Math.round((Number(splitCashAmount) || 0) + (Number(splitOnlineAmount) || 0))
-    : (paidAmount === '' ? netTotal : Math.round(Number(paidAmount) || 0));
+  const numericPaid = paymentMode === 'Due Credit'
+    ? 0
+    : paymentMode === 'Split Payment'
+      ? Math.max(0, Math.round((Number(splitCashAmount) || 0) + (Number(splitOnlineAmount) || 0)))
+      : (paidAmount === '' ? netTotal : Math.max(0, Math.round(Number(paidAmount) || 0)));
   const balanceDue = Math.max(0, netTotal - numericPaid);
 
   const showToast = (msg: string) => {
@@ -1098,7 +1166,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
         setIsScheduleModalOpen(false);
         setDueCollectOrder(null);
         setInvoiceModalOrder(null);
-        setReportPrintModalOrder(null);
+        setReportPrintModalItem(null);
         setRefundModalOrder(null);
       }
     };
@@ -1232,13 +1300,40 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
 
   const handleCreateOrderSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingOrder) return;
 
     try {
+      setIsSubmittingOrder(true);
       const combinedFullName = [newTitle, newFirstName.trim(), newLastName.trim()].filter(Boolean).join(' ').trim() || newName.trim();
+      const normalizedAge = normalizeAgeCalendar(newAge, newAgeMonths, newAgeDays);
+      const ageY = Number(normalizedAge.years) || 0;
+      const ageM = Number(normalizedAge.months) || 0;
+      const ageD = Number(normalizedAge.days) || 0;
+      const rawPhoneDigits = newPhone.trim().replace(/\D/g, '');
+      const normalizedPhone = rawPhoneDigits.length >= 10 ? rawPhoneDigits.slice(-10) : rawPhoneDigits;
 
-      if (!selectedPatientId && (!newFirstName.trim() || !newPhone.trim() || (newAge === '' && newAgeMonths === '' && newAgeDays === ''))) {
-        showToast('Please provide patient first name, age (years, months, or days), and phone number.');
+      if (!selectedPatientId && (!newFirstName.trim() || !newPhone.trim() || (ageY === 0 && ageM === 0 && ageD === 0))) {
+        showToast('Please provide patient first name, valid age, and 10-digit phone number.');
         return;
+      }
+
+      if (!selectedPatientId) {
+        if ((newTitle === 'Mr.' || newTitle === 'Mast.') && newGender === 'Female') {
+          showToast(`Title "${newTitle}" conflicts with Female gender. Please align Title and Gender.`);
+          return;
+        }
+        if ((newTitle === 'Mrs.' || newTitle === 'Ms.') && newGender === 'Male') {
+          showToast(`Title "${newTitle}" conflicts with Male gender. Please align Title and Gender.`);
+          return;
+        }
+        if (ageY > 130 || (ageY === 0 && ageM === 0 && ageD === 0)) {
+          showToast('Please enter a valid patient age (at least 1 day, max 130 years).');
+          return;
+        }
+        if (normalizedPhone.length !== 10 || !/^[6-9]\d{9}$/.test(normalizedPhone)) {
+          showToast('Please enter a valid 10-digit Indian mobile number starting with 6-9.');
+          return;
+        }
       }
 
       if (selectedTestIds.length === 0) {
@@ -1246,22 +1341,52 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
         return;
       }
 
+      if (numericPaid > netTotal) {
+        showToast(`Collected payment (₹${numericPaid.toLocaleString()}) cannot exceed Net Bill Amount (₹${netTotal.toLocaleString()}).`);
+        return;
+      }
+
+      const ageDisplayFormatted = [
+        ageY > 0 ? `${ageY}Y` : '',
+        ageM > 0 ? `${ageM}M` : '',
+        ageD > 0 ? `${ageD}D` : ''
+      ].filter(Boolean).join(' ') || `${ageY}Y`;
+
       let finalPatient: Patient | undefined;
       let finalPatientId = selectedPatientId;
       if (selectedPatientId) {
         finalPatient = patients.find(p => p.id === selectedPatientId);
+        if (!finalPatient) {
+          const synthetic = allKnownPatients.find(p => p.id === selectedPatientId);
+          finalPatient = registerPatient({
+            name: synthetic?.name || combinedFullName || 'Walk-in Patient',
+            title: newTitle,
+            firstName: newFirstName.trim() || synthetic?.firstName,
+            lastName: newLastName.trim() || synthetic?.lastName,
+            age: synthetic?.age ?? ageY,
+            ageMonths: synthetic?.ageMonths ?? ageM,
+            ageDays: synthetic?.ageDays ?? ageD,
+            ageDisplay: synthetic?.ageDisplay || ageDisplayFormatted,
+            gender: synthetic?.gender || newGender,
+            phone: (synthetic?.phone || normalizedPhone || newPhone).trim(),
+            email: synthetic?.email || newEmail.trim() || '',
+            address: synthetic?.address || newAddress.trim() || '',
+            abhaId: synthetic?.abhaId || newAbhaId.trim() || undefined
+          });
+          finalPatientId = finalPatient.id;
+        }
       } else {
         finalPatient = registerPatient({
           name: combinedFullName,
           title: newTitle,
           firstName: newFirstName.trim(),
           lastName: newLastName.trim(),
-          age: Number(newAge) || 0,
-          ageMonths: Number(newAgeMonths) || 0,
-          ageDays: Number(newAgeDays) || 0,
-          ageDisplay: [Number(newAge) > 0 ? `${Number(newAge)}Y` : '', Number(newAgeMonths) > 0 ? `${Number(newAgeMonths)}M` : '', Number(newAgeDays) > 0 ? `${Number(newAgeDays)}D` : ''].filter(Boolean).join(' ') || `${Number(newAge) || 0}Y`,
+          age: ageY,
+          ageMonths: ageM,
+          ageDays: ageD,
+          ageDisplay: ageDisplayFormatted,
           gender: newGender,
-          phone: newPhone.trim(),
+          phone: normalizedPhone,
           email: newEmail.trim() || '',
           address: newAddress.trim() || '',
           abhaId: newAbhaId.trim() || undefined
@@ -1273,6 +1398,15 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
       }
 
       const finalStatusRemark = patientStatusRemark === 'Custom Remark' ? customStatusRemark.trim() : patientStatusRemark;
+      const pcpndtPayload = requiresPcpndt && (pcpndtIndication.trim() || pcpndtLmpDate || pcpndtGestationalAge.trim() || pcpndtFormFRef.trim() || pcpndtDeclarationSigned)
+        ? {
+            indication: pcpndtIndication.trim() || undefined,
+            lmpDate: pcpndtLmpDate || undefined,
+            gestationalAge: pcpndtGestationalAge.trim() || undefined,
+            formFRef: pcpndtFormFRef.trim() || undefined,
+            declaredAt: pcpndtDeclarationSigned ? new Date().toISOString() : undefined
+          }
+        : undefined;
 
       if (orderBeingEdited) {
         const docObj = selectedDoctorId ? referrers.find(r => r.id === selectedDoctorId) : undefined;
@@ -1359,6 +1493,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
           commissionBeneficiaryName: preservedBenName,
           appointmentDate: normDate,
           appointmentTime,
+          pcpndtDetails: pcpndtPayload,
           notes: orderNotes,
           patientStatusRemark: finalStatusRemark || undefined,
           hasMissedAppointment,
@@ -1399,6 +1534,11 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
         setCustomStatusRemark('');
         setHasMissedAppointment(false);
         setMissedAppointmentNotes('');
+        setPcpndtIndication('');
+        setPcpndtLmpDate('');
+        setPcpndtGestationalAge('');
+        setPcpndtFormFRef('');
+        setPcpndtDeclarationSigned(false);
         try {
           localStorage.removeItem(DRAFT_STORAGE_KEY);
         } catch {}
@@ -1437,6 +1577,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
         } : undefined,
         appointmentDate,
         appointmentTime,
+        pcpndtDetails: pcpndtPayload,
         notes: orderNotes,
         patientStatusRemark: finalStatusRemark || undefined,
         hasMissedAppointment,
@@ -1465,12 +1606,20 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
       setDiscountPct(0);
       setDiscountReason('');
       setPaidAmount('');
+      setSplitCashAmount('');
+      setSplitOnlineAmount('');
+      setSplitOnlineMode('UPI / QR');
       setOrderNotes('');
       setCustomTariff(null);
       setPatientStatusRemark('Standard Walk-in');
       setCustomStatusRemark('');
       setHasMissedAppointment(false);
       setMissedAppointmentNotes('');
+      setPcpndtIndication('');
+      setPcpndtLmpDate('');
+      setPcpndtGestationalAge('');
+      setPcpndtFormFRef('');
+      setPcpndtDeclarationSigned(false);
       try {
         localStorage.removeItem(DRAFT_STORAGE_KEY);
       } catch {}
@@ -1490,14 +1639,21 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
     } catch (err: any) {
       console.error('Failed to generate invoice:', err);
       showToast(`Error: ${err?.message || 'Failed to generate invoice. Please try again.'}`);
+    } finally {
+      setIsSubmittingOrder(false);
     }
   };
 
   const handleSendWhatsApp = async (order: DiagnosticOrder) => {
     const whatsappUrl = dispatchReportViaWhatsApp(order.id, order.patient.phone);
+    const rep = getReportsByOrderId(order.id)[0] || getReportByOrderId(order.id);
+    if (!rep) {
+      window.open(whatsappUrl, '_blank');
+      showToast(`WhatsApp link opened for ${order.patient.name} (no saved report draft attached).`);
+      return;
+    }
     setWhatsappBusyOrderId(order.id);
     try {
-      const rep = resolveReportForOrder(order, getReportByOrderId(order.id));
       await dispatchReportPdfAndWhatsApp({
         report: rep,
         order,
@@ -1517,9 +1673,14 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
 
   const handleCollectDueSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!dueCollectOrder || collectAmount <= 0) return;
-    markPaymentReceived(dueCollectOrder.id, collectAmount, collectMode);
-    showToast(`Payment of ₹${collectAmount} recorded for Bill #${dueCollectOrder.invoiceNumber}`);
+    if (!dueCollectOrder) return;
+    const safeCollect = Math.round(Number(collectAmount) || 0);
+    if (safeCollect <= 0 || safeCollect > dueCollectOrder.dueAmount) {
+      showToast(`Enter a collection amount between ₹1 and ₹${dueCollectOrder.dueAmount.toLocaleString()}.`);
+      return;
+    }
+    markPaymentReceived(dueCollectOrder.id, safeCollect, collectMode);
+    showToast(`Payment of ₹${safeCollect.toLocaleString()} recorded for Bill #${dueCollectOrder.invoiceNumber}`);
     setDueCollectOrder(null);
     setCollectAmount(0);
   };
@@ -1589,29 +1750,11 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
   }, [orders, queueDateRange, queueStartDate, queueEndDate, queueSearch, queueStatusFilter]);
 
   const queueCashIncome = useMemo(() => {
-    return filteredOrders
-      .reduce((sum, o) => {
-        if (o.paymentMode === 'Cash') {
-          return sum + (o.paidAmount - (o.refundAmount || 0));
-        }
-        if (o.paymentMode === 'Split Payment' && o.splitPaymentDetails) {
-          return sum + (Number(o.splitPaymentDetails.cashAmount) || 0);
-        }
-        return sum;
-      }, 0);
+    return filteredOrders.reduce((sum, o) => sum + getOrderPaymentSplit(o).netCash, 0);
   }, [filteredOrders]);
 
   const queueOnlineIncome = useMemo(() => {
-    return filteredOrders
-      .reduce((sum, o) => {
-        if (o.paymentMode === 'Split Payment' && o.splitPaymentDetails) {
-          return sum + (Number(o.splitPaymentDetails.onlineAmount) || 0);
-        }
-        if (o.paymentMode !== 'Cash' && o.paymentMode !== 'Split Payment') {
-          return sum + (o.paidAmount - (o.refundAmount || 0));
-        }
-        return sum;
-      }, 0);
+    return filteredOrders.reduce((sum, o) => sum + getOrderPaymentSplit(o).netOnline, 0);
   }, [filteredOrders]);
 
   const queueTotalRefunds = useMemo(() => {
@@ -1912,10 +2055,25 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                       <button
                         type="button"
                         onClick={() => {
-                          if (isSuperAdmin || isManager) {
-                            if (confirm(`Permanently remove Patient ${newName} (UHID: ${selectedPatientId}) and all associated records from database and Google Sheets?`)) {
-                              approveDeletePatient(selectedPatientId);
-                              showToast(`Permanently deleted Patient ${newName}`);
+                          const canApproveDel = isSuperAdmin || hasPermission('canApproveDeletions');
+                          setConfirmReasonInput('');
+                          setConfirmDialog({
+                            title: canApproveDel ? `Delete Patient (${newName})` : `Request Patient Deletion`,
+                            message: canApproveDel
+                              ? `Permanently remove Patient ${newName} (UHID: ${selectedPatientId}) and all associated records?`
+                              : `Quarantine Patient UHID ${selectedPatientId} (${newName}) and send to Manager/Admin Deletion Gate for approval.`,
+                            confirmLabel: canApproveDel ? 'Delete Permanently' : 'Submit to Deletion Gate',
+                            variant: 'danger',
+                            withReasonInput: !canApproveDel,
+                            reasonPlaceholder: 'Optional reason for removal...',
+                            onConfirm: (reason) => {
+                              if (canApproveDel) {
+                                approveDeletePatient(selectedPatientId);
+                                showToast(`Permanently deleted Patient ${newName}`);
+                              } else {
+                                requestDeletePatient(selectedPatientId, reason || 'Requested by reception staff');
+                                showToast(`Patient UHID ${selectedPatientId} deletion requested. Sent to Deletion Gate.`);
+                              }
                               setSelectedPatientId('');
                               setNewTitle('Mr.');
                               setNewFirstName('');
@@ -1927,30 +2085,12 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                               setNewAddress('');
                               setNewAbhaId('');
                             }
-                          } else {
-                            const reason = prompt(
-                              `Request deletion for Patient UHID ${selectedPatientId} (${newName})?\n\nNote: This entry will be quarantined and sent to the Manager/Admin Deletion Gate for approval.\n\nReason for deletion (optional):`
-                            );
-                            if (reason !== null) {
-                              requestDeletePatient(selectedPatientId, reason || 'Requested by reception staff');
-                              showToast(`Patient UHID ${selectedPatientId} deletion requested. Sent to Deletion Gate.`);
-                              setSelectedPatientId('');
-                              setNewTitle('Mr.');
-                              setNewFirstName('');
-                              setNewLastName('');
-                              setNewName('');
-                              setNewAge('');
-                              setNewPhone('');
-                              setNewEmail('');
-                              setNewAddress('');
-                              setNewAbhaId('');
-                            }
-                          }
+                          });
                         }}
                         className="px-2.5 py-1 bg-rose-50 border border-rose-200 text-rose-700 font-bold rounded-xl text-[10px] hover:bg-rose-100 transition-all cursor-pointer shadow-xs flex items-center gap-1"
                       >
                         <Trash2 className="w-3 h-3 text-rose-600" />
-                        {isSuperAdmin || isManager ? 'Delete Patient' : 'Request Delete'}
+                        {(isSuperAdmin || hasPermission('canApproveDeletions')) ? 'Delete Patient' : 'Request Delete'}
                       </button>
                       <button
                         type="button"
@@ -3044,12 +3184,16 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                           type="button"
                           onClick={() => {
                             setPaymentMode(mode);
-                            if (mode === 'Split Payment') {
+                            if (mode === 'Due Credit') {
+                              setPaidAmount(0);
+                            } else if (mode === 'Split Payment') {
                               if (splitCashAmount === '' && splitOnlineAmount === '') {
                                 const half = Math.floor(netTotal / 2);
                                 setSplitCashAmount(half);
                                 setSplitOnlineAmount(netTotal - half);
                               }
+                            } else if (paidAmount === 0) {
+                              setPaidAmount('');
                             }
                           }}
                           className={`px-3 py-2 rounded-xl text-xs font-bold border text-left transition-all cursor-pointer ${
@@ -3151,6 +3295,11 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                         <span className="font-black text-sky-950">₹{numericPaid.toFixed(2)} / ₹{netTotal.toFixed(2)}</span>
                       </div>
                     </div>
+                  ) : paymentMode === 'Due Credit' ? (
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-1">
+                      <span className="font-black block">Full Credit / Pay-Later Selected</span>
+                      <span className="text-[11px] block">Paid amount locked at ₹0; entire net total ₹{netTotal.toLocaleString()} will be tracked in Pending Dues.</span>
+                    </div>
                   ) : (
                     <div>
                       <div className="flex justify-between items-center mb-1">
@@ -3170,7 +3319,14 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                         min={0}
                         max={netTotal > 0 ? netTotal : undefined}
                         value={paidAmount}
-                        onChange={e => setPaidAmount(e.target.value === '' ? '' : Number(e.target.value))}
+                        onChange={e => {
+                          if (e.target.value === '') {
+                            setPaidAmount('');
+                            return;
+                          }
+                          const val = Math.max(0, Number(e.target.value) || 0);
+                          setPaidAmount(netTotal > 0 ? Math.min(netTotal, val) : val);
+                        }}
                         placeholder={`Full amount ₹${netTotal}`}
                         className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-900 font-bold focus:outline-none focus:ring-2 focus:ring-sky-500"
                       />
@@ -3238,16 +3394,91 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                   </div>
                 </div>
 
+                {/* PCPNDT Form-F Pre-Scan Clinical Capture (Auto-appears for Ultrasound / Obstetric Tests) */}
+                {requiresPcpndt && (
+                  <div className="p-4 bg-purple-50/70 border border-purple-200 rounded-2xl space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-black text-purple-950 uppercase text-[11px]">
+                        PCPNDT / Sonography Pre-Scan Info
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[9px] font-bold">
+                        Form-F Record
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-purple-900 uppercase mb-0.5">
+                          Clinical Indication
+                        </label>
+                        <input
+                          type="text"
+                          value={pcpndtIndication}
+                          onChange={e => setPcpndtIndication(e.target.value)}
+                          placeholder="e.g. Pain abdomen / Viability scan"
+                          className="w-full bg-white border border-purple-200 rounded-xl px-2.5 py-1.5 text-xs text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-purple-900 uppercase mb-0.5">
+                          Form-F Ref #
+                        </label>
+                        <input
+                          type="text"
+                          value={pcpndtFormFRef}
+                          onChange={e => setPcpndtFormFRef(e.target.value)}
+                          placeholder="e.g. F-2026-..."
+                          className="w-full bg-white border border-purple-200 rounded-xl px-2.5 py-1.5 text-xs text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-purple-900 uppercase mb-0.5">
+                          LMP Date (If Obstetric)
+                        </label>
+                        <input
+                          type="date"
+                          value={pcpndtLmpDate}
+                          onChange={e => setPcpndtLmpDate(e.target.value)}
+                          className="w-full bg-white border border-purple-200 rounded-xl px-2.5 py-1.5 text-xs text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-purple-900 uppercase mb-0.5">
+                          Gestational Age
+                        </label>
+                        <input
+                          type="text"
+                          value={pcpndtGestationalAge}
+                          onChange={e => setPcpndtGestationalAge(e.target.value)}
+                          placeholder="e.g. 12W 4D"
+                          className="w-full bg-white border border-purple-200 rounded-xl px-2.5 py-1.5 text-xs text-slate-900"
+                        />
+                      </div>
+                    </div>
+                    <label className="flex items-center gap-2 text-[11px] font-bold text-purple-950 cursor-pointer pt-1">
+                      <input
+                        type="checkbox"
+                        checked={pcpndtDeclarationSigned}
+                        onChange={e => setPcpndtDeclarationSigned(e.target.checked)}
+                        className="w-4 h-4 text-purple-600 rounded border-purple-300"
+                      />
+                      <span>Patient &amp; doctor PCPNDT declaration captured on Form-F</span>
+                    </label>
+                  </div>
+                )}
+
                 {/* Submit Button */}
                 <button
                   type="submit"
-                  className={`w-full flex items-center justify-center gap-2 py-3.5 text-white font-black rounded-2xl text-sm shadow-md transition-all active:scale-95 cursor-pointer ${
+                  disabled={isSubmittingOrder}
+                  className={`w-full flex items-center justify-center gap-2 py-3.5 text-white font-black rounded-2xl text-sm shadow-md transition-all active:scale-95 cursor-pointer disabled:opacity-60 ${
                     orderBeingEdited
                       ? 'bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-500 hover:to-amber-600 shadow-amber-600/20'
                       : 'bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-500 hover:to-cyan-500 shadow-sky-600/20'
                   }`}
                 >
-                  {orderBeingEdited ? (
+                  {isSubmittingOrder ? (
+                    <span>Saving Order...</span>
+                  ) : orderBeingEdited ? (
                     <>
                       <Save className="w-5 h-5" />
                       <span>Update Invoice (Bill #{orderBeingEdited.invoiceNumber})</span>
@@ -3341,6 +3572,37 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
               </>
             )}
           </div>
+
+          {/* Shift EOD Cash Drawer Handover Strip */}
+          {(() => {
+            const todayIso = getLocalYYYYMMDD();
+            const todayOrders = orders.filter(
+              o => !o.isDeleted && !o.deletionPendingApproval && normalizeToYYYYMMDD(o.createdAt) === todayIso
+            );
+            const todayCash = todayOrders.reduce((s, o) => s + getOrderPaymentSplit(o).netCash, 0);
+            const todayOnline = todayOrders.reduce((s, o) => s + getOrderPaymentSplit(o).netOnline, 0);
+            const todayDue = todayOrders.reduce((s, o) => s + (o.dueAmount || 0), 0);
+            const todayRefunds = todayOrders.reduce((s, o) => s + (o.refundAmount || 0), 0);
+            return (
+              <div className="px-4 py-2.5 bg-slate-900 text-white rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs shadow-xs">
+                <div className="flex items-center gap-2">
+                  <Banknote className="w-4 h-4 text-emerald-400" />
+                  <span className="font-bold">Today&apos;s Counter Drawer ({todayIso})</span>
+                  <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold">
+                    {todayOrders.length} Bills
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-4 text-[11px]">
+                  <span>Cash In Drawer: <strong className="text-emerald-300 font-black">₹{todayCash.toLocaleString()}</strong></span>
+                  <span>Online / UPI / Card: <strong className="text-sky-300 font-black">₹{todayOnline.toLocaleString()}</strong></span>
+                  <span>Pending Dues: <strong className="text-amber-300 font-black">₹{todayDue.toLocaleString()}</strong></span>
+                  {todayRefunds > 0 && (
+                    <span>Refunds: <strong className="text-rose-300 font-black">-₹{todayRefunds.toLocaleString()}</strong></span>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Filter Bar & Order Count Summary */}
           <div className="flex flex-col lg:flex-row items-center justify-between gap-3 p-4 bg-white border border-sky-100 rounded-3xl shadow-xs">
@@ -3445,9 +3707,10 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                     </tr>
                   ) : (
                     filteredOrders.map(ord => {
-                      const rep = getReportByOrderId(ord.id);
-                      const isReadyToDispatch = rep?.status === 'AUTHORIZED' || ord.status === 'VERIFIED' || ord.status === 'DISPATCHED';
-                      const hasSubmittedReport = Boolean(rep || isReadyToDispatch);
+                      const orderReports = getReportsByOrderId(ord.id);
+                      const rep = orderReports[0] || getReportByOrderId(ord.id);
+                      const isReadyToDispatch = orderReports.some(r => r.status === 'AUTHORIZED') || rep?.status === 'AUTHORIZED' || ord.status === 'VERIFIED' || ord.status === 'DISPATCHED';
+                      const hasSubmittedReport = orderReports.length > 0 || Boolean(rep);
                       const isSamplePending = ord.status === 'ORDER_PLACED' || !ord.sampleCollected;
                       const mrpValue = ord.subtotal || ord.tests.reduce((s, t) => s + t.price, 0);
 
@@ -3490,7 +3753,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                               </button>
                             </div>
                             <span className="text-slate-500 text-[11px] block">
-                              {ord.patient.gender[0]}/{ord.patient.age}y • {ord.patient.phone}
+                              {ord.patient.gender[0]}/{formatPatientAgeDisplay(ord.patient.age, ord.patient.ageMonths, ord.patient.ageDays)} • {ord.patient.phone}
                             </span>
                             <span className="font-mono text-[10px] text-sky-600 block mt-0.5">
                               UHID: {ord.patientId}
@@ -3641,6 +3904,31 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
 
                           {/* 10. Instant Actions */}
                           <td className="p-3.5 text-right space-x-1.5 whitespace-nowrap">
+                            {/* Sample Collection & Tube Barcodes */}
+                            {isSamplePending && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  markSampleCollected(ord.id);
+                                  showToast(`Sample marked collected for #${ord.invoiceNumber}`);
+                                }}
+                                title="Mark Sample Collected / Patient Checked In"
+                                className="px-2.5 py-1.5 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-300 rounded-xl transition-colors inline-flex items-center gap-1 text-xs font-bold shadow-xs cursor-pointer"
+                              >
+                                <FlaskConical className="w-3.5 h-3.5 text-teal-600" />
+                                <span>Collect Sample</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setBarcodeSlipOrder(ord)}
+                              title="Print Specimen Tube Barcodes (50mm × 25mm)"
+                              className="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-xl transition-colors inline-flex items-center gap-1 text-xs font-bold shadow-xs cursor-pointer"
+                            >
+                              <BarcodeIcon className="w-3.5 h-3.5 text-slate-600" />
+                              <span>Labels</span>
+                            </button>
+
                             {/* Edit Invoice Button */}
                             <button
                               type="button"
@@ -3655,11 +3943,11 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                               <span>Edit</span>
                             </button>
 
-                            {/* View & Print Tax Invoice */}
+                            {/* View & Print Invoice */}
                             <button
                               type="button"
                               onClick={() => setInvoiceModalOrder(ord)}
-                              title="View & Print Diagnostic Tax Invoice"
+                              title="View & Print Diagnostic Bill"
                               className="px-2.5 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-xl transition-colors inline-flex items-center gap-1.5 text-xs font-bold shadow-xs cursor-pointer"
                             >
                               <Receipt className="w-3.5 h-3.5 text-sky-600" />
@@ -3690,46 +3978,93 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                               <span>{ord.isRefunded ? 'Refund More' : 'Refund'}</span>
                             </button>
 
-                            {/* View Full Report & Direct PDF Download whenever Lab Tech submitted a report */}
-                            {hasSubmittedReport && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => setReportPrintModalOrder(ord)}
-                                  title="View & Print Official Medical Report"
-                                  className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl transition-colors inline-flex items-center gap-1 text-xs font-bold shadow-xs cursor-pointer"
-                                >
-                                  <Eye className="w-3.5 h-3.5 text-indigo-600" />
-                                  <span>{rep?.status === 'DRAFT' && !isReadyToDispatch ? 'View Draft' : 'View Report'}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={pdfBusyOrderId === ord.id}
-                                  onClick={async () => {
-                                    setPdfBusyOrderId(ord.id);
-                                    try {
-                                      await downloadOrderReportPdf({
-                                        order: ord,
-                                        report: rep || getReportByOrderId(ord.id),
-                                        center: selectedCenter,
-                                        includeLetterhead: true,
-                                        onStatus: (msg) => showToast(msg),
-                                      });
-                                    } catch (err) {
-                                      console.error('Reception PDF download failed', err);
-                                      showToast('Could not generate PDF directly. Opening View Report...');
-                                      setReportPrintModalOrder(ord);
-                                    } finally {
-                                      setPdfBusyOrderId(null);
-                                    }
-                                  }}
-                                  title="Download Official Medical Report PDF (With Letterhead)"
-                                  className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-white border border-slate-800 rounded-xl transition-colors inline-flex items-center gap-1 text-xs font-bold shadow-xs cursor-pointer"
-                                >
-                                  <Download className="w-3.5 h-3.5" />
-                                  <span>{pdfBusyOrderId === ord.id ? 'PDF...' : 'Download PDF'}</span>
-                                </button>
-                              </>
+                            {/* View Full Report & Direct PDF Download whenever Lab Tech/Doctor saved or submitted a report */}
+                            {hasSubmittedReport && rep ? (
+                              orderReports.length > 1 ? (
+                                orderReports.map((subRep, rIdx) => (
+                                  <React.Fragment key={subRep.id}>
+                                    <button
+                                      type="button"
+                                      onClick={() => setReportPrintModalItem({ order: ord, report: subRep })}
+                                      title={`View & Print ${subRep.testName || `Report ${rIdx + 1}`}`}
+                                      className="px-2 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl transition-colors inline-flex items-center gap-1 text-[11px] font-bold shadow-xs cursor-pointer"
+                                    >
+                                      <Eye className="w-3 h-3 text-indigo-600" />
+                                      <span>{subRep.testName?.split(' ')[0] || `R${rIdx + 1}`}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={pdfBusyOrderId === `${ord.id}_${subRep.id}`}
+                                      onClick={async () => {
+                                        setPdfBusyOrderId(`${ord.id}_${subRep.id}`);
+                                        try {
+                                          await downloadOrderReportPdf({
+                                            order: ord,
+                                            report: subRep,
+                                            center: selectedCenter,
+                                            includeLetterhead: true,
+                                            onStatus: (msg) => showToast(msg),
+                                          });
+                                        } catch (err) {
+                                          console.error('Reception PDF download failed', err);
+                                          showToast('Could not generate PDF directly. Opening View Report...');
+                                          setReportPrintModalItem({ order: ord, report: subRep });
+                                        } finally {
+                                          setPdfBusyOrderId(null);
+                                        }
+                                      }}
+                                      title="Download Official Medical Report PDF (With Letterhead)"
+                                      className="px-2 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-white border border-slate-800 rounded-xl transition-colors inline-flex items-center gap-1 text-[11px] font-bold shadow-xs cursor-pointer"
+                                    >
+                                      <Download className="w-3 h-3" />
+                                      <span>PDF</span>
+                                    </button>
+                                  </React.Fragment>
+                                ))
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => setReportPrintModalItem({ order: ord, report: rep })}
+                                    title="View & Print Official Medical Report"
+                                    className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl transition-colors inline-flex items-center gap-1 text-xs font-bold shadow-xs cursor-pointer"
+                                  >
+                                    <Eye className="w-3.5 h-3.5 text-indigo-600" />
+                                    <span>{rep.status === 'DRAFT' && !isReadyToDispatch ? 'View Draft' : 'View Report'}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={pdfBusyOrderId === ord.id}
+                                    onClick={async () => {
+                                      setPdfBusyOrderId(ord.id);
+                                      try {
+                                        await downloadOrderReportPdf({
+                                          order: ord,
+                                          report: rep,
+                                          center: selectedCenter,
+                                          includeLetterhead: true,
+                                          onStatus: (msg) => showToast(msg),
+                                        });
+                                      } catch (err) {
+                                        console.error('Reception PDF download failed', err);
+                                        showToast('Could not generate PDF directly. Opening View Report...');
+                                        setReportPrintModalItem({ order: ord, report: rep });
+                                      } finally {
+                                        setPdfBusyOrderId(null);
+                                      }
+                                    }}
+                                    title="Download Official Medical Report PDF (With Letterhead)"
+                                    className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-white border border-slate-800 rounded-xl transition-colors inline-flex items-center gap-1 text-xs font-bold shadow-xs cursor-pointer"
+                                  >
+                                    <Download className="w-3.5 h-3.5" />
+                                    <span>{pdfBusyOrderId === ord.id ? 'PDF...' : 'Download PDF'}</span>
+                                  </button>
+                                </>
+                              )
+                            ) : (
+                              <span className="px-2 py-1 text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg inline-block">
+                                Not Drafted
+                              </span>
                             )}
 
                             {/* 1-Click WhatsApp Button for Report Dispatch (Includes Official Letterhead PDF) */}
@@ -3758,20 +4093,27 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                             <button
                               type="button"
                               onClick={() => {
-                                if (isSuperAdmin || isManager) {
-                                  if (confirm(`Permanently remove Order #${ord.invoiceNumber} (${ord.patient.name}) from database and Google Sheets?`)) {
-                                    approveDeleteOrder(ord.id);
-                                    showToast(`Permanently deleted Order #${ord.invoiceNumber}`);
+                                const canApproveDel = isSuperAdmin || hasPermission('canApproveDeletions');
+                                setConfirmReasonInput('');
+                                setConfirmDialog({
+                                  title: canApproveDel ? `Delete Order #${ord.invoiceNumber}` : `Request Order Deletion`,
+                                  message: canApproveDel
+                                    ? `Permanently remove Order #${ord.invoiceNumber} (${ord.patient.name}) from database and Google Sheets?`
+                                    : `Quarantine Order #${ord.invoiceNumber} (${ord.patient.name}) and send to Manager/Admin Deletion Gate for approval.`,
+                                  confirmLabel: canApproveDel ? 'Delete Permanently' : 'Remove to Gate',
+                                  variant: 'danger',
+                                  withReasonInput: !canApproveDel,
+                                  reasonPlaceholder: 'Optional reason for removal...',
+                                  onConfirm: (reason) => {
+                                    if (canApproveDel) {
+                                      approveDeleteOrder(ord.id);
+                                      showToast(`Permanently deleted Order #${ord.invoiceNumber}`);
+                                    } else {
+                                      requestDeleteOrder(ord.id, reason || 'Removed by staff at reception');
+                                      showToast(`Order #${ord.invoiceNumber} removed from your view. Awaiting Super Admin approval.`);
+                                    }
                                   }
-                                } else {
-                                  const reason = prompt(
-                                    `Remove Order #${ord.invoiceNumber} (${ord.patient.name}) from your reception queue?\n\nNote: It will be removed from your screen immediately, and permanently purged only after Manager/Admin approval.\n\nReason for removal (optional):`
-                                  );
-                                  if (reason !== null) {
-                                    requestDeleteOrder(ord.id, reason || 'Removed by staff at reception');
-                                    showToast(`Order #${ord.invoiceNumber} removed from your view. Awaiting Manager/Admin approval.`);
-                                  }
-                                }
+                                });
                               }}
                               title={isSuperAdmin || isManager ? "Permanently Delete Order" : "Delete / Remove Order (Requires Approval)"}
                               className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg transition-colors inline-flex cursor-pointer"
@@ -4158,19 +4500,25 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                             <button
                               type="button"
                               onClick={() => {
-                                if (isSuperAdmin || isManager) {
-                                  if (window.confirm(`Permanently delete appointment for ${apt.patientName} from database and Google Sheets?`)) {
+                                const canApproveDel = isSuperAdmin || hasPermission('canApproveDeletions');
+                                setConfirmDialog({
+                                  title: canApproveDel ? 'Delete Appointment' : 'Request Appointment Deletion',
+                                  message: canApproveDel
+                                    ? `Permanently delete appointment for ${apt.patientName} from database?`
+                                    : `Delete appointment for ${apt.patientName}? (Sent to Manager/Admin Delete Gate)`,
+                                  confirmLabel: canApproveDel ? 'Delete Permanently' : 'Submit to Gate',
+                                  variant: 'danger',
+                                  onConfirm: () => {
                                     deleteAppointment(apt.id);
-                                    showToast(`Permanently deleted appointment for ${apt.patientName}`);
+                                    showToast(
+                                      canApproveDel
+                                        ? `Permanently deleted appointment for ${apt.patientName}`
+                                        : 'Appointment removal submitted to Admin Delete Gate.'
+                                    );
                                   }
-                                } else {
-                                  if (window.confirm(`Delete appointment for ${apt.patientName}? (Will be sent to Manager/Admin Delete Gate)`)) {
-                                    deleteAppointment(apt.id);
-                                    showToast(`Appointment removal submitted to Admin Delete Gate.`);
-                                  }
-                                }
+                                });
                               }}
-                              title={isSuperAdmin || isManager ? "Permanently Delete Appointment" : "Delete Appointment"}
+                              title={isSuperAdmin || hasPermission('canApproveDeletions') ? "Permanently Delete Appointment" : "Delete Appointment"}
                               className="p-1.5 bg-slate-50 hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 rounded-xl transition-all inline-flex cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -4187,7 +4535,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
         </div>
       )}
 
-      {/* Tax Invoice & Diagnostic Bill Modal */}
+      {/* Invoice & Diagnostic Bill Modal */}
       {invoiceModalOrder && (
         <InvoiceReceiptModal
           order={invoiceModalOrder}
@@ -4196,13 +4544,22 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
         />
       )}
 
-      {/* Report Print View Modal */}
-      {reportPrintModalOrder && (
-        <ReportPrintView
-          report={resolveReportForOrder(reportPrintModalOrder, getReportByOrderId(reportPrintModalOrder.id))}
-          order={reportPrintModalOrder}
+      {/* Specimen Tube Barcode Slip Modal */}
+      {barcodeSlipOrder && (
+        <BarcodeSlipModal
+          order={barcodeSlipOrder}
           center={selectedCenter}
-          onClose={() => setReportPrintModalOrder(null)}
+          onClose={() => setBarcodeSlipOrder(null)}
+        />
+      )}
+
+      {/* Report Print View Modal */}
+      {reportPrintModalItem && (
+        <ReportPrintView
+          report={reportPrintModalItem.report}
+          order={reportPrintModalItem.order}
+          center={selectedCenter}
+          onClose={() => setReportPrintModalItem(null)}
         />
       )}
 
@@ -5250,6 +5607,98 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
           canEdit={false}
           onClose={() => setViewingPatientDetails(null)}
         />
+      )}
+
+      {/* Custom Confirmation & Optional Reason Modal */}
+      {confirmDialog && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-fade-in"
+          onClick={e => {
+            if (e.target === e.currentTarget) setConfirmDialog(null);
+          }}
+        >
+          <div className="relative w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className={`p-2.5 rounded-2xl shrink-0 ${
+                confirmDialog.variant === 'danger'
+                  ? 'bg-rose-100 text-rose-600'
+                  : 'bg-sky-100 text-sky-600'
+              }`}>
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="flex-1">
+                <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                  {confirmDialog.title}
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+                  {confirmDialog.message}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmDialog(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {confirmDialog.withReasonInput && (
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  Reason / Remarks
+                </label>
+                <input
+                  type="text"
+                  value={confirmReasonInput}
+                  onChange={e => setConfirmReasonInput(e.target.value)}
+                  placeholder={confirmDialog.reasonPlaceholder || 'Optional note...'}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900"
+                />
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setConfirmDialog(null)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              {confirmDialog.alternateLabel && confirmDialog.onAlternate && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const altFn = confirmDialog.onAlternate!;
+                    setConfirmDialog(null);
+                    altFn();
+                  }}
+                  className="px-4 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  {confirmDialog.alternateLabel}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const fn = confirmDialog.onConfirm;
+                  const reasonVal = confirmReasonInput.trim();
+                  setConfirmDialog(null);
+                  setConfirmReasonInput('');
+                  fn(reasonVal);
+                }}
+                className={`px-4 py-2 rounded-xl text-xs font-bold text-white shadow-sm cursor-pointer ${
+                  confirmDialog.variant === 'danger'
+                    ? 'bg-rose-600 hover:bg-rose-500'
+                    : 'bg-sky-600 hover:bg-sky-500'
+                }`}
+              >
+                {confirmDialog.confirmLabel || 'Confirm'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

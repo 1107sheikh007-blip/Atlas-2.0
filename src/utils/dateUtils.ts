@@ -1,19 +1,7 @@
-import { DiagnosticOrder, Patient, PaymentMode } from '../types';
-import allTestsCatalog from '../data/allTestsCatalog.json';
+import { DiagnosticOrder, OrderStatus, Patient, PaymentMode } from '../types';
+import { findCatalogTest, findCatalogTestPrice } from './catalogIndex';
 
-export const findCatalogTestPrice = (name: string): number => {
-  if (!name) return 1000;
-  const clean = name.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
-  if (!clean) return 1000;
-  const exact = (allTestsCatalog as any[]).find(c => c.name.toLowerCase().replace(/[^a-z0-9]/g, '') === clean);
-  if (exact && exact.price > 0) return exact.price;
-  const contains = (allTestsCatalog as any[]).find(c => {
-    const cClean = c.name.toLowerCase().replace(/[^a-z0-9]/g, '');
-    return cClean === clean || cClean.includes(clean) || clean.includes(cClean);
-  });
-  if (contains && contains.price > 0) return contains.price;
-  return 1000;
-};
+export { findCatalogTestPrice };
 
 /**
  * Returns local YYYY-MM-DD string according to the client/system local time
@@ -39,25 +27,42 @@ export const normalizeToYYYYMMDD = (dateInput: string | Date | undefined | null)
   const str = String(dateInput).trim();
   if (!str) return '';
 
-  // 1. Direct match YYYY-MM-DD or ISO timestamp (e.g., 2026-10-12 or 2026-10-12T...)
+  // 1. Direct match ISO timestamp with explicit timezone ('Z' or ±HH:MM): evaluate in local timezone cleanly
+  if (/^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(str)) {
+    const parsedIso = new Date(str);
+    if (!isNaN(parsedIso.getTime()) && parsedIso.getFullYear() >= 2000 && parsedIso.getFullYear() <= 2099) {
+      return getLocalYYYYMMDD(parsedIso);
+    }
+  }
+
+  // 2. Direct date-only or local YYYY-MM-DD match
   const ymdMatch = str.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
   if (ymdMatch) {
-    const y = ymdMatch[1];
-    const m = String(parseInt(ymdMatch[2], 10)).padStart(2, '0');
-    const d = String(parseInt(ymdMatch[3], 10)).padStart(2, '0');
-    return `${y}-${m}-${d}`;
+    const yNum = parseInt(ymdMatch[1], 10);
+    const mNum = parseInt(ymdMatch[2], 10);
+    const dNum = parseInt(ymdMatch[3], 10);
+    if (yNum >= 2000 && yNum <= 2099 && mNum >= 1 && mNum <= 12 && dNum >= 1 && dNum <= 31) {
+      return `${yNum}-${String(mNum).padStart(2, '0')}-${String(dNum).padStart(2, '0')}`;
+    }
   }
 
-  // 2. Match DD/MM/YYYY or DD-MM-YYYY (e.g. 12/10/2026 or 12-10-2026 with optional time)
+  // 3. Match DD/MM/YYYY or DD-MM-YYYY with bounds validation (safely recovers swapped US MM/DD/YYYY if second > 12)
   const dmyMatch = str.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/);
   if (dmyMatch) {
-    const d = String(parseInt(dmyMatch[1], 10)).padStart(2, '0');
-    const m = String(parseInt(dmyMatch[2], 10)).padStart(2, '0');
-    const y = dmyMatch[3];
-    return `${y}-${m}-${d}`;
+    let part1 = parseInt(dmyMatch[1], 10);
+    let part2 = parseInt(dmyMatch[2], 10);
+    const yNum = parseInt(dmyMatch[3], 10);
+    if (part2 > 12 && part1 >= 1 && part1 <= 12) {
+      const swap = part1;
+      part1 = part2;
+      part2 = swap;
+    }
+    if (yNum >= 2000 && yNum <= 2099 && part2 >= 1 && part2 <= 12 && part1 >= 1 && part1 <= 31) {
+      return `${yNum}-${String(part2).padStart(2, '0')}-${String(part1).padStart(2, '0')}`;
+    }
   }
 
-  // 3. Fallback: Parse using new Date(str)
+  // 4. Fallback: Parse using new Date(str)
   try {
     const parsed = new Date(str);
     if (!isNaN(parsed.getTime()) && parsed.getFullYear() >= 2000 && parsed.getFullYear() <= 2099) {
@@ -65,7 +70,7 @@ export const normalizeToYYYYMMDD = (dateInput: string | Date | undefined | null)
     }
   } catch {}
 
-  // 4. Check if string contains invoice key like ATLS261012.00001
+  // 5. Check if string contains invoice key like ATLS261012.00001
   const invMatch = str.match(/ATLS(\d{2})(\d{2})(\d{2})/i);
   if (invMatch) {
     return `20${invMatch[1]}-${invMatch[2]}-${invMatch[3]}`;
@@ -116,36 +121,23 @@ export const parseSafeDate = (val?: string | number | Date | null): Date => {
   if (ymd) {
     const [y, m, d] = ymd.split('-').map(Number);
 
-    // If ISO string with 'T', extract intended local time while strictly anchoring calendar date to [y, m, d]
+    // If ISO string with explicit timezone offset, trust JS Date instant without mixing UTC date + local hours
     if (str.includes('T')) {
-      // Legacy edited timestamps had ':00.000Z' appended directly to local HH:mm time (e.g. '2026-10-08T21:55:00.000Z')
       const isoTimeMatch = str.match(/T(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})?/i);
       if (isoTimeMatch) {
-        const rawH = parseInt(isoTimeMatch[1], 10);
-        const rawMin = parseInt(isoTimeMatch[2], 10);
-        const rawSec = isoTimeMatch[3] ? parseInt(isoTimeMatch[3], 10) : 0;
-        const rawMs = isoTimeMatch[4] ? parseInt(isoTimeMatch[4].slice(0, 3).padEnd(3, '0'), 10) : 0;
         const tzPart = isoTimeMatch[5] || '';
-
-        const isLegacyLocalWithZ = /T\d{2}:\d{2}:00\.000Z$/i.test(str);
-        if (!tzPart || isLegacyLocalWithZ) {
-          const anchored = new Date(y, m - 1, d, rawH, rawMin, rawSec, rawMs);
-          if (!isNaN(anchored.getTime())) return anchored;
-        } else {
+        if (tzPart) {
           const parsedInst = new Date(str);
-          if (!isNaN(parsedInst.getTime())) {
-            // Anchor the calendar date to the explicit YYYY-MM-DD prefix so evening UTC timestamps never roll into next day
-            const anchored = new Date(
-              y,
-              m - 1,
-              d,
-              parsedInst.getHours(),
-              parsedInst.getMinutes(),
-              parsedInst.getSeconds(),
-              parsedInst.getMilliseconds()
-            );
-            if (!isNaN(anchored.getTime())) return anchored;
+          if (!isNaN(parsedInst.getTime()) && parsedInst.getFullYear() >= 2000 && parsedInst.getFullYear() <= 2099) {
+            return parsedInst;
           }
+        } else {
+          const rawH = parseInt(isoTimeMatch[1], 10);
+          const rawMin = parseInt(isoTimeMatch[2], 10);
+          const rawSec = isoTimeMatch[3] ? parseInt(isoTimeMatch[3], 10) : 0;
+          const rawMs = isoTimeMatch[4] ? parseInt(isoTimeMatch[4].slice(0, 3).padEnd(3, '0'), 10) : 0;
+          const localNoTz = new Date(y, m - 1, d, rawH, rawMin, rawSec, rawMs);
+          if (!isNaN(localNoTz.getTime())) return localNoTz;
         }
       }
     }
@@ -160,12 +152,8 @@ export const parseSafeDate = (val?: string | number | Date | null): Date => {
       const isAm = /am/i.test(timeMatch[4] || '');
       if (isPm && hrs < 12) hrs += 12;
       if (isAm && hrs === 12) hrs = 0;
-    } else {
-      const now = new Date();
-      hrs = now.getHours();
-      mins = now.getMinutes();
-      secs = now.getSeconds();
     }
+    // Deterministic 12:00:00 fallback for date-only inputs prevents unstable sorting ticks every second
     const dateObj = new Date(y, m - 1, d, hrs, mins, secs);
     if (!isNaN(dateObj.getTime())) {
       return dateObj;
@@ -364,21 +352,6 @@ export const sanitizeOrderRecord = (ord: any, existingPatients: Patient[] = []):
   const rawDoc = String(ord.referringDoctorName || '').trim();
   const rawBeneficiary = String(ord.commissionBeneficiaryName || '').trim();
 
-  // Detect column shift from older Google Apps Script / Sheet formats
-  const isShifted =
-    (rawInvoice.includes('T') && rawInvoice.includes('Z')) ||
-    rawCreatedAt.startsWith('ATL-P-') ||
-    rawCreatedAt.startsWith('CK') ||
-    /^\d+Y\s*\/\s*(Male|Female)/i.test(rawPatientName) ||
-    /^(CK|ATL-P-)\d+/i.test(rawPatientName) ||
-    /^\d{8,14}$/.test(rawDoc) ||
-    (typeof ord.patient?.age === 'string' && isNaN(Number(ord.patient.age)) && String(ord.patient.age).length > 2) ||
-    (typeof ord.patient?.gender === 'string' && /^\d+$/.test(ord.patient.gender)) ||
-    (typeof ord.tests?.[0]?.name === 'string' && (
-      !isNaN(Number(ord.tests[0].name)) ||
-      ['female', 'male', '0', ''].includes(ord.tests[0].name.toLowerCase().trim())
-    ));
-
   // 1. Recover Valid Creation Timestamp using timezone-safe parseDateToISO
   // In Orders_ATL_MAIN, the invoice number format ATLSyymmdd.nnnnn directly carries the true order booking date.
   // Prioritize actual order date from invoice number if rawCreatedAt was filled by sync timestamp (which is today).
@@ -429,8 +402,9 @@ export const sanitizeOrderRecord = (ord: any, existingPatients: Patient[] = []):
   let realUHID = rawPatientId || matchedPatient?.id || (rawInvoice ? `PAT-${rawInvoice.replace(/^ATL-ORD-/, '')}` : `PAT-${Date.now()}`);
   let realName = '';
   let realPhone = '';
-  let realGender: 'Male' | 'Female' | 'Other' = 'Female';
+  let realGender: 'Male' | 'Female' | 'Other' = 'Male';
   let realAge = 30;
+  let explicitInfantAge = false;
 
   // Check if rawPatientName is actually a UHID/Invoice number (shifted row)
   if (/^(CK|ATL-P-)\d+/i.test(rawPatientName)) {
@@ -456,7 +430,7 @@ export const sanitizeOrderRecord = (ord: any, existingPatients: Patient[] = []):
       realName = pMatch.name;
       if (pMatch.phone) realPhone = pMatch.phone;
       if (pMatch.gender) realGender = pMatch.gender as any;
-      if (pMatch.age) realAge = pMatch.age;
+      if (pMatch.age !== undefined) realAge = pMatch.age;
     }
   }
 
@@ -465,22 +439,37 @@ export const sanitizeOrderRecord = (ord: any, existingPatients: Patient[] = []):
     realName = 'Walk-in Patient';
   }
 
-  // Extract age safely
+  // Preserve infant age (0 years when ageMonths or ageDays > 0)
+  const hasSubYearAge = Boolean(Number(ord.patient?.ageMonths) > 0 || Number(ord.patient?.ageDays) > 0);
   if (typeof ord.patient?.gender === 'string' && /^\d+$/.test(ord.patient.gender)) {
     // In shifted rows, age was in the Gender column
     realAge = parseInt(ord.patient.gender, 10) || 30;
+  } else if (typeof ord.patient?.age === 'number' && ord.patient.age === 0 && hasSubYearAge) {
+    realAge = 0;
+    explicitInfantAge = true;
   } else if (typeof ord.patient?.age === 'number' && ord.patient.age > 0 && ord.patient.age <= 120) {
     realAge = ord.patient.age;
   } else if (typeof ord.patient?.age === 'string' && /^\d+$/.test(ord.patient.age.trim())) {
-    realAge = parseInt(ord.patient.age.trim(), 10) || 30;
+    const parsedA = parseInt(ord.patient.age.trim(), 10);
+    if (parsedA === 0 && hasSubYearAge) {
+      realAge = 0;
+      explicitInfantAge = true;
+    } else if (parsedA > 0) {
+      realAge = parsedA;
+    }
+  } else if (!explicitInfantAge && matchedPatient?.age !== undefined) {
+    realAge = matchedPatient.age;
   }
 
-  // Extract gender safely
+  // Extract gender safely (infer from honorific title if gender cell is missing/invalid)
   if (ord.patient?.phone && ['Female', 'Male', 'Other'].includes(String(ord.patient.phone))) {
-    // In shifted rows, gender was in Phone column
     realGender = ord.patient.phone as any;
   } else if (ord.patient?.gender && ['Female', 'Male', 'Other'].includes(String(ord.patient.gender))) {
     realGender = ord.patient.gender as any;
+  } else if (/^(Mrs\.?|Ms\.?|Miss|Smt\.?)\s/i.test(realName)) {
+    realGender = 'Female';
+  } else if (/^(Mr\.?|Mast\.?|Shri)\s/i.test(realName)) {
+    realGender = 'Male';
   }
 
   // Extract phone number safely
@@ -498,7 +487,8 @@ export const sanitizeOrderRecord = (ord: any, existingPatients: Patient[] = []):
     if (!trimmed) return true;
     if (/^\d+(\.\d+)?$/.test(trimmed)) return true;
     if (/^(bhms|bams|mbbs|md|ms|dnb|bpt|mpt|bds|mds)(\s+(bhms|bams|mbbs|md|ms|dnb|bpt|mpt|bds|mds))*$/i.test(trimmed)) return true;
-    if (/^(atl-main|cnt-|atl-bar|atl-p|atl-ord|bar-|inv-|emp-|sample|order|no|none|null|undefined)/i.test(trimmed)) return true;
+    if (/^(atl-main|cnt-|atl-bar|atl-p|atl-ord|bar-|inv-|emp-|sample|order)/i.test(trimmed)) return true;
+    if (/^(no|none|null|undefined|na|n\/a|nil|-+)$/i.test(trimmed)) return true;
     if (['sample_collected', 'processing', 'result_entered', 'verified', 'completed', 'order_placed', 'cancelled'].includes(trimmed.toLowerCase())) return true;
     return false;
   };
@@ -594,14 +584,22 @@ export const sanitizeOrderRecord = (ord: any, existingPatients: Patient[] = []):
       if (!isNaN(Number(tName))) return false;
       if (/^(atl-bar|atl-main|atl-p|atl-ord|bar-|cnt-|inv-|emp-|sample|order)/i.test(tNameLower)) return false;
       return true;
-    }).map((t: any, i: number) => ({
-      id: t.id || `t-diag-${i}`,
-      name: String(t.name).trim(),
-      code: t.code || `DIAG-${i + 1}`,
-      category: t.category || 'Radiology',
-      tatHours: Number(t.tatHours) || 4,
-      price: (typeof t.price === 'number' && t.price > 0 && t.price <= 50000) ? t.price : 1000
-    }));
+    }).map((t: any, i: number) => {
+      const catalogMatch = findCatalogTest(t.id) || findCatalogTest(t.name);
+      return {
+        id: t.id && !/^t-0\d+$/.test(String(t.id)) ? t.id : (catalogMatch?.id || t.id || `t-diag-${i}`),
+        name: String(t.name).trim(),
+        code: t.code || catalogMatch?.code || `DIAG-${i + 1}`,
+        category: t.category || catalogMatch?.category || 'Radiology',
+        department: t.department || catalogMatch?.department || 'General',
+        subDepartment: t.subDepartment || catalogMatch?.subDepartment,
+        sampleType: t.sampleType || catalogMatch?.sampleType || 'Digital Imaging',
+        fastingRequired: t.fastingRequired ?? catalogMatch?.fastingRequired ?? false,
+        defaultTemplate: t.defaultTemplate || catalogMatch?.defaultTemplate,
+        tatHours: Number(t.tatHours) || Number(catalogMatch?.tatHours) || 4,
+        price: (typeof t.price === 'number' && t.price > 0 && t.price <= 200000) ? t.price : (catalogMatch?.price || 1000)
+      };
+    });
   }
 
   // If no valid tests exist or was corrupted by column shift, recover actual test from subtotal or remark
@@ -673,18 +671,21 @@ export const sanitizeOrderRecord = (ord: any, existingPatients: Patient[] = []):
   const rawPaid = ord.paidAmount;
   const rawDue = ord.dueAmount;
   const isMarkedPaid = String(ord.paymentStatus || '').toUpperCase() === 'PAID';
+  const isDueCreditMode = /due\s*credit/i.test(String(ord.paymentMode || ''));
 
   if (rawPaid !== undefined && rawPaid !== null && String(rawPaid).trim() !== '') {
-    numPaid = parseFinancialAmount(rawPaid, numTotal);
+    numPaid = Math.max(0, parseFinancialAmount(rawPaid, numTotal));
     numDue = Math.max(0, numTotal - numPaid);
   } else if (rawDue !== undefined && rawDue !== null && String(rawDue).trim() !== '') {
-    numDue = parseFinancialAmount(rawDue, 0);
+    numDue = Math.max(0, parseFinancialAmount(rawDue, 0));
     numPaid = Math.max(0, numTotal - numDue);
+  } else if (isDueCreditMode || String(ord.paymentStatus || '').toUpperCase() === 'DUE') {
+    numPaid = 0;
+    numDue = numTotal;
   } else if (isMarkedPaid) {
     numPaid = numTotal;
     numDue = 0;
   } else {
-    // Default to paid in full (no due)
     numPaid = numTotal;
     numDue = 0;
   }
@@ -710,45 +711,50 @@ export const sanitizeOrderRecord = (ord: any, existingPatients: Patient[] = []):
     }
   }
 
-  const cleanStatus = [
-    'ORDER_PLACED',
-    'SAMPLE_COLLECTED',
-    'IN_PROCESSING',
-    'PROCESSING',
-    'RESULT_ENTERED',
-    'DOCTOR_REVIEW',
-    'VERIFIED',
-    'COMPLETED',
-    'DISPATCHED',
-    'CANCELLED'
-  ].includes(ord.status)
-    ? ord.status
-    : 'SAMPLE_COLLECTED';
+  const rawStatus = String(ord.status || '').trim().toUpperCase();
+  const statusAliasMap: Record<string, OrderStatus> = {
+    ORDER_PLACED: 'ORDER_PLACED',
+    SAMPLE_COLLECTED: 'SAMPLE_COLLECTED',
+    SAMPLE_REJECTED: 'SAMPLE_REJECTED',
+    RECOLLECTION_REQUIRED: 'RECOLLECTION_REQUIRED',
+    IN_PROCESSING: 'IN_PROCESSING',
+    PROCESSING: 'IN_PROCESSING',
+    RESULT_ENTERED: 'DOCTOR_REVIEW',
+    DOCTOR_REVIEW: 'DOCTOR_REVIEW',
+    VERIFIED: 'VERIFIED',
+    COMPLETED: 'VERIFIED',
+    DISPATCHED: 'DISPATCHED'
+  };
+  const cleanStatus: OrderStatus = statusAliasMap[rawStatus] || 'ORDER_PLACED';
 
   const cleanStaff = (ord.createdByStaffName && !['reception desk', 'reception staff', 'desk', 'undefined', 'null'].includes(ord.createdByStaffName.toLowerCase().trim()))
     ? ord.createdByStaffName
-    : 'Tashmiya';
+    : 'Reception Desk';
 
   const cleanId = (ord.id && !/\d{4}-\d{2}-\d{2}T/i.test(String(ord.id)) && !String(ord.id).startsWith('MO') && String(ord.id) === `ATL-ORD-${cleanInvoice}`)
     ? String(ord.id)
     : `ATL-ORD-${cleanInvoice}`;
+
+  const preservedApptDate = normalizeToYYYYMMDD(ord.appointmentDate) || normalizeToYYYYMMDD(validDate) || ord.appointmentDate;
 
   return {
     ...ord,
     id: cleanId,
     invoiceNumber: cleanInvoice,
     createdAt: validDate,
-    appointmentDate: normalizeToYYYYMMDD(validDate || ord.appointmentDate) || ord.appointmentDate,
+    appointmentDate: preservedApptDate,
     patientId: realUHID,
     patient: {
+      ...(matchedPatient || {}),
+      ...(ord.patient || {}),
       id: realUHID,
       name: realName,
       age: realAge,
       gender: realGender,
       phone: realPhone,
-      address: ord.patient?.address || '',
-      registeredAt: validDate,
-      registeredCenterId: ord.centerId || 'cnt-01'
+      address: ord.patient?.address || matchedPatient?.address || '',
+      registeredAt: ord.patient?.registeredAt || matchedPatient?.registeredAt || validDate,
+      registeredCenterId: ord.patient?.registeredCenterId || ord.centerId || 'cnt-01'
     },
     tests: cleanTests,
     subtotal: numSubtotal,
@@ -816,41 +822,61 @@ export const sanitizeOrderRecord = (ord: any, existingPatients: Patient[] = []):
 export const getOrderPaymentSplit = (ord: {
   paymentMode?: string;
   paidAmount?: number;
+  refundAmount?: number;
+  refundMode?: string;
   splitPaymentDetails?: { cashAmount?: number; onlineAmount?: number; onlineMode?: string };
-}): { cash: number; online: number } => {
+}): { cash: number; online: number; netCash: number; netOnline: number; refund: number; netCollected: number } => {
   const mode = String(ord.paymentMode || 'Cash').trim();
-  const totalPaid = Number(ord.paidAmount) || 0;
+  const totalPaid = Math.max(0, Number(ord.paidAmount) || 0);
+  const refund = Math.min(totalPaid, Math.max(0, Number(ord.refundAmount) || 0));
 
-  // Case 1: String describes split with exact numbers e.g. "Split: Cash 1000 + UPI 2000" or "Split: Cash ₹1000 + UPI ₹2000"
+  let grossCash = 0;
+  let grossOnline = 0;
+
   if (mode.toLowerCase().includes('split')) {
     const cashMatch = mode.match(/cash[^0-9]*([0-9]+(?:\.[0-9]+)?)/i);
     const upiMatch = mode.match(/(?:upi|online|qr|card|bank)[^0-9]*([0-9]+(?:\.[0-9]+)?)/i);
     if (cashMatch || upiMatch) {
-      const c = cashMatch ? parseFloat(cashMatch[1]) : (totalPaid - (upiMatch ? parseFloat(upiMatch[1]) : 0));
-      const u = upiMatch ? parseFloat(upiMatch[1]) : (totalPaid - c);
-      return { cash: c, online: u };
+      grossCash = cashMatch ? parseFloat(cashMatch[1]) : Math.max(0, totalPaid - (upiMatch ? parseFloat(upiMatch[1]) : 0));
+      grossOnline = upiMatch ? parseFloat(upiMatch[1]) : Math.max(0, totalPaid - grossCash);
+    } else if (ord.splitPaymentDetails && (ord.splitPaymentDetails.cashAmount !== undefined || ord.splitPaymentDetails.onlineAmount !== undefined)) {
+      grossCash = Math.max(0, Number(ord.splitPaymentDetails.cashAmount) || 0);
+      grossOnline = Math.max(0, Number(ord.splitPaymentDetails.onlineAmount) || 0);
+    } else {
+      grossCash = Math.round(totalPaid / 2);
+      grossOnline = totalPaid - grossCash;
+    }
+  } else if (ord.splitPaymentDetails && (ord.splitPaymentDetails.cashAmount !== undefined || ord.splitPaymentDetails.onlineAmount !== undefined)) {
+    grossCash = Math.max(0, Number(ord.splitPaymentDetails.cashAmount) || 0);
+    grossOnline = Math.max(0, Number(ord.splitPaymentDetails.onlineAmount) || 0);
+  } else if (mode.toLowerCase() === 'cash') {
+    grossCash = totalPaid;
+    grossOnline = 0;
+  } else {
+    grossCash = 0;
+    grossOnline = totalPaid;
+  }
+
+  // Deduct refund against explicit refundMode (so cross-channel Cash refund of a UPI order updates Cash accurately!)
+  const refundChannel = String(ord.refundMode || (grossCash >= grossOnline ? 'Cash' : 'UPI / QR')).toLowerCase();
+  let netCash = grossCash;
+  let netOnline = grossOnline;
+  if (refund > 0) {
+    if (refundChannel === 'cash') {
+      netCash = grossCash - refund;
+    } else {
+      netOnline = grossOnline - refund;
     }
   }
 
-  // Case 2: Structured splitPaymentDetails already populated
-  if (ord.splitPaymentDetails && (ord.splitPaymentDetails.cashAmount !== undefined || ord.splitPaymentDetails.onlineAmount !== undefined)) {
-    const c = Number(ord.splitPaymentDetails.cashAmount) || 0;
-    const u = Number(ord.splitPaymentDetails.onlineAmount) || 0;
-    return { cash: c, online: u };
-  }
-
-  // Case 3: Generic Split Payment fallback 50/50 if no amounts specified
-  if (mode.toLowerCase().includes('split')) {
-    return { cash: Math.round(totalPaid / 2), online: totalPaid - Math.round(totalPaid / 2) };
-  }
-
-  // Case 4: Pure Cash
-  if (mode.toLowerCase() === 'cash') {
-    return { cash: totalPaid, online: 0 };
-  }
-
-  // Case 5: Pure Online (UPI, Card, QR, Bank Transfer)
-  return { cash: 0, online: totalPaid };
+  return {
+    cash: grossCash,
+    online: grossOnline,
+    netCash,
+    netOnline,
+    refund,
+    netCollected: Math.max(0, totalPaid - refund)
+  };
 };
 
 export const sanitizeOrdersCollection = (rawOrders: any[], existingPatients: Patient[] = []): DiagnosticOrder[] => {
@@ -873,10 +899,13 @@ export const sanitizeOrdersCollection = (rawOrders: any[], existingPatients: Pat
 
     const normN = (s?: string) => String(s || '').toLowerCase().replace(/^(mr\.?|mrs\.?|ms\.?|miss|smt\.?|shri|master|baby|dr\.?)\s+/i, '').replace(/[^a-z0-9]/g, '');
     const normP = (s?: string) => String(s || '').replace(/\D/g, '').slice(-10);
+    const exNameKey = normN(existing.patient?.name);
+    const itNameKey = normN(item.patient?.name);
+    const sameRealName = exNameKey && itNameKey && exNameKey !== 'walkinpatient' && exNameKey === itNameKey;
     const samePatient =
       (item.patientId && existing.patientId && item.patientId === existing.patientId) ||
       (normP(item.patient?.phone) && normP(existing.patient?.phone) && normP(item.patient?.phone) === normP(existing.patient?.phone)) ||
-      (normN(item.patient?.name) && normN(existing.patient?.name) && normN(item.patient?.name) === normN(existing.patient?.name));
+      sameRealName;
 
     if (!samePatient) {
       // Preserve colliding orders belonging to DIFFERENT patients across devices
@@ -952,18 +981,45 @@ export const sortOrdersChronologicallyDescending = <T extends Partial<Diagnostic
 };
 
 /**
- * Formats a patient's age in Years, Months, and Days
+ * Formats a patient's age in Years, Months, and Days.
+ * Supports passing a Patient-like object or positional `(age, ageMonths, ageDays)` values.
  */
 export const formatPatientAgeDisplay = (
-  patient?: Partial<Patient> | { age?: number | string; ageMonths?: number; ageDays?: number; ageDisplay?: string } | null
+  patientOrAge?:
+    | Partial<Patient>
+    | { age?: number | string; ageMonths?: number | string; ageDays?: number | string; ageDisplay?: string }
+    | number
+    | string
+    | null,
+  ageMonthsArg?: number | string,
+  ageDaysArg?: number | string
 ): string => {
-  if (!patient) return '';
-  if (patient.ageDisplay && typeof patient.ageDisplay === 'string' && patient.ageDisplay.trim()) {
-    return patient.ageDisplay.trim();
+  if (patientOrAge === undefined || patientOrAge === null) {
+    if (ageMonthsArg === undefined && ageDaysArg === undefined) return '';
   }
-  const y = typeof patient.age === 'number' ? patient.age : parseInt(String(patient.age || '0'), 10) || 0;
-  const m = typeof patient.ageMonths === 'number' ? patient.ageMonths : parseInt(String(patient.ageMonths || '0'), 10) || 0;
-  const d = typeof patient.ageDays === 'number' ? patient.ageDays : parseInt(String(patient.ageDays || '0'), 10) || 0;
+
+  let ageDisplayStr: string | undefined;
+  let rawY: number | string | undefined;
+  let rawM: number | string | undefined;
+  let rawD: number | string | undefined;
+
+  if (typeof patientOrAge === 'object' && patientOrAge !== null) {
+    ageDisplayStr = (patientOrAge as any).ageDisplay;
+    rawY = patientOrAge.age;
+    rawM = patientOrAge.ageMonths;
+    rawD = patientOrAge.ageDays;
+  } else {
+    rawY = patientOrAge ?? 0;
+    rawM = ageMonthsArg;
+    rawD = ageDaysArg;
+  }
+
+  if (ageDisplayStr && typeof ageDisplayStr === 'string' && ageDisplayStr.trim()) {
+    return ageDisplayStr.trim();
+  }
+  const y = typeof rawY === 'number' ? rawY : parseInt(String(rawY || '0'), 10) || 0;
+  const m = typeof rawM === 'number' ? rawM : parseInt(String(rawM || '0'), 10) || 0;
+  const d = typeof rawD === 'number' ? rawD : parseInt(String(rawD || '0'), 10) || 0;
 
   const parts: string[] = [];
   if (y > 0) parts.push(`${y}Y`);
@@ -971,10 +1027,7 @@ export const formatPatientAgeDisplay = (
   if (d > 0) parts.push(`${d}D`);
 
   if (parts.length > 0) return parts.join(' ');
-  if (y === 0 && (m > 0 || d > 0)) {
-    return [m > 0 ? `${m}M` : '', d > 0 ? `${d}D` : ''].filter(Boolean).join(' ');
-  }
-  return y > 0 ? `${y}Y` : '0Y';
+  return '0Y';
 };
 
 /**

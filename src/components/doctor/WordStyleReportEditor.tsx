@@ -215,6 +215,7 @@ interface WordStyleReportEditorProps {
   onDocumentLineHeightChange?: (nextLineHeight: number) => void;
   patientPreview?: PatientHeaderPreviewInfo;
   documentTitle?: string;
+  readOnly?: boolean;
   onSaveDraft?: () => void;
   onOpenPrintPreview?: () => void;
 }
@@ -304,6 +305,7 @@ export const WordStyleReportEditor: React.FC<WordStyleReportEditorProps> = ({
   onDocumentLineHeightChange,
   patientPreview,
   documentTitle,
+  readOnly = false,
   onSaveDraft,
   onOpenPrintPreview,
 }) => {
@@ -362,19 +364,32 @@ export const WordStyleReportEditor: React.FC<WordStyleReportEditorProps> = ({
   const cycleSelectionCase = useCallback((ed: NonNullable<ReturnType<typeof useEditor>>) => {
     const { from, to, empty } = ed.state.selection;
     if (empty) return false;
-    const selectedText = ed.state.doc.textBetween(from, to, ' ');
-    if (!selectedText) return false;
     const mode = caseModeRef.current % 3;
-    let transformed = selectedText;
-    if (mode === 0) {
-      transformed = selectedText.toUpperCase();
-    } else if (mode === 1) {
-      transformed = selectedText.toLowerCase();
-    } else {
-      transformed = selectedText.replace(/\w\S*/g, (w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
+    const replacements: Array<{ start: number; end: number; text: string }> = [];
+
+    ed.state.doc.nodesBetween(from, to, (node, pos) => {
+      if (!node.isText || !node.text) return;
+      const start = Math.max(from, pos);
+      const end = Math.min(to, pos + node.nodeSize);
+      const slice = node.text.slice(start - pos, end - pos);
+      if (!slice) return;
+      const transformed =
+        mode === 0
+          ? slice.toUpperCase()
+          : mode === 1
+          ? slice.toLowerCase()
+          : slice.replace(/\w\S*/g, (w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
+      replacements.push({ start, end, text: transformed });
+    });
+
+    if (replacements.length === 0) return false;
+    const tr = ed.state.tr;
+    for (let i = replacements.length - 1; i >= 0; i--) {
+      const r = replacements[i];
+      tr.insertText(r.text, r.start, r.end);
     }
     setCaseModeIdx((prev) => (prev + 1) % 3);
-    ed.chain().focus().insertContentAt({ from, to }, transformed).setTextSelection({ from, to: from + transformed.length }).run();
+    ed.view.dispatch(tr);
     return true;
   }, []);
 
@@ -535,13 +550,13 @@ export const WordStyleReportEditor: React.FC<WordStyleReportEditorProps> = ({
           stepFontSizeFromShortcut(ed, -1);
           return true;
         }
-        // Ctrl+Shift+7 / Ctrl+Shift+8 -> Numbered / Bulleted List
-        if (event.shiftKey && event.key === '&') {
+        // Ctrl+Shift+7 / Ctrl+Shift+8 -> Numbered / Bulleted List (cross-layout via event.code)
+        if (event.shiftKey && (event.code === 'Digit7' || event.key === '&')) {
           event.preventDefault();
           ed.chain().focus().toggleOrderedList().run();
           return true;
         }
-        if (event.shiftKey && event.key === '*') {
+        if (event.shiftKey && (event.code === 'Digit8' || event.key === '*')) {
           event.preventDefault();
           ed.chain().focus().toggleBulletList().run();
           return true;
@@ -616,6 +631,12 @@ export const WordStyleReportEditor: React.FC<WordStyleReportEditorProps> = ({
   useEffect(() => {
     editorRef.current = editor;
   }, [editor]);
+
+  useEffect(() => {
+    if (editor) {
+      editor.setEditable(!readOnly);
+    }
+  }, [editor, readOnly]);
 
   // Measure real rendered A4 content height continuously
   useLayoutEffect(() => {
@@ -694,18 +715,8 @@ export const WordStyleReportEditor: React.FC<WordStyleReportEditorProps> = ({
   const manualBreakCount = (html.match(/data-page-break="true"/gi) || []).length;
   const contentOnlyPages = Math.max(1, Math.ceil((measuredContentPx - 4) / printablePageHeightPx));
   const estimatedPages = Math.max(contentOnlyPages, 1 + manualBreakCount);
-  const pageFillPct =
-    estimatedPages === 1
-      ? Math.min(100, Math.round((measuredContentPx / printablePageHeightPx) * 100))
-      : Math.min(
-          100,
-          Math.round(
-            (((measuredContentPx - (estimatedPages - 1) * printablePageHeightPx) / printablePageHeightPx) *
-              100 +
-              100) %
-              101 || 100
-          )
-        );
+  const lastPageUsedPx = Math.max(0, measuredContentPx - (estimatedPages - 1) * printablePageHeightPx);
+  const pageFillPct = Math.min(100, Math.round((lastPageUsedPx / printablePageHeightPx) * 100));
 
   const handleAutoFitOnePage = () => {
     if (estimatedPages <= 1) return;
@@ -718,7 +729,7 @@ export const WordStyleReportEditor: React.FC<WordStyleReportEditorProps> = ({
     setTimeout(() => setAutoFitToast(null), 3000);
   };
 
-  // Find & Replace helpers (operates safely across text nodes without breaking HTML tags)
+  // Find & Replace helpers (operates safely inside ProseMirror text nodes preserving marks and tables)
   const countFindMatches = (): number => {
     if (!editor || !findText) return 0;
     const plain = editor.getText();
@@ -728,26 +739,34 @@ export const WordStyleReportEditor: React.FC<WordStyleReportEditorProps> = ({
   };
 
   const handleReplaceAll = () => {
-    if (!editor || !findText) return;
+    if (!editor || !findText || readOnly) return;
     const escaped = findText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const regex = new RegExp(escaped, matchCase ? 'g' : 'gi');
-    // Replace only inside text portions outside HTML tags
-    const rawHtml = editor.getHTML();
-    const parts = rawHtml.split(/(<[^>]+>)/g);
-    let replaced = 0;
-    const updated = parts
-      .map((part) => {
-        if (part.startsWith('<')) return part;
-        return part.replace(regex, () => {
-          replaced += 1;
-          return replaceText;
+    const replacements: Array<{ start: number; end: number; text: string }> = [];
+
+    editor.state.doc.descendants((node, pos) => {
+      if (!node.isText || !node.text) return;
+      let match: RegExpExecArray | null;
+      regex.lastIndex = 0;
+      while ((match = regex.exec(node.text)) !== null) {
+        if (match[0].length === 0) break;
+        replacements.push({
+          start: pos + match.index,
+          end: pos + match.index + match[0].length,
+          text: replaceText
         });
-      })
-      .join('');
-    if (replaced > 0) {
-      editor.commands.setContent(updated, { emitUpdate: true });
+      }
+    });
+
+    if (replacements.length > 0) {
+      const tr = editor.state.tr;
+      for (let i = replacements.length - 1; i >= 0; i--) {
+        const r = replacements[i];
+        tr.insertText(r.text, r.start, r.end);
+      }
+      editor.view.dispatch(tr);
       onChange(editor.getHTML());
-      setAutoFitToast(`Replaced ${replaced} occurrence${replaced === 1 ? '' : 's'}`);
+      setAutoFitToast(`Replaced ${replacements.length} occurrence${replacements.length === 1 ? '' : 's'}`);
       setTimeout(() => setAutoFitToast(null), 2500);
     }
   };
@@ -1511,12 +1530,21 @@ export const WordStyleReportEditor: React.FC<WordStyleReportEditorProps> = ({
         </div>
       )}
 
+      {/* Read-only Authorization Lock Banner */}
+      {readOnly && (
+        <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs font-bold text-amber-900 flex items-center justify-between">
+          <span>Report Authorized &amp; Digitally Signed — Editing is locked. Use &ldquo;Issue Addendum / Amendment&rdquo; below to record corrections.</span>
+        </div>
+      )}
+
       {/* Google Docs / MS Word Ruler + True A4 Paper Scroll Workspace */}
       <div className="flex-1 overflow-auto p-3 sm:p-5 select-text flex flex-col items-center">
         <div
           className="origin-top transition-transform flex flex-col items-center"
           style={{
-            zoom: zoomScale,
+            transform: zoomScale === 1 ? undefined : `scale(${zoomScale})`,
+            transformOrigin: 'top center',
+            marginBottom: zoomScale < 1 ? `${Math.round((zoomScale - 1) * (estimatedPages * printablePageHeightPx))}px` : undefined,
           }}
         >
           {/* Classic Document Horizontal Ruler (794px A4 width) */}

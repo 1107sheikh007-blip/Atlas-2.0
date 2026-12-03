@@ -21,12 +21,12 @@ import {
   ChevronRight,
   ExternalLink
 } from 'lucide-react';
-import { Patient, DiagnosticOrder, CenterBranch } from '../../types';
-import { formatSafeDate } from '../../utils/dateUtils';
+import { Patient, DiagnosticOrder, DiagnosticReport, CenterBranch } from '../../types';
+import { formatSafeDate, formatPatientAgeDisplay, getOrderPaymentSplit } from '../../utils/dateUtils';
 import { ReportPrintView } from '../common/ReportPrintView';
 import { InvoiceReceiptModal } from '../common/InvoiceReceiptModal';
 import { useDiagnostic } from '../../context/DiagnosticContext';
-import { downloadOrderReportPdf, resolveReportForOrder } from '../../utils/reportPdfGenerator';
+import { downloadOrderReportPdf } from '../../utils/reportPdfGenerator';
 
 interface PatientDetailsModalProps {
   patient: Patient;
@@ -45,20 +45,21 @@ export const PatientDetailsModal: React.FC<PatientDetailsModalProps> = ({
   onClose,
   onEdit
 }) => {
-  const { getReportByOrderId, referrers } = useDiagnostic();
-  const [selectedReportOrder, setSelectedReportOrder] = useState<DiagnosticOrder | null>(null);
+  const { getReportByOrderId, getReportsByOrderId, referrers } = useDiagnostic();
+  const [selectedReportItem, setSelectedReportItem] = useState<{ order: DiagnosticOrder; report: DiagnosticReport } | null>(null);
   const [selectedInvoiceOrder, setSelectedInvoiceOrder] = useState<DiagnosticOrder | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   // Keyboard ESC listener for UI symmetry
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !selectedReportOrder && !selectedInvoiceOrder) {
+      if (e.key === 'Escape' && !selectedReportItem && !selectedInvoiceOrder) {
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose, selectedReportOrder, selectedInvoiceOrder]);
+  }, [onClose, selectedReportItem, selectedInvoiceOrder]);
 
   // Orders for this patient - match by patientId, patient.id, or normalized phone/name
   const patientOrders = orders.filter(o => {
@@ -111,27 +112,29 @@ export const PatientDetailsModal: React.FC<PatientDetailsModalProps> = ({
       }
     }
 
-    // Check reporting doctor if report exists
-    const rep = getReportByOrderId(ord.id);
-    if (rep?.doctorName) {
-      const repKey = rep.doctorName.toLowerCase();
-      if (!affiliatedDoctorsMap.has(repKey)) {
-        affiliatedDoctorsMap.set(repKey, {
-          name: rep.doctorName,
-          specialty: rep.doctorSpecialty || 'Consultant Radiologist / Pathologist',
-          hospital: center.name,
-          role: 'Reporting Consultant',
-          orderCount: 1,
-          totalAmount: 0,
-          lastVisit: ord.createdAt
-        });
+    // Check all reporting consultants if reports exist
+    const orderReports = getReportsByOrderId(ord.id);
+    orderReports.forEach(rep => {
+      if (rep?.doctorName) {
+        const repKey = rep.doctorName.toLowerCase();
+        if (!affiliatedDoctorsMap.has(repKey)) {
+          affiliatedDoctorsMap.set(repKey, {
+            name: rep.doctorName,
+            specialty: rep.doctorSpecialty || 'Consultant Radiologist / Pathologist',
+            hospital: center.name,
+            role: 'Reporting Consultant',
+            orderCount: 1,
+            totalAmount: 0,
+            lastVisit: ord.createdAt
+          });
+        }
       }
-    }
+    });
   });
 
   const affiliatedDoctors = Array.from(affiliatedDoctorsMap.values());
   const totalBilled = patientOrders.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
-  const totalPaid = patientOrders.reduce((sum, o) => sum + (o.paidAmount || 0), 0);
+  const totalPaid = patientOrders.reduce((sum, o) => sum + getOrderPaymentSplit(o).netCollected, 0);
   const totalDue = patientOrders.reduce((sum, o) => sum + (o.dueAmount || 0), 0);
 
   return (
@@ -157,7 +160,7 @@ export const PatientDetailsModal: React.FC<PatientDetailsModalProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-300 font-medium">
-                {patient.gender} • {patient.age} Years • Registered {formatSafeDate(patient.registeredAt)}
+                {patient.gender} • {formatPatientAgeDisplay(patient.age, patient.ageMonths, patient.ageDays)} • Registered {formatSafeDate(patient.registeredAt)}
               </p>
             </div>
           </div>
@@ -244,7 +247,7 @@ export const PatientDetailsModal: React.FC<PatientDetailsModalProps> = ({
               </div>
               <div>
                 <span className="text-slate-400 font-medium block">Age & Gender:</span>
-                <span className="font-bold text-slate-800 dark:text-slate-200">{patient.age} Y / {patient.gender}</span>
+                <span className="font-bold text-slate-800 dark:text-slate-200">{formatPatientAgeDisplay(patient.age, patient.ageMonths, patient.ageDays)} / {patient.gender}</span>
               </div>
               <div>
                 <span className="text-slate-400 font-medium block">Primary Mobile:</span>
@@ -358,6 +361,19 @@ export const PatientDetailsModal: React.FC<PatientDetailsModalProps> = ({
               </span>
             </div>
 
+            {actionNotice && (
+              <div className="mb-3 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs font-semibold text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
+                <span>{actionNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setActionNotice(null)}
+                  className="text-amber-700 dark:text-amber-300 hover:underline font-bold cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
             {patientOrders.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-400 bg-slate-50 dark:bg-slate-800/30 rounded-xl">
                 No diagnostic investigation orders placed yet for this patient.
@@ -365,8 +381,9 @@ export const PatientDetailsModal: React.FC<PatientDetailsModalProps> = ({
             ) : (
               <div className="space-y-3">
                 {patientOrders.map(ord => {
-                  const rep = getReportByOrderId(ord.id);
-                  const isReady = rep?.status === 'AUTHORIZED' || ord.status === 'VERIFIED' || ord.status === 'DISPATCHED';
+                  const orderReports = getReportsByOrderId(ord.id);
+                  const primaryRep = orderReports[0] || getReportByOrderId(ord.id);
+                  const isReady = orderReports.some(r => r.status === 'AUTHORIZED') || ord.status === 'VERIFIED' || ord.status === 'DISPATCHED';
 
                   return (
                     <div
@@ -393,13 +410,15 @@ export const PatientDetailsModal: React.FC<PatientDetailsModalProps> = ({
                         <div className="flex items-center gap-2">
                           <span
                             className={`px-2.5 py-1 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${
-                              isReady
-                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                              ord.status === 'SAMPLE_REJECTED' || ord.status === 'RECOLLECTION_REQUIRED'
+                                ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                                : isReady
+                                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
                             }`}
                           >
                             {isReady ? <CheckCircle2 className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
-                            {isReady ? 'Report Authorized' : ord.status.replace('_', ' ')}
+                            {isReady ? 'Report Authorized' : ord.status.replace(/_/g, ' ')}
                           </span>
                         </div>
                       </div>
@@ -429,12 +448,15 @@ export const PatientDetailsModal: React.FC<PatientDetailsModalProps> = ({
                       <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
                         <div className="text-slate-500">
                           Total: <strong className="text-slate-900 dark:text-white font-bold">₹{ord.totalAmount}</strong> • Paid: <strong className="text-emerald-700 font-bold">₹{ord.paidAmount}</strong> ({ord.paymentMode})
+                          {ord.isRefunded && (ord.refundAmount || 0) > 0 && (
+                            <span className="text-amber-700 font-bold ml-1.5">• Refunded: ₹{ord.refundAmount}</span>
+                          )}
                           {ord.dueAmount > 0 && (
                             <span className="text-rose-600 font-bold ml-1.5">• Due: ₹{ord.dueAmount}</span>
                           )}
                         </div>
 
-                        <div className="flex items-center gap-2 w-full sm:w-auto">
+                        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                           <button
                             type="button"
                             onClick={() => setSelectedInvoiceOrder(ord)}
@@ -444,35 +466,55 @@ export const PatientDetailsModal: React.FC<PatientDetailsModalProps> = ({
                             <span>Invoice Receipt</span>
                           </button>
 
-                          {isReady || rep ? (
+                          {orderReports.length > 0 ? (
+                            orderReports.map((rep, repIdx) => (
+                              <div key={rep.id} className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedReportItem({ order: ord, report: rep })}
+                                  className="flex items-center justify-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold rounded-xl text-xs transition-colors cursor-pointer"
+                                >
+                                  <Eye className="w-3.5 h-3.5 text-indigo-600" />
+                                  <span>
+                                    {orderReports.length > 1
+                                      ? `${rep.testName || `Report ${repIdx + 1}`} (${rep.status === 'DRAFT' ? 'Draft' : 'View'})`
+                                      : (rep.status === 'DRAFT' ? 'View Draft' : 'View Report')}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    downloadOrderReportPdf({
+                                      order: ord,
+                                      report: rep,
+                                      center,
+                                      includeLetterhead: true,
+                                    }).catch(err => {
+                                      setActionNotice(err?.message || 'Unable to generate PDF for this report.');
+                                      setSelectedReportItem({ order: ord, report: rep });
+                                    });
+                                  }}
+                                  className="flex items-center justify-center gap-1.5 px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white font-bold rounded-xl text-xs shadow-sm transition-all active:scale-95 cursor-pointer"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                  <span>{orderReports.length > 1 ? `PDF #${repIdx + 1}` : 'Download PDF'}</span>
+                                </button>
+                              </div>
+                            ))
+                          ) : primaryRep ? (
                             <div className="flex flex-wrap items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => setSelectedReportOrder(ord)}
+                                onClick={() => setSelectedReportItem({ order: ord, report: primaryRep })}
                                 className="flex items-center justify-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold rounded-xl text-xs transition-colors cursor-pointer"
                               >
                                 <Eye className="w-3.5 h-3.5 text-indigo-600" />
-                                <span>{rep?.status === 'DRAFT' && !isReady ? 'View Draft' : 'View Report'}</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  downloadOrderReportPdf({
-                                    order: ord,
-                                    report: rep,
-                                    center,
-                                    includeLetterhead: true,
-                                  }).catch(() => setSelectedReportOrder(ord));
-                                }}
-                                className="flex items-center justify-center gap-1.5 px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white font-bold rounded-xl text-xs shadow-sm transition-all active:scale-95 cursor-pointer"
-                              >
-                                <Download className="w-3.5 h-3.5" />
-                                <span>Download PDF</span>
+                                <span>{primaryRep.status === 'DRAFT' ? 'View Draft' : 'View Report'}</span>
                               </button>
                             </div>
                           ) : (
                             <span className="text-[11px] text-amber-600 font-semibold px-2">
-                              Report Pending
+                              Not Drafted Yet
                             </span>
                           )}
                         </div>
@@ -504,12 +546,12 @@ export const PatientDetailsModal: React.FC<PatientDetailsModalProps> = ({
       </div>
 
       {/* Sub-Modal: Official Report View */}
-      {selectedReportOrder && (
+      {selectedReportItem && (
         <ReportPrintView
-          report={resolveReportForOrder(selectedReportOrder, getReportByOrderId(selectedReportOrder.id))}
-          order={selectedReportOrder}
+          report={selectedReportItem.report}
+          order={selectedReportItem.order}
           center={center}
-          onClose={() => setSelectedReportOrder(null)}
+          onClose={() => setSelectedReportItem(null)}
         />
       )}
 

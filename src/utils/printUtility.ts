@@ -69,11 +69,14 @@ export const printElement = (
     stylesHtml += el.outerHTML;
   });
 
+  const originBase = typeof window !== 'undefined' && window.location?.origin ? `<base href="${window.location.origin}/" />` : '';
+
   doc.open();
   doc.write(`
     <!DOCTYPE html>
     <html lang="en">
       <head>
+        ${originBase}
         <title>${title}</title>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -102,15 +105,15 @@ export const printElement = (
             display: none !important;
           }
           .atlas-print-container,
-          .atlas-print-container *,
+          .atlas-print-container *:not([data-clinical-flag]):not([data-tube-cap]),
           #printable-invoice,
-          #printable-invoice *,
+          #printable-invoice *:not([data-clinical-flag]):not([data-tube-cap]),
           #printable-report,
-          #printable-report *,
+          #printable-report *:not([data-clinical-flag]):not([data-tube-cap]),
           #printable-barcode-slip,
-          #printable-barcode-slip *,
+          #printable-barcode-slip *:not([data-clinical-flag]):not([data-tube-cap]),
           #mis-report-printable-area,
-          #mis-report-printable-area * {
+          #mis-report-printable-area *:not([data-clinical-flag]):not([data-tube-cap]) {
             color: #000000 !important;
             -webkit-text-fill-color: #000000 !important;
           }
@@ -273,44 +276,62 @@ export const printElement = (
   `);
   doc.close();
 
-  const executePrint = () => {
+  let printed = false;
+  const executePrintOnce = () => {
+    if (printed) return;
+    printed = true;
+    const win = iframe.contentWindow;
+    const cleanup = () => {
+      try { iframe.remove(); } catch {}
+    };
     try {
-      iframe.contentWindow?.focus();
-      iframe.contentWindow?.print();
+      win?.addEventListener?.('afterprint', cleanup, { once: true });
+      win?.focus();
+      win?.print();
     } catch (err) {
       console.error('[Atlas Print Engine] Print execution failed:', err);
       window.print();
     } finally {
-      // Clean up after user closes print dialog
-      setTimeout(() => {
-        iframe.remove();
-      }, 4000);
+      // Generous fallback timeout so print preview stays alive if user takes > 4s
+      setTimeout(cleanup, 60000);
     }
   };
 
-  // Ensure all embedded images (e.g. clinic logo) are fully decoded before triggering print dialog
+  // Wait for both stylesheet <link> tags AND embedded images to decode before triggering print
+  const styleLinks = Array.from(doc.querySelectorAll('link[rel="stylesheet"]')) as HTMLLinkElement[];
   const images = Array.from(doc.images);
-  if (images.length === 0) {
-    setTimeout(executePrint, 150);
+  const pendingWaiters: Array<Promise<void>> = [
+    ...styleLinks.map(
+      link =>
+        new Promise<void>(resolve => {
+          if (link.sheet) {
+            resolve();
+            return;
+          }
+          link.addEventListener('load', () => resolve(), { once: true });
+          link.addEventListener('error', () => resolve(), { once: true });
+        })
+    ),
+    ...images.map(
+      img =>
+        new Promise<void>(resolve => {
+          if (img.complete) {
+            resolve();
+            return;
+          }
+          img.addEventListener('load', () => resolve(), { once: true });
+          img.addEventListener('error', () => resolve(), { once: true });
+        })
+    )
+  ];
+
+  if (pendingWaiters.length === 0) {
+    setTimeout(executePrintOnce, 120);
   } else {
-    let remaining = images.length;
-    const onImgComplete = () => {
-      remaining--;
-      if (remaining <= 0) {
-        setTimeout(executePrint, 150);
-      }
-    };
-
-    images.forEach(img => {
-      if (img.complete) {
-        onImgComplete();
-      } else {
-        img.onload = onImgComplete;
-        img.onerror = onImgComplete;
-      }
+    Promise.all(pendingWaiters).then(() => {
+      setTimeout(executePrintOnce, 120);
     });
-
-    // Safety fallback timeout in case image events don't fire
-    setTimeout(executePrint, 600);
+    // Single guarded fallback timeout if any external stylesheet/image stalls
+    setTimeout(executePrintOnce, 1500);
   }
 };

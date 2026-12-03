@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ShieldCheck,
   Lock,
@@ -16,6 +16,7 @@ import {
   AlertCircle,
   FileText,
   Briefcase,
+  Phone,
   X
 } from 'lucide-react';
 import { useDiagnostic } from '../../context/DiagnosticContext';
@@ -23,7 +24,7 @@ import { ThemeToggle } from '../common/ThemeToggle';
 import { ATLAS_LOGO_DATA_URI } from '../../assets/logo';
 
 export const LoginScreen: React.FC = () => {
-  const { login, patients, orders, reports, setActivePatientUHID, setCurrentRole } = useDiagnostic();
+  const { login, loginPatientPortal } = useDiagnostic();
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -34,9 +35,28 @@ export const LoginScreen: React.FC = () => {
   // Patient report lookup modal state
   const [isPatientLookupOpen, setIsPatientLookupOpen] = useState(false);
   const [patientLookupInput, setPatientLookupInput] = useState('');
+  const [patientPhoneInput, setPatientPhoneInput] = useState('');
   const [patientLookupError, setPatientLookupError] = useState('');
+  const [isLookupLoading, setIsLookupLoading] = useState(false);
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const closePatientLookupModal = () => {
+    setIsPatientLookupOpen(false);
+    setPatientLookupInput('');
+    setPatientPhoneInput('');
+    setPatientLookupError('');
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isPatientLookupOpen) {
+        closePatientLookupModal();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isPatientLookupOpen]);
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
@@ -46,39 +66,39 @@ export const LoginScreen: React.FC = () => {
     }
 
     setIsLoading(true);
-    setTimeout(() => {
-      const res = login(username, password);
-      setIsLoading(false);
+    try {
+      const res = await login(username, password);
       if (!res.success) {
         setErrorMsg(res.error || 'Invalid credentials. Please verify username and password.');
       }
-    }, 250);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
-  const handlePatientSearch = (e: React.FormEvent) => {
+  const handlePatientSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     setPatientLookupError('');
     const query = patientLookupInput.trim().toUpperCase();
+    const cleanPhone = patientPhoneInput.replace(/\D/g, '').slice(-10);
 
-    if (!query) {
-      setPatientLookupError('Please enter a valid UHID or Barcode number.');
+    if (query.length < 4) {
+      setPatientLookupError('Please enter your complete UHID, Barcode, or Bill Number.');
+      return;
+    }
+    if (cleanPhone.length !== 10) {
+      setPatientLookupError('Please enter the registered 10-digit mobile number for verification.');
       return;
     }
 
-    // Find order or patient
-    const matchedOrder = orders.find(
-      o => o.barcode.toUpperCase() === query || o.patientId.toUpperCase() === query || o.invoiceNumber.toUpperCase() === query
-    );
-    const matchedPatient = patients.find(p => p.id.toUpperCase() === query || p.phone.includes(query));
-
-    if (matchedOrder || matchedPatient) {
-      const uhid = matchedOrder ? matchedOrder.patientId : matchedPatient?.id;
-      setActivePatientUHID(uhid);
-      setCurrentRole('PATIENT');
-      // Login as guest patient session
-      login('patient_guest', 'patient');
-    } else {
-      setPatientLookupError(`No records found for "${query}". If you just registered, please check your receipt or contact the reception.`);
+    setIsLookupLoading(true);
+    try {
+      const res = await loginPatientPortal(query, cleanPhone);
+      if (!res.success) {
+        setPatientLookupError(res.error || 'No matching diagnostic record found for those details.');
+      }
+    } finally {
+      setIsLookupLoading(false);
     }
   };
 
@@ -86,7 +106,7 @@ export const LoginScreen: React.FC = () => {
     <div className="min-h-screen bg-[#f0f4f8] flex flex-col justify-between selection:bg-sky-500 selection:text-white font-sans">
       {/* Top Bar */}
       <header className="bg-white border-b border-slate-200 py-3.5 px-4 sm:px-8 shadow-xs">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
             <img
               src={ATLAS_LOGO_DATA_URI}
@@ -94,8 +114,8 @@ export const LoginScreen: React.FC = () => {
               className="h-11 w-auto max-w-[52px] object-contain rounded-xl shadow-sm bg-white p-0.5 border border-slate-100"
             />
             <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xl font-black text-slate-900 tracking-tight">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-base sm:text-xl font-black text-slate-900 tracking-tight">
                   ATLAS<span className="text-sky-600 font-semibold"> DIAGNOSTICS CENTER</span>
                 </span>
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-bold">
@@ -103,7 +123,7 @@ export const LoginScreen: React.FC = () => {
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 font-medium">
-                <span className="font-bold text-sky-700 uppercase tracking-wider">clearity in every image...!</span> • Pathology & Radiology Enterprise Management Suite
+                <span className="font-bold text-sky-700 uppercase tracking-wider">clarity in every image...!</span> • Pathology &amp; Radiology Enterprise Management Suite
               </p>
             </div>
           </div>
@@ -235,7 +255,8 @@ export const LoginScreen: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="p-1.5 absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
                     >
                       {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
@@ -280,24 +301,32 @@ export const LoginScreen: React.FC = () => {
 
       {/* Patient Report Lookup Modal */}
       {isPatientLookupOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={closePatientLookupModal}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="patient-lookup-title"
+            className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200"
+            onClick={e => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center">
                   <Search className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-extrabold text-slate-900 text-base">Patient Report Lookup</h3>
-                  <p className="text-[11px] text-slate-500">Download verified medical report</p>
+                  <h3 id="patient-lookup-title" className="font-extrabold text-slate-900 text-base">Patient Report Lookup</h3>
+                  <p className="text-[11px] text-slate-500">Verify bill &amp; mobile number to download PDF</p>
                 </div>
               </div>
               <button
-                onClick={() => {
-                  setIsPatientLookupOpen(false);
-                  setPatientLookupError('');
-                }}
-                className="text-slate-400 hover:text-slate-600 p-1.5 rounded-xl hover:bg-slate-100"
+                type="button"
+                aria-label="Close Patient Report Lookup"
+                onClick={closePatientLookupModal}
+                className="text-slate-400 hover:text-slate-600 p-1.5 rounded-xl hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -312,31 +341,54 @@ export const LoginScreen: React.FC = () => {
             <form onSubmit={handlePatientSearch} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Enter UHID / Barcode / Invoice No
+                  UHID / Barcode / Bill Number
                 </label>
                 <input
                   type="text"
                   value={patientLookupInput}
                   onChange={e => setPatientLookupInput(e.target.value)}
-                  placeholder="e.g. UHID-2026-101 or BC-987654"
+                  placeholder="e.g. ATLS261130.00001 or JD2611300001"
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-sky-500 uppercase"
                   autoFocus
                 />
               </div>
 
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Registered 10-Digit Mobile Number
+                </label>
+                <div className="relative">
+                  <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    value={patientPhoneInput}
+                    onChange={e => setPatientPhoneInput(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                    placeholder="e.g. 9876543210"
+                    className="w-full pl-9 pr-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-sky-500 font-mono"
+                  />
+                </div>
+              </div>
+
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => setIsPatientLookupOpen(false)}
-                  className="flex-1 py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors"
+                  onClick={closePatientLookupModal}
+                  className="flex-1 py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2.5 px-4 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-xl text-xs transition-colors shadow-sm"
+                  disabled={isLookupLoading}
+                  className="flex-1 py-2.5 px-4 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-xl text-xs transition-colors shadow-sm cursor-pointer disabled:opacity-60 flex items-center justify-center gap-1.5"
                 >
-                  Find Report
+                  {isLookupLoading ? (
+                    <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  ) : (
+                    <span>Find Report</span>
+                  )}
                 </button>
               </div>
             </form>

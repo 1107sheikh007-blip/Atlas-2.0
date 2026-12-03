@@ -3,6 +3,8 @@ import { Printer, Download, X, Share2, FileText, Check, Settings2, Info } from '
 import { DiagnosticReport, DiagnosticOrder, CenterBranch } from '../../types';
 import { ATLAS_LOGO_DATA_URI } from '../../assets/logo';
 import { printElement } from '../../utils/printUtility';
+import { sanitizeClinicalHtml } from '../../utils/htmlSanitizer';
+import { formatPatientAgeDisplay } from '../../utils/dateUtils';
 import {
   AtlasLetterheadTopHeader,
   AtlasLetterheadWatermark,
@@ -250,9 +252,19 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/75 backdrop-blur-sm p-2 sm:p-4 overflow-y-auto">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/75 backdrop-blur-sm p-2 sm:p-4 overflow-y-auto"
+      onClick={e => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       {/* Container */}
-      <div className="relative w-full max-w-5xl bg-slate-100 border border-slate-300 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[96vh]">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Clinical Report Print and PDF Preview"
+        className="relative w-full max-w-5xl bg-slate-100 border border-slate-300 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[96vh]"
+      >
         {/* Top Control Bar */}
         <div className="px-5 py-3 bg-white border-b border-slate-200 text-slate-900 no-print space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -698,7 +710,12 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
                   const formattedDate = `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}/${dt.getFullYear()}`;
                   const gNorm = (report.patientGender || '').trim().toUpperCase();
                   const genderChar = gNorm.startsWith('F') ? 'F' : gNorm.startsWith('M') ? 'M' : gNorm;
-                  const ageDisplay = report.patientAge !== undefined && report.patientAge !== null ? `${report.patientAge} Y/${genderChar}` : genderChar;
+                  const patientAgeStr = formatPatientAgeDisplay(
+                    order?.patient?.age ?? report.patientAge,
+                    order?.patient?.ageMonths,
+                    order?.patient?.ageDays
+                  );
+                  const ageDisplay = `${patientAgeStr}/${genderChar}`;
 
                   const patFontSize = Math.max(15.5, Math.min(18, reportFontSize + 1));
 
@@ -761,6 +778,17 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
                   </h3>
                 )}
 
+                {report.isAmended && (
+                  <div className="mb-2 px-2.5 py-1 border border-amber-500 bg-amber-50 text-amber-900 text-[11px] font-bold rounded">
+                    AMENDED REPORT — Contains post-authorization addendum
+                    {report.amendments && report.amendments.length > 0 && (
+                      <span className="font-normal ml-1.5">
+                        ({report.amendments[report.amendments.length - 1].reason})
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 {/* 4. Findings HTML Body */}
                 <div
                   className="report-content-body text-black max-w-none"
@@ -769,7 +797,7 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
                     lineHeight: reportLineHeight,
                     fontFamily: "'Times New Roman', Georgia, Times, serif",
                   }}
-                  dangerouslySetInnerHTML={{ __html: report.findingsHtml }}
+                  dangerouslySetInnerHTML={{ __html: sanitizeClinicalHtml(report.findingsHtml) }}
                 />
 
                 {/* 5 & 6. External Impression / Adv. ONLY if not already present inside findingsHtml */}

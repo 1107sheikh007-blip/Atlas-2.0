@@ -219,12 +219,16 @@ export const AtlasLetterheadBottomFooter: React.FC<{ phone?: string }> = ({ phon
 };
 
 export function buildLetterheadTopHtml(): string {
+  const resolvedLogoSrc =
+    typeof window !== 'undefined' && ATLAS_LOGO_DATA_URI
+      ? new URL(ATLAS_LOGO_DATA_URI, window.location.origin).href
+      : ATLAS_LOGO_DATA_URI;
   const dotsRowHtml = `<div style="display:flex;gap:3px;">${DOT_COLS.map(() => '<span style="width:3.5px;height:3.5px;border-radius:1px;background:#475569;display:inline-block;"></span>').join('')}</div>`;
   const dotsHtml = `<div style="display:flex;flex-direction:column;gap:3px;margin-top:2px;">${DOT_ROWS.map(() => dotsRowHtml).join('')}</div>`;
   return `
     <div style="width:100%;padding-bottom:6px;margin-bottom:6px;border-bottom:2.5px solid #164e63;font-family:'Times New Roman',Georgia,Times,serif;color:#2c3e55;">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
-        <img src="${ATLAS_LOGO_DATA_URI}" alt="Atlas Diagnostics Centre" style="width:72px;height:72px;object-fit:contain;flex-shrink:0;border-radius:9999px;" />
+        <img src="${resolvedLogoSrc}" alt="Atlas Diagnostics Centre" style="width:72px;height:72px;object-fit:contain;flex-shrink:0;border-radius:9999px;" />
         <div style="flex:1;display:flex;flex-direction:column;">
           <div style="display:flex;align-items:center;gap:12px;">
             <span style="font-size:50px;font-weight:900;letter-spacing:2px;line-height:0.95;color:#34495e;font-family:'Times New Roman',Georgia,Times,serif;">ATLAS</span>
@@ -246,15 +250,23 @@ export function buildLetterheadTopHtml(): string {
 }
 
 export function buildLetterheadWatermarkHtml(): string {
+  const resolvedLogoSrc =
+    typeof window !== 'undefined' && ATLAS_LOGO_DATA_URI
+      ? new URL(ATLAS_LOGO_DATA_URI, window.location.origin).href
+      : ATLAS_LOGO_DATA_URI;
   return `
     <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:0;">
-      <img src="${ATLAS_LOGO_DATA_URI}" alt="" style="width:290px;height:290px;object-fit:contain;opacity:0.11;" />
+      <img src="${resolvedLogoSrc}" alt="" style="width:290px;height:290px;object-fit:contain;opacity:0.11;" />
     </div>
   `;
 }
 
-export function buildLetterheadBottomHtml(phone?: string): string {
+export function buildLetterheadBottomHtml(phone?: string, address?: string): string {
   const displayPhone = phone && phone.trim() ? phone : '91112-46208, 91112-46308';
+  const displayAddr =
+    address && address.trim()
+      ? `106, गणेश मार्केट, सर्वे नं. 99/3/2 (गणेश मंदिर के पास), खजराना, इंदौर • ${address.trim()}`
+      : '106, गणेश मार्केट, सर्वे नं. 99/3/2 (गणेश मंदिर के पास), खजराना, इंदौर • 106, Ganesh Market, Khajrana, Indore';
   return `
     <div style="width:100%;border-top:2px solid #0e4a6b;background-color:#dde6ee;display:flex;align-items:stretch;font-family:Calibri,'Nirmala UI','Segoe UI',Arial,sans-serif;color:#1e293b;font-size:11px;line-height:1.3;">
       <div style="flex:1;padding:6px 10px;display:flex;flex-direction:column;justify-content:center;">
@@ -263,7 +275,7 @@ export function buildLetterheadBottomHtml(phone?: string): string {
           <span style="margin-left:14px;">&#9993; atlasdiagnosticscentre@gmail.com</span>
         </div>
         <div style="font-weight:600;font-size:10.5px;color:#1e293b;">
-          106, गणेश मार्केट, सर्वे नं. 99/3/2 (गणेश मंदिर के पास), खजराना, इंदौर • 106, Ganesh Market, Khajrana, Indore
+          ${displayAddr}
         </div>
       </div>
       <div style="background-color:#1b557a;color:#ffffff;font-weight:800;font-size:11px;padding:6px 12px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;letter-spacing:0.4px;flex-shrink:0;">
