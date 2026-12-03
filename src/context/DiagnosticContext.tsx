@@ -74,6 +74,7 @@ import {
   updateTestPriceInGoogleSheets,
   fetchTestsFromGoogleSheets,
   fetchOrdersAndDataFromGoogleSheets,
+  fetchAuditLogsFromGoogleSheets,
   purgeDuplicateOrdersInGoogleSheets,
   syncFullBackupToGoogleSheets,
   setGoogleSheetsUrl,
@@ -582,7 +583,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       metadata
     };
     setActivities(prev => {
-      const next = [newAct, ...prev.filter(a => a.id !== newAct.id)].slice(0, 300);
+      const next = [newAct, ...prev.filter(a => a.id !== newAct.id)].slice(0, 1000);
       try {
         localStorage.setItem(`${STORAGE_PREFIX}ACTIVITIES`, JSON.stringify(next));
         // Defer activity log sync slightly so it does not compete for Apps Script write lock during primary mutations
@@ -1695,7 +1696,9 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       for (const ord of pendingOrdersToSync) {
         try {
-          const payloadOrder = ord.isDeleted ? ord : { ...ord, isUpdate: Boolean((ord as any).updatedAt) };
+          // Never send isUpdate: true for brand-new orders not yet confirmed in Google Sheets;
+          // otherwise GAS skips resolveInvoiceCollisionIfNeeded and can overwrite another staff member's order.
+          const payloadOrder = ord.isDeleted ? ord : { ...ord, isUpdate: Boolean(ord.syncedToGoogleSheets && (ord as any).updatedAt) };
           const res = await syncOrderToGoogleSheets(payloadOrder as DiagnosticOrder, ord.centerCode || selectedCenter.code);
           if (res.success) {
             const assignedInv = res.data?.assignedInvoiceNumber;
@@ -2500,7 +2503,47 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setLastCloudSyncTime(new Date().toISOString());
         setCloudSyncStatus('SYNCED');
 
-        if (forceNotify || totalNewOrUpdated > 0) {
+        // Fetch and merge cloud audit logs so all devices see consistent staff & order activity
+        fetchAuditLogsFromGoogleSheets()
+          .then(audRes => {
+            if (!audRes.success || audRes.activities.length === 0) return;
+            setActivities(prev => {
+              const byId = new Map<string, ActivityLogItem>();
+              const seenOrderCreatedInv = new Set<string>();
+              const addEntry = (item: ActivityLogItem, preferCloud: boolean) => {
+                if (!item || !item.id) return;
+                if (item.actionType === 'ORDER_CREATED') {
+                  const inv = String(
+                    item.metadata?.invoiceNumber ||
+                      (String(item.details || '').match(/ATLS\d+\.\d+/i)?.[0] || '')
+                  )
+                    .trim()
+                    .toUpperCase();
+                  if (inv) {
+                    if (seenOrderCreatedInv.has(inv) && item.id.startsWith('act-sync-')) return;
+                    seenOrderCreatedInv.add(inv);
+                  }
+                }
+                if (!byId.has(item.id) || preferCloud) {
+                  byId.set(item.id, item);
+                }
+              };
+              // Prefer real cloud audit entries first, then local entries (skipping duplicate synthesized entries)
+              audRes.activities.forEach(a => addEntry(a, true));
+              prev.forEach(a => addEntry(a, false));
+              const merged = Array.from(byId.values())
+                .sort((a, b) => (new Date(b.timestamp).getTime() || 0) - (new Date(a.timestamp).getTime() || 0))
+                .slice(0, 1000);
+              try {
+                localStorage.setItem(`${STORAGE_PREFIX}ACTIVITIES`, JSON.stringify(merged));
+              } catch {}
+              return merged;
+            });
+          })
+          .catch(() => {});
+
+        // Only log SYNC_PERFORMED on explicit manual syncs so background auto-pulls don't flood the activity log
+        if (forceNotify) {
           logActivity(
             'SYNC_PERFORMED',
             `Pulled records from Google Sheets (${totalNewOrUpdated} new/updated entries)`
@@ -2596,21 +2639,28 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   useEffect(() => {
     if (allOrders.length === 0) return;
     setActivities(prev => {
-      const existingInvoices = new Set(
-        prev
-          .filter(a => a.actionType === 'ORDER_CREATED' && a.metadata?.invoiceNumber)
-          .map(a => a.metadata?.invoiceNumber)
-      );
+      const existingInvoices = new Set<string>();
+      prev.forEach(a => {
+        if (a.actionType === 'ORDER_CREATED') {
+          if (a.metadata?.invoiceNumber) existingInvoices.add(String(a.metadata.invoiceNumber).trim().toUpperCase());
+          const invMatch = String(a.details || '').match(/ATLS\d+\.\d+/i);
+          if (invMatch) existingInvoices.add(invMatch[0].toUpperCase());
+        }
+      });
 
       const missingActs: ActivityLogItem[] = [];
       allOrders.forEach(ord => {
-        if (ord.invoiceNumber && !existingInvoices.has(ord.invoiceNumber) && !ord.isDeleted && !ord.deletionPendingApproval) {
+        const inv = String(ord.invoiceNumber || '').trim().toUpperCase();
+        if (inv && !existingInvoices.has(inv) && !ord.isDeleted && !ord.deletionPendingApproval) {
+          existingInvoices.add(inv);
           missingActs.push(synthesizeOrderActivity(ord));
         }
       });
 
       if (missingActs.length > 0) {
-        const sorted = [...missingActs, ...prev].slice(0, 300);
+        const sorted = [...missingActs, ...prev]
+          .sort((a, b) => (new Date(b.timestamp).getTime() || 0) - (new Date(a.timestamp).getTime() || 0))
+          .slice(0, 1000);
         try {
           localStorage.setItem(`${STORAGE_PREFIX}ACTIVITIES`, JSON.stringify(sorted));
         } catch (e) {
@@ -5372,10 +5422,20 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       updateOrderStatus(order.id, 'REPORT_DRAFTED');
     }
 
-    logActivity('REPORT_DRAFTED', `Saved clinical report draft for ${fullReport.patientName} (${fullReport.testName})`, {
-      orderId: reportData.orderId,
-      reportId: fullReport.id
-    });
+    // Throttle REPORT_DRAFTED activity logs per report (max once every 2 minutes) to prevent auto-save log spam
+    const nowMs = Date.now();
+    const recentDraftLog = activities.find(
+      a =>
+        a.actionType === 'REPORT_DRAFTED' &&
+        a.metadata?.reportId === fullReport.id &&
+        nowMs - (new Date(a.timestamp).getTime() || 0) < 120000
+    );
+    if (!recentDraftLog) {
+      logActivity('REPORT_DRAFTED', `Saved clinical report draft for ${fullReport.patientName} (${fullReport.testName})`, {
+        orderId: reportData.orderId,
+        reportId: fullReport.id
+      });
+    }
 
     return fullReport;
   };

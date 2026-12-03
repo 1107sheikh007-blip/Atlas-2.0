@@ -8,7 +8,8 @@ import {
   Patient,
   PatientAppointment,
   DoctorRosterItem,
-  AuthUser
+  AuthUser,
+  ActivityLogItem
 } from '../types';
 
 let inMemorySessionToken = '';
@@ -922,6 +923,49 @@ export const fetchOrdersAndDataFromGoogleSheets = async (
       success: false,
       message: `Could not fetch records from Google Sheets: ${err?.message || 'Network error'}`
     };
+  }
+};
+
+export const fetchAuditLogsFromGoogleSheets = async (
+  tokenOverride?: string
+): Promise<{ success: boolean; activities: ActivityLogItem[]; message?: string }> => {
+  try {
+    const token = tokenOverride || getAuthSessionToken();
+    if (!token) {
+      return { success: false, activities: [], message: 'Authentication required' };
+    }
+    const url = getGoogleSheetsUrl();
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 20000);
+    const response = await fetch(
+      `${url}?action=GET_AUDIT_LOGS&token=${encodeURIComponent(token)}&_t=${Date.now()}`,
+      { method: 'GET', cache: 'no-store', signal: controller.signal }
+    );
+    clearTimeout(timeoutId);
+    if (!response.ok) {
+      throw new Error(`HTTP Error ${response.status}`);
+    }
+    const data = await response.json();
+    if (data.status === 'SUCCESS' && Array.isArray(data.activities)) {
+      return {
+        success: true,
+        activities: data.activities
+          .filter((a: any) => a && (a.id || a.details))
+          .map((a: any) => ({
+            id: String(a.id || `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
+            timestamp: String(a.timestamp || new Date().toISOString()),
+            actionType: a.actionType || 'SYNC_PERFORMED',
+            actorName: String(a.actorName || 'System Operator'),
+            actorRole: a.actorRole || 'RECEPTIONIST',
+            centerId: String(a.centerId || ''),
+            centerCode: String(a.centerCode || 'ATL-MAIN'),
+            details: String(a.details || '')
+          }))
+      };
+    }
+    return { success: false, activities: [], message: data?.message || 'No audit logs returned' };
+  } catch (err: any) {
+    return { success: false, activities: [], message: err?.message || 'Failed to fetch audit logs' };
   }
 };
 
