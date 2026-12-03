@@ -340,16 +340,16 @@ export const deduplicateAndCleanReferrers = (list: ReferringDoctor[]): Referring
   return result;
 };
 
-// Auto-purge stale cached data from earlier builds if needed
+// Direct Google Sheets mode: purge any legacy clinical/operational localStorage caches on startup
 try {
-  if (!localStorage.getItem(`${STORAGE_PREFIX}INITIALIZED`)) {
-    Object.keys(localStorage).forEach(k => {
-      if (k.startsWith('ATLAS_DIAG_') && !k.startsWith(STORAGE_PREFIX) && k !== AUTH_STORAGE_KEY) {
-        localStorage.removeItem(k);
-      }
-    });
-    localStorage.setItem(`${STORAGE_PREFIX}INITIALIZED`, 'true');
-  }
+  Object.keys(localStorage).forEach(k => {
+    if (
+      (k.startsWith('ATLAS_DIAG_') || k.startsWith(STORAGE_PREFIX) || k.startsWith('STAFF_PURGED_')) &&
+      k !== AUTH_STORAGE_KEY
+    ) {
+      localStorage.removeItem(k);
+    }
+  });
 } catch (e) {
   console.warn(e);
 }
@@ -497,36 +497,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   }, [currentUser, currentRole]);
 
-  const [centers, setCenters] = useState<CenterBranch[]>(() => {
-    try {
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}CENTERS`);
-      if (saved) {
-        const parsed: CenterBranch[] = JSON.parse(saved);
-        return parsed.map(c => {
-          if (c.id === 'cnt-01' || c.address === 'Main Health Hub, Central Road' || c.phone === '+91 98765 43210' || c.name === 'Atlas Diagnostics' || c.name === 'Atlas Diagnostic Center') {
-            return {
-              ...c,
-              name: c.id === 'cnt-01' ? 'Atlas Diagnostics Center' : c.name,
-              address: 'Ganesh Market, 106, Ganeshpuri, Khajrana, Indore, Madhya Pradesh 452016',
-              phone: '9111246208, 9111246308'
-            };
-          }
-          return c;
-        });
-      }
-      return INITIAL_CENTERS;
-    } catch {
-      return INITIAL_CENTERS;
-    }
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(`${STORAGE_PREFIX}CENTERS`, JSON.stringify(centers));
-    } catch (e) {
-      console.warn(e);
-    }
-  }, [centers]);
+  const [centers, setCenters] = useState<CenterBranch[]>(INITIAL_CENTERS);
 
   const addCenter = (centerData: Omit<CenterBranch, 'id' | 'sheetName'>): CenterBranch => {
     const rawCode = centerData.code?.trim() || `ATL-${Date.now().toString().slice(-4)}`;
@@ -547,23 +518,8 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return currentUser?.staffId || 'emp-01';
   });
 
-  // Activity Log State
-  const [activities, setActivities] = useState<ActivityLogItem[]>(() => {
-    try {
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}ACTIVITIES`);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(`${STORAGE_PREFIX}ACTIVITIES`, JSON.stringify(activities));
-    } catch (e) {
-      console.warn(e);
-    }
-  }, [activities]);
+  // Activity Log State (In-memory; synced directly from Google Sheets Audit_Activity_Logs)
+  const [activities, setActivities] = useState<ActivityLogItem[]>([]);
 
   const logActivity = (
     actionType: ActivityLogItem['actionType'],
@@ -584,76 +540,19 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
     setActivities(prev => {
       const next = [newAct, ...prev.filter(a => a.id !== newAct.id)].slice(0, 1000);
-      try {
-        localStorage.setItem(`${STORAGE_PREFIX}ACTIVITIES`, JSON.stringify(next));
-        // Defer activity log sync slightly so it does not compete for Apps Script write lock during primary mutations
-        setTimeout(() => {
-          syncActivityLogToGoogleSheets(newAct).catch((err: any) => console.warn('Activity sync failed:', err));
-        }, 900);
-      } catch (e) {
-        console.warn(e);
-      }
+      // Defer activity log sync slightly so it does not compete for Apps Script write lock during primary mutations
+      setTimeout(() => {
+        syncActivityLogToGoogleSheets(newAct).catch((err: any) => console.warn('Activity sync failed:', err));
+      }, 900);
       return next;
     });
     return newAct;
   };
 
-  // Staff Attendance Logs - Clean, zero mock data
-  const [attendanceLogs, setAttendanceLogs] = useState<StaffAttendanceLog[]>(() => {
-    try {
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}ATTENDANCE`);
-      if (saved) {
-        const parsed: StaffAttendanceLog[] = JSON.parse(saved);
-        return parsed.filter(a =>
-          a.staffName !== 'Anjali Sharma' &&
-          a.staffName !== 'Dr. Siddharth Mukherjee' &&
-          a.id !== 'att-01' &&
-          a.id !== 'att-02'
-        );
-      }
-      return [];
-    } catch {
-      return [];
-    }
-  });
+  // Staff Attendance Logs - In-memory; synced directly with Google Sheets
+  const [attendanceLogs, setAttendanceLogs] = useState<StaffAttendanceLog[]>([]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(`${STORAGE_PREFIX}ATTENDANCE`, JSON.stringify(attendanceLogs));
-    } catch (e) {
-      console.warn(e);
-    }
-  }, [attendanceLogs]);
-
-  const [tests, setTests] = useState<DiagnosticTestItem[]>(() => {
-    try {
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}TESTS`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((t: DiagnosticTestItem) => {
-            const rawSub = String(t.subDepartment || '').trim();
-            const isDateString = rawSub.includes('GMT') || rawSub.includes(':') || rawSub.includes('2026') || rawSub.includes('Standard Time');
-            return {
-              ...t,
-              subDepartment: (!rawSub || isDateString) ? resolveTestSubDepartment(t) : rawSub
-            };
-          });
-        }
-      }
-      return INITIAL_TESTS;
-    } catch {
-      return INITIAL_TESTS;
-    }
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(`${STORAGE_PREFIX}TESTS`, JSON.stringify(tests));
-    } catch (e) {
-      console.warn(e);
-    }
-  }, [tests]);
+  const [tests, setTests] = useState<DiagnosticTestItem[]>(INITIAL_TESTS);
 
   // Two-way sync: Check Google Sheets for live rate adjustments on load
   useEffect(() => {
@@ -662,15 +561,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       try {
         const res = await fetchTestsFromGoogleSheets();
         if (isMounted && res.success && res.tests && res.tests.length > 0) {
-          const liveDelTests: Set<string> = (() => {
-            try {
-              const s = localStorage.getItem(`${STORAGE_PREFIX}DELETED_TEST_IDS`);
-              const arr: string[] = s ? JSON.parse(s) : [];
-              return new Set(arr.map(x => String(x).trim().toLowerCase()));
-            } catch {
-              return new Set();
-            }
-          })();
+          const liveDelTests = new Set(deletedTestsRef.current.map(x => String(x).trim().toLowerCase()));
           const sanitized = res.tests
             .filter(t => !liveDelTests.has(String(t.id || '').trim().toLowerCase()) && !liveDelTests.has(String(t.code || '').trim().toLowerCase()) && !liveDelTests.has(String(t.name || '').trim().toLowerCase()))
             .map(t => {
@@ -707,109 +598,51 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return () => { isMounted = false; };
   }, []);
 
-  const [deletedOrderIds, setDeletedOrderIds] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}DELETED_ORDER_IDS`);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [deletedOrderIds, setDeletedOrderIds] = useState<string[]>([]);
+  const [deletedPatientIds, setDeletedPatientIds] = useState<string[]>([]);
+  const [deletedExpenseIds, setDeletedExpenseIds] = useState<string[]>([]);
+  const [deletedAppointmentIds, setDeletedAppointmentIds] = useState<string[]>([]);
+  const [deletedDoctorRosterIds, setDeletedDoctorRosterIds] = useState<string[]>([]);
+  const [deletedStaffIds, setDeletedStaffIds] = useState<string[]>([]);
+  const [deletedReferrerIds, setDeletedReferrerIds] = useState<string[]>([]);
+  const [deletedTestIds, setDeletedTestIds] = useState<string[]>([]);
+  const [deletedAttendanceIds, setDeletedAttendanceIds] = useState<string[]>([]);
 
-  const [deletedPatientIds, setDeletedPatientIds] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}DELETED_PATIENT_IDS`);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  const deletedOrdersRef = React.useRef<string[]>(deletedOrderIds);
+  deletedOrdersRef.current = deletedOrderIds;
+  const deletedPatientsRef = React.useRef<string[]>(deletedPatientIds);
+  deletedPatientsRef.current = deletedPatientIds;
+  const deletedExpensesRef = React.useRef<string[]>(deletedExpenseIds);
+  deletedExpensesRef.current = deletedExpenseIds;
+  const deletedAppointmentsRef = React.useRef<string[]>(deletedAppointmentIds);
+  deletedAppointmentsRef.current = deletedAppointmentIds;
+  const deletedStaffRef = React.useRef<string[]>(deletedStaffIds);
+  deletedStaffRef.current = deletedStaffIds;
+  const deletedRosterRef = React.useRef<string[]>(deletedDoctorRosterIds);
+  deletedRosterRef.current = deletedDoctorRosterIds;
+  const deletedReferrersRef = React.useRef<string[]>(deletedReferrerIds);
+  deletedReferrersRef.current = deletedReferrerIds;
+  const deletedTestsRef = React.useRef<string[]>(deletedTestIds);
+  deletedTestsRef.current = deletedTestIds;
+  const deletedAttendanceRef = React.useRef<string[]>(deletedAttendanceIds);
+  deletedAttendanceRef.current = deletedAttendanceIds;
 
-  const [deletedExpenseIds, setDeletedExpenseIds] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}DELETED_EXPENSE_IDS`);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  const [deletedAppointmentIds, setDeletedAppointmentIds] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}DELETED_APPOINTMENT_IDS`);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  const [deletedDoctorRosterIds, setDeletedDoctorRosterIds] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}DELETED_DOCTOR_ROSTER_IDS`);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  const [deletedStaffIds, setDeletedStaffIds] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}DELETED_STAFF_IDS`);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  const [deletedReferrerIds, setDeletedReferrerIds] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}DELETED_REFERRER_IDS`);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  const [deletedTestIds, setDeletedTestIds] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}DELETED_TEST_IDS`);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  const [deletedAttendanceIds, setDeletedAttendanceIds] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}DELETED_ATTENDANCE_IDS`);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  // Real-time live tombstone getters that read directly from storage to prevent stale closure issues in interval loops
+  // In-memory tombstone getters (synced from Google Sheets Deleted_Tombstones)
   const getLiveDeletedOrderIds = React.useCallback((): Set<string> => {
-    try {
-      const s = localStorage.getItem(`${STORAGE_PREFIX}DELETED_ORDER_IDS`);
-      const arr: string[] = s ? JSON.parse(s) : [];
-      const set = new Set<string>();
-      arr.forEach(x => {
-        const raw = String(x).trim().toLowerCase();
-        if (raw) {
-          set.add(raw);
-          const clean = raw.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
-          if (clean) {
-            set.add(clean);
-            set.add(`atl-ord-${clean}`);
-            set.add(`atl-bar-${clean}`);
-          }
+    const set = new Set<string>();
+    deletedOrdersRef.current.forEach(x => {
+      const raw = String(x).trim().toLowerCase();
+      if (raw) {
+        set.add(raw);
+        const clean = raw.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
+        if (clean) {
+          set.add(clean);
+          set.add(`atl-ord-${clean}`);
+          set.add(`atl-bar-${clean}`);
         }
-      });
-      return set;
-    } catch {
-      return new Set();
-    }
+      }
+    });
+    return set;
   }, []);
 
   const isOrderBlacklisted = React.useCallback((oId?: string, oInv?: string, oBar?: string, tombstoneSet?: Set<string>): boolean => {
@@ -830,233 +663,47 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, [getLiveDeletedOrderIds]);
 
   const getLiveDeletedPatientIds = React.useCallback((): Set<string> => {
-    try {
-      const s = localStorage.getItem(`${STORAGE_PREFIX}DELETED_PATIENT_IDS`);
-      const arr: string[] = s ? JSON.parse(s) : [];
-      return new Set(arr.map(x => String(x).trim().toLowerCase()));
-    } catch {
-      return new Set();
-    }
+    return new Set(deletedPatientsRef.current.map(x => String(x).trim().toLowerCase()));
   }, []);
 
   const getLiveDeletedExpenseIds = React.useCallback((): Set<string> => {
-    try {
-      const s = localStorage.getItem(`${STORAGE_PREFIX}DELETED_EXPENSE_IDS`);
-      const arr: string[] = s ? JSON.parse(s) : [];
-      return new Set(arr.map(x => String(x).trim().toLowerCase()));
-    } catch {
-      return new Set();
-    }
+    return new Set(deletedExpensesRef.current.map(x => String(x).trim().toLowerCase()));
   }, []);
 
   const getLiveDeletedAppointmentIds = React.useCallback((): Set<string> => {
-    try {
-      const s = localStorage.getItem(`${STORAGE_PREFIX}DELETED_APPOINTMENT_IDS`);
-      const arr: string[] = s ? JSON.parse(s) : [];
-      return new Set(arr.map(x => String(x).trim().toLowerCase()));
-    } catch {
-      return new Set();
-    }
+    return new Set(deletedAppointmentsRef.current.map(x => String(x).trim().toLowerCase()));
   }, []);
 
   const getLiveDeletedStaffIds = React.useCallback((): Set<string> => {
-    try {
-      const s = localStorage.getItem(`${STORAGE_PREFIX}DELETED_STAFF_IDS`);
-      const arr: string[] = s ? JSON.parse(s) : [];
-      return new Set(arr.map(x => String(x).trim().toLowerCase()));
-    } catch {
-      return new Set();
-    }
+    return new Set(deletedStaffRef.current.map(x => String(x).trim().toLowerCase()));
   }, []);
 
   const getLiveDeletedDoctorRosterIds = React.useCallback((): Set<string> => {
-    try {
-      const s = localStorage.getItem(`${STORAGE_PREFIX}DELETED_DOCTOR_ROSTER_IDS`);
-      const arr: string[] = s ? JSON.parse(s) : [];
-      return new Set(arr.map(x => String(x).trim().toLowerCase()));
-    } catch {
-      return new Set();
-    }
+    return new Set(deletedRosterRef.current.map(x => String(x).trim().toLowerCase()));
   }, []);
 
   const getLiveDeletedReferrerIds = React.useCallback((): Set<string> => {
-    try {
-      const s = localStorage.getItem(`${STORAGE_PREFIX}DELETED_REFERRER_IDS`);
-      const arr: string[] = s ? JSON.parse(s) : [];
-      return new Set(arr.map(x => String(x).trim().toLowerCase()));
-    } catch {
-      return new Set();
-    }
+    return new Set(deletedReferrersRef.current.map(x => String(x).trim().toLowerCase()));
   }, []);
 
   const getLiveDeletedTestIds = React.useCallback((): Set<string> => {
-    try {
-      const s = localStorage.getItem(`${STORAGE_PREFIX}DELETED_TEST_IDS`);
-      const arr: string[] = s ? JSON.parse(s) : [];
-      return new Set(arr.map(x => String(x).trim().toLowerCase()));
-    } catch {
-      return new Set();
-    }
+    return new Set(deletedTestsRef.current.map(x => String(x).trim().toLowerCase()));
   }, []);
 
   const getLiveDeletedAttendanceIds = React.useCallback((): Set<string> => {
-    try {
-      const s = localStorage.getItem(`${STORAGE_PREFIX}DELETED_ATTENDANCE_IDS`);
-      const arr: string[] = s ? JSON.parse(s) : [];
-      return new Set(arr.map(x => String(x).trim().toLowerCase()));
-    } catch {
-      return new Set();
-    }
+    return new Set(deletedAttendanceRef.current.map(x => String(x).trim().toLowerCase()));
   }, []);
 
-  const [referrers, setReferrers] = useState<ReferringDoctor[]>(() => {
-    try {
-      const savedDel = localStorage.getItem(`${STORAGE_PREFIX}DELETED_REFERRER_IDS`);
-      const delList: string[] = savedDel ? JSON.parse(savedDel) : [];
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}REFERRERS`);
-      const list = saved ? JSON.parse(saved) : [];
-      const filtered = list.filter((r: ReferringDoctor) => r.name !== 'Dr. Siddharth Mukherjee' && !delList.includes(r.id));
-      return deduplicateAndCleanReferrers(filtered);
-    } catch {
-      return [];
-    }
-  });
-
-  const [doctorRoster, setDoctorRoster] = useState<DoctorRosterItem[]>(() => {
-    try {
-      const savedDel = localStorage.getItem(`${STORAGE_PREFIX}DELETED_DOCTOR_ROSTER_IDS`);
-      const delList: string[] = savedDel ? JSON.parse(savedDel) : [];
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}DOCTOR_ROSTER`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          // Purge mock seed doctors, deleted IDs, and old doctors
-          const valid = parsed.filter((d: DoctorRosterItem) => {
-            const idLower = String(d.id || '').trim().toLowerCase();
-            const nameLower = String(d.name || '').trim().toLowerCase();
-            if (idLower.startsWith('doc-ros-0')) return false;
-            if (delList.includes(d.id) || delList.includes(idLower)) return false;
-            if (nameLower.includes('rahul sharma') || nameLower.includes('sameer khan') || nameLower.includes('bhavna singhal') || nameLower.includes('siddharth mukherjee')) return false;
-            return true;
-          });
-          if (valid.length > 0) return valid;
-        }
-      }
-      return [];
-    } catch {
-      return [];
-    }
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(`${STORAGE_PREFIX}DOCTOR_ROSTER`, JSON.stringify(doctorRoster));
-    } catch (e) {
-      console.warn(e);
-    }
-  }, [doctorRoster]);
-
-  const [patients, setPatients] = useState<Patient[]>(() => {
-    try {
-      const savedDel = localStorage.getItem(`${STORAGE_PREFIX}DELETED_PATIENT_IDS`);
-      const delList: string[] = savedDel ? JSON.parse(savedDel) : [];
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}PATIENTS`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.filter((p: Patient) => !delList.includes(p.id));
-        }
-      }
-      return [];
-    } catch {
-      return [];
-    }
-  });
-
-  const [allOrders, setAllOrders] = useState<DiagnosticOrder[]>(() => {
-    try {
-      const savedDeleted = localStorage.getItem(`${STORAGE_PREFIX}DELETED_ORDER_IDS`);
-      const delList: string[] = savedDeleted ? JSON.parse(savedDeleted) : [];
-      // Auto-blacklist legacy corrupted ghost orders and deleted orders
-      const legacyGhostInvoices = [
-        'INV-FB-CK2610-2900-261011',
-        'INV-FB-MOHSIN-0-261011',
-        'INV-FB-AH2610-4100-261011',
-        'INV-2026-2277',
-        'INV-2026-1051',
-        'ATL-ORD-INV-2026-2277',
-        'ATL-ORD-INV-2026-1051'
-      ];
-      legacyGhostInvoices.forEach(inv => {
-        if (!delList.includes(inv)) delList.push(inv);
-      });
-      try { localStorage.setItem(`${STORAGE_PREFIX}DELETED_ORDER_IDS`, JSON.stringify(delList)); } catch(e){}
-
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}ORDERS`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const delSet = new Set<string>();
-          delList.forEach(x => {
-            const raw = String(x).trim().toLowerCase();
-            if (raw) {
-              delSet.add(raw);
-              const clean = raw.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
-              if (clean) {
-                delSet.add(clean);
-                delSet.add(`atl-ord-${clean}`);
-                delSet.add(`atl-bar-${clean}`);
-              }
-            }
-          });
-
-          const filtered = parsed.filter((o: DiagnosticOrder) => {
-            const inv = String(o.invoiceNumber || '').trim().toLowerCase();
-            const id = String(o.id || '').trim().toLowerCase();
-            const bar = String(o.barcode || '').trim().toLowerCase();
-            if (inv.startsWith('inv-fb-') || id.includes('inv-fb-') || inv === 'invoice no') return false;
-            const cleanInv = inv.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
-            const cleanId = id.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
-            const cleanBar = bar.replace(/^(atl-ord-|atl-bar-)/i, '').trim();
-            if (delSet.has(id) || delSet.has(inv) || delSet.has(bar)) return false;
-            if (cleanInv && (delSet.has(cleanInv) || delSet.has(`atl-ord-${cleanInv}`) || delSet.has(`atl-bar-${cleanInv}`))) return false;
-            if (cleanId && (delSet.has(cleanId) || delSet.has(`atl-ord-${cleanId}`) || delSet.has(`atl-bar-${cleanId}`))) return false;
-            if (cleanBar && (delSet.has(cleanBar) || delSet.has(`atl-ord-${cleanBar}`) || delSet.has(`atl-bar-${cleanBar}`))) return false;
-            return true;
-          });
-          const sanitized = sanitizeOrdersCollection(filtered);
-          try {
-            localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(sanitized));
-          } catch (e) {}
-          return sanitized;
-        }
-      }
-      return [];
-    } catch {
-      return [];
-    }
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(allOrders));
-    } catch (e) {
-      console.warn(e);
-    }
-  }, [allOrders]);
+  const [referrers, setReferrers] = useState<ReferringDoctor[]>([]);
+  const [doctorRoster, setDoctorRoster] = useState<DoctorRosterItem[]>([]);
+  const [patients, setPatients] = useState<Patient[]>([]);
+  const [allOrders, setAllOrders] = useState<DiagnosticOrder[]>([]);
 
   const [isOnline, setIsOnline] = useState<boolean>(() => {
     return typeof navigator !== 'undefined' ? navigator.onLine : true;
   });
 
-  const [reports, setReports] = useState<DiagnosticReport[]>(() => {
-    try {
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}REPORTS`);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [reports, setReports] = useState<DiagnosticReport[]>([]);
 
   const CLEAN_STAFF: StaffEmployee[] = [
     {
@@ -1150,70 +797,20 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   ];
 
-  // Load persistent pending order edits from localStorage so reloads/tab switches never lose uncommitted changes
-  const loadPersistentOrderEdits = (): Map<string, { order: DiagnosticOrder; timestamp: number }> => {
-    const map = new Map<string, { order: DiagnosticOrder; timestamp: number }>();
-    try {
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}PENDING_ORDER_EDITS`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          parsed.forEach(([k, v]: [string, { order: DiagnosticOrder; timestamp: number }]) => {
-            if (k && v && v.order) map.set(k, v);
-          });
-        }
-      }
-    } catch {}
-    return map;
-  };
+  // In-memory-only pending edit guards (protects active in-flight Google Sheets POSTs; zero localStorage)
+  const loadPersistentOrderEdits = (): Map<string, { order: DiagnosticOrder; timestamp: number }> => new Map();
+  const savePersistentOrderEdits = (_map: Map<string, { order: DiagnosticOrder; timestamp: number }>) => {};
+  const syncDirtyOrderEditsFromStorage = () => {};
 
-  const savePersistentOrderEdits = (map: Map<string, { order: DiagnosticOrder; timestamp: number }>) => {
-    try {
-      const arr = Array.from(map.entries());
-      localStorage.setItem(`${STORAGE_PREFIX}PENDING_ORDER_EDITS`, JSON.stringify(arr));
-    } catch {}
-  };
-
-  const syncDirtyOrderEditsFromStorage = () => {
-    const stored = loadPersistentOrderEdits();
-    stored.forEach((v, k) => {
-      const existing = dirtyOrderUpdatesRef.current.get(k);
-      if (!existing || v.timestamp > existing.timestamp) {
-        dirtyOrderUpdatesRef.current.set(k, v);
-      }
-    });
-  };
-
-  // In-memory & localStorage-backed cache tracking recently modified staff, order, and report records to lock them from stale background overwrites
   const dirtyStaffUpdatesRef = React.useRef<Map<string, { staff: StaffEmployee; timestamp: number }>>(new Map());
-  const dirtyOrderUpdatesRef = React.useRef<Map<string, { order: DiagnosticOrder; timestamp: number }>>(loadPersistentOrderEdits());
+  const dirtyOrderUpdatesRef = React.useRef<Map<string, { order: DiagnosticOrder; timestamp: number }>>(new Map());
   const staffRef = React.useRef<StaffEmployee[]>([]);
   const reportsRef = React.useRef<DiagnosticReport[]>(reports);
 
-  // Persistent dirty-edit guard for Referring Doctors / Beneficiaries (prevents 10s cloud pull from reverting edits)
-  const loadPersistentReferrerEdits = (): Map<string, { doctor: ReferringDoctor; timestamp: number }> => {
-    const map = new Map<string, { doctor: ReferringDoctor; timestamp: number }>();
-    try {
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}PENDING_REFERRER_EDITS`);
-      if (saved) {
-        const arr = JSON.parse(saved);
-        if (Array.isArray(arr)) {
-          arr.forEach(([k, v]: [string, any]) => {
-            if (k && v && v.doctor) map.set(k, v);
-          });
-        }
-      }
-    } catch {}
-    return map;
-  };
+  const loadPersistentReferrerEdits = (): Map<string, { doctor: ReferringDoctor; timestamp: number }> => new Map();
+  const savePersistentReferrerEdits = (_map: Map<string, { doctor: ReferringDoctor; timestamp: number }>) => {};
 
-  const savePersistentReferrerEdits = (map: Map<string, { doctor: ReferringDoctor; timestamp: number }>) => {
-    try {
-      localStorage.setItem(`${STORAGE_PREFIX}PENDING_REFERRER_EDITS`, JSON.stringify(Array.from(map.entries())));
-    } catch {}
-  };
-
-  const dirtyReferrerUpdatesRef = React.useRef<Map<string, { doctor: ReferringDoctor; timestamp: number }>>(loadPersistentReferrerEdits());
+  const dirtyReferrerUpdatesRef = React.useRef<Map<string, { doctor: ReferringDoctor; timestamp: number }>>(new Map());
 
   const markReferrerDirty = React.useCallback((doctor: ReferringDoctor) => {
     const now = Date.now();
@@ -1235,29 +832,9 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const getReportIdentityKey = (r: Pick<DiagnosticReport, 'id' | 'orderId' | 'testId'>) =>
     `${String(r.orderId || '').trim().toLowerCase()}::${String(r.testId || r.id || '').trim().toLowerCase()}`;
 
-  const loadPersistentReportEdits = (): Map<string, { report: DiagnosticReport; timestamp: number }> => {
-    const map = new Map<string, { report: DiagnosticReport; timestamp: number }>();
-    try {
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}PENDING_REPORT_EDITS`);
-      if (saved) {
-        const arr = JSON.parse(saved);
-        if (Array.isArray(arr)) {
-          arr.forEach(([k, v]: [string, any]) => {
-            if (v && v.report) map.set(k, v);
-          });
-        }
-      }
-    } catch {}
-    return map;
-  };
-
-  const savePersistentReportEdits = (map: Map<string, { report: DiagnosticReport; timestamp: number }>) => {
-    try {
-      localStorage.setItem(`${STORAGE_PREFIX}PENDING_REPORT_EDITS`, JSON.stringify(Array.from(map.entries())));
-    } catch {}
-  };
-
-  const dirtyReportUpdatesRef = React.useRef<Map<string, { report: DiagnosticReport; timestamp: number }>>(loadPersistentReportEdits());
+  const loadPersistentReportEdits = (): Map<string, { report: DiagnosticReport; timestamp: number }> => new Map();
+  const savePersistentReportEdits = (_map: Map<string, { report: DiagnosticReport; timestamp: number }>) => {};
+  const dirtyReportUpdatesRef = React.useRef<Map<string, { report: DiagnosticReport; timestamp: number }>>(new Map());
   const reportSyncTimersRef = React.useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
   const enrichReportSignatureFromStaff = React.useCallback((rep: DiagnosticReport, staffList: StaffEmployee[]): DiagnosticReport => {
@@ -1472,50 +1049,11 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return result;
   }, []);
 
-  const [staff, setStaff] = useState<StaffEmployee[]>(() => {
-    try {
-      const savedDel = localStorage.getItem(`${STORAGE_PREFIX}DELETED_STAFF_IDS`);
-      const delList: string[] = savedDel ? JSON.parse(savedDel) : [];
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}STAFF`);
-      let list: StaffEmployee[] = saved ? JSON.parse(saved) : CLEAN_STAFF;
-        
-      if (!localStorage.getItem('STAFF_PURGED_V7')) {
-        localStorage.setItem('STAFF_PURGED_V7', 'true');
-        list = CLEAN_STAFF;
-        try { localStorage.setItem(`${STORAGE_PREFIX}STAFF`, JSON.stringify(CLEAN_STAFF)); } catch(e){}
-      }
-      const deduplicated = deduplicateAndCleanStaff(list).filter(s => !delList.includes(s.id));
-      return deduplicated.length > 0 ? deduplicated : CLEAN_STAFF;
-    } catch {
-      return CLEAN_STAFF;
-    }
-  });
+  const [staff, setStaff] = useState<StaffEmployee[]>(CLEAN_STAFF);
+  const [allExpenses, setAllExpenses] = useState<OperatingExpense[]>([]);
+  const [allAppointments, setAllAppointments] = useState<PatientAppointment[]>([]);
 
-  const [allExpenses, setAllExpenses] = useState<OperatingExpense[]>(() => {
-    try {
-      const savedDel = localStorage.getItem(`${STORAGE_PREFIX}DELETED_EXPENSE_IDS`);
-      const delList: string[] = savedDel ? JSON.parse(savedDel) : [];
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}EXPENSES`);
-      const list: OperatingExpense[] = saved ? JSON.parse(saved) : [];
-      return list.filter(e => !delList.includes(e.id));
-    } catch {
-      return [];
-    }
-  });
-
-  const [allAppointments, setAllAppointments] = useState<PatientAppointment[]>(() => {
-    try {
-      const savedDel = localStorage.getItem(`${STORAGE_PREFIX}DELETED_APPOINTMENT_IDS`);
-      const delList: string[] = savedDel ? JSON.parse(savedDel) : [];
-      const saved = localStorage.getItem(`${STORAGE_PREFIX}APPOINTMENTS`);
-      const list: PatientAppointment[] = saved ? JSON.parse(saved) : [];
-      return list.filter(a => !delList.includes(a.id));
-    } catch {
-      return [];
-    }
-  });
-
-  // Persistent references for immediate, race-condition-free Google Sheets synchronization
+  // In-memory references for Google Sheets synchronization
   const ordersRef = React.useRef<DiagnosticOrder[]>(allOrders);
   ordersRef.current = allOrders;
   const expensesRef = React.useRef<OperatingExpense[]>(allExpenses);
@@ -1530,25 +1068,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   rosterRef.current = doctorRoster;
   const testsRef = React.useRef<DiagnosticTestItem[]>(tests);
   testsRef.current = tests;
-
-  const deletedOrdersRef = React.useRef<string[]>(deletedOrderIds);
-  deletedOrdersRef.current = deletedOrderIds;
-  const deletedPatientsRef = React.useRef<string[]>(deletedPatientIds);
-  deletedPatientsRef.current = deletedPatientIds;
-  const deletedExpensesRef = React.useRef<string[]>(deletedExpenseIds);
-  deletedExpensesRef.current = deletedExpenseIds;
-  const deletedAppointmentsRef = React.useRef<string[]>(deletedAppointmentIds);
-  deletedAppointmentsRef.current = deletedAppointmentIds;
-  const deletedStaffRef = React.useRef<string[]>(deletedStaffIds);
-  deletedStaffRef.current = deletedStaffIds;
-  const deletedRosterRef = React.useRef<string[]>(deletedDoctorRosterIds);
-  deletedRosterRef.current = deletedDoctorRosterIds;
-  const deletedReferrersRef = React.useRef<string[]>(deletedReferrerIds);
-  deletedReferrersRef.current = deletedReferrerIds;
-  const deletedTestsRef = React.useRef<string[]>(deletedTestIds);
-  deletedTestsRef.current = deletedTestIds;
-  const deletedAttendanceRef = React.useRef<string[]>(deletedAttendanceIds);
-  deletedAttendanceRef.current = deletedAttendanceIds;
 
   const [googleSheetsConfig, setGoogleSheetsConfig] = useState<GoogleSheetsConfig>(() => ({
     webAppUrl: getGoogleSheetsUrl(),
@@ -1577,22 +1096,10 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     | { key: string; kind: 'ROSTER_DELETE'; doctorId: string; name?: string; phone?: string }
     | { key: string; kind: 'TEST_DELETE'; testId: string; name?: string; code?: string };
 
-  const loadPendingDeletes = (): PendingDeleteTask[] => {
-    try {
-      const raw = localStorage.getItem(`${STORAGE_PREFIX}PENDING_DELETES`);
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  };
-
+  const pendingDeletesRef = React.useRef<PendingDeleteTask[]>([]);
+  const loadPendingDeletes = (): PendingDeleteTask[] => pendingDeletesRef.current;
   const savePendingDeletes = (tasks: PendingDeleteTask[]) => {
-    try {
-      localStorage.setItem(`${STORAGE_PREFIX}PENDING_DELETES`, JSON.stringify(tasks));
-    } catch (e) {
-      console.warn('Failed to persist pending deletes:', e);
-    }
+    pendingDeletesRef.current = tasks;
   };
 
   const enqueuePendingDelete = (task: PendingDeleteTask) => {
@@ -1737,7 +1244,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                   return updatedOrd;
                 });
                 try {
-                  localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(mapped));
                 } catch {}
                 return mapped;
               });
@@ -1891,7 +1397,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       removedCount = Math.max(0, prev.length - cleaned.length);
       totalRemaining = cleaned.length;
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(cleaned));
       } catch (e) {
         console.warn(e);
       }
@@ -1962,11 +1467,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             }
           });
           if (addedCloudIds.length > 0) {
-            try {
-              const cur = JSON.parse(localStorage.getItem(`${STORAGE_PREFIX}DELETED_ORDER_IDS`) || '[]');
-              const merged = Array.from(new Set([...(Array.isArray(cur) ? cur : []), ...sheetRes.deletedOrderIds]));
-              localStorage.setItem(`${STORAGE_PREFIX}DELETED_ORDER_IDS`, JSON.stringify(merged));
-            } catch {}
+            setDeletedOrderIds(prev => Array.from(new Set([...prev, ...(sheetRes.deletedOrderIds || [])])));
           }
         }
 
@@ -2243,7 +1744,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             const combined = Array.from(sheetMap.values());
             const cleaned = sanitizeOrdersCollection(combined, availablePatients);
             try {
-              localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(cleaned));
             } catch (e) {
               console.warn(e);
             }
@@ -2267,7 +1767,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             });
             const mergedPatients = Array.from(pMap.values());
             try {
-              localStorage.setItem(`${STORAGE_PREFIX}PATIENTS`, JSON.stringify(mergedPatients));
             } catch (e) {
               console.warn(e);
             }
@@ -2291,7 +1790,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             });
             const mergedExpenses = Array.from(eMap.values());
             try {
-              localStorage.setItem(`${STORAGE_PREFIX}EXPENSES`, JSON.stringify(mergedExpenses));
             } catch (e) {
               console.warn(e);
             }
@@ -2370,7 +1868,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           referrersRef.current = cleanDocs;
           setReferrers(cleanDocs);
           try {
-            localStorage.setItem(`${STORAGE_PREFIX}REFERRERS`, JSON.stringify(cleanDocs));
           } catch (e) {
             console.warn(e);
           }
@@ -2397,7 +1894,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             });
             const mergedApts = Array.from(aMap.values());
             try {
-              localStorage.setItem(`${STORAGE_PREFIX}APPOINTMENTS`, JSON.stringify(mergedApts));
             } catch (e) {
               console.warn(e);
             }
@@ -2418,7 +1914,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           const cleanedStaff = stripPasswordsFromStaffList(deduplicateAndCleanStaff(cleanStaff));
           setStaff(cleanedStaff);
           try {
-            localStorage.setItem(`${STORAGE_PREFIX}STAFF`, JSON.stringify(cleanedStaff));
           } catch (e) {
             console.warn(e);
           }
@@ -2436,7 +1931,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           });
           setDoctorRoster(cleanRoster);
           try {
-            localStorage.setItem(`${STORAGE_PREFIX}DOCTOR_ROSTER`, JSON.stringify(cleanRoster));
           } catch (e) {
             console.warn(e);
           }
@@ -2497,7 +1991,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             const combinedReports = Array.from(mergedMap.values());
             reportsRef.current = combinedReports;
             try {
-              localStorage.setItem(`${STORAGE_PREFIX}REPORTS`, JSON.stringify(combinedReports));
             } catch (e) {
               console.warn(e);
             }
@@ -2548,7 +2041,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                 .sort((a, b) => (new Date(b.timestamp).getTime() || 0) - (new Date(a.timestamp).getTime() || 0))
                 .slice(0, 1000);
               try {
-                localStorage.setItem(`${STORAGE_PREFIX}ACTIVITIES`, JSON.stringify(merged));
               } catch {}
               return merged;
             });
@@ -2611,7 +2103,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const cleaned = sanitizeOrdersCollection(prev, patients);
       if (cleaned.length !== prev.length) {
         try {
-          localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(cleaned));
         } catch (e) {
           console.warn(e);
         }
@@ -2634,7 +2125,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const newDeleted = Array.from(new Set([...deletedRosterRef.current, ...badIds]));
       setDeletedDoctorRosterIds(newDeleted);
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}DELETED_DOCTOR_ROSTER_IDS`, JSON.stringify(newDeleted));
       } catch {}
       badIds.forEach(id => {
         deleteDoctorRosterFromGoogleSheets(id).catch(() => {});
@@ -2643,7 +2133,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       rosterRef.current = cleaned;
       setDoctorRoster(cleaned);
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}DOCTOR_ROSTER`, JSON.stringify(cleaned));
       } catch {}
     }
   }, []);
@@ -2675,7 +2164,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           .sort((a, b) => (new Date(b.timestamp).getTime() || 0) - (new Date(a.timestamp).getTime() || 0))
           .slice(0, 1000);
         try {
-          localStorage.setItem(`${STORAGE_PREFIX}ACTIVITIES`, JSON.stringify(sorted));
         } catch (e) {
           console.warn(e);
         }
@@ -2733,74 +2221,10 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
     }, 10000);
 
-    // 4. Instant cross-tab sync on the same computer via localStorage event
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === `${STORAGE_PREFIX}PENDING_ORDER_EDITS`) {
-        syncDirtyOrderEditsFromStorage();
-      }
-      if (e.key === `${STORAGE_PREFIX}ORDERS` && e.newValue) {
-        try {
-          syncDirtyOrderEditsFromStorage();
-          const parsedOrders: DiagnosticOrder[] = JSON.parse(e.newValue);
-          if (Array.isArray(parsedOrders)) {
-            const overlaid = parsedOrders.map(ord => {
-              const d =
-                dirtyOrderUpdatesRef.current.get(String(ord.id || '').trim().toLowerCase()) ||
-                dirtyOrderUpdatesRef.current.get(String(ord.invoiceNumber || '').trim().toLowerCase());
-              return d && d.order ? { ...ord, ...d.order } : ord;
-            });
-            setAllOrders(overlaid);
-          }
-        } catch {}
-      }
-      if (e.key === `${STORAGE_PREFIX}PATIENTS` && e.newValue) {
-        try {
-          setPatients(JSON.parse(e.newValue));
-        } catch {}
-      }
-      if (e.key === `${STORAGE_PREFIX}EXPENSES` && e.newValue) {
-        try {
-          setAllExpenses(JSON.parse(e.newValue));
-        } catch {}
-      }
-      if (e.key === `${STORAGE_PREFIX}APPOINTMENTS` && e.newValue) {
-        try {
-          setAllAppointments(JSON.parse(e.newValue));
-        } catch {}
-      }
-      if (e.key === `${STORAGE_PREFIX}REFERRERS` && e.newValue) {
-        try {
-          setReferrers(deduplicateAndCleanReferrers(JSON.parse(e.newValue)));
-        } catch {}
-      }
-      if (e.key === `${STORAGE_PREFIX}REPORTS` && e.newValue) {
-        try {
-          setReports(JSON.parse(e.newValue));
-        } catch {}
-      }
-      if (e.key === `${STORAGE_PREFIX}STAFF` && e.newValue) {
-        try {
-          setStaff(JSON.parse(e.newValue));
-        } catch {}
-      }
-      if (e.key === `${STORAGE_PREFIX}ACTIVITIES` && e.newValue) {
-        try {
-          setActivities(JSON.parse(e.newValue));
-        } catch {}
-      }
-      if (e.key === `${STORAGE_PREFIX}DOCTOR_ROSTER` && e.newValue) {
-        try {
-          setDoctorRoster(JSON.parse(e.newValue));
-        } catch {}
-      }
-    };
-    window.addEventListener('storage', handleStorage);
-
     return () => {
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       clearInterval(intervalId);
-      window.removeEventListener('storage', handleStorage);
     };
   }, [isAuthenticated, currentRole]);
 
@@ -2922,7 +2346,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             password: ''
           } : s);
           try {
-            localStorage.setItem(`${STORAGE_PREFIX}STAFF`, JSON.stringify(stripPasswordsFromStaffList(next)));
           } catch {}
           return next;
         });
@@ -3054,7 +2477,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setStaff(prev => {
           const next = prev.map(s => (s.id === targetStaff.id ? updatedStaffRecord : s));
           try {
-            localStorage.setItem(`${STORAGE_PREFIX}STAFF`, JSON.stringify(stripPasswordsFromStaffList(next)));
           } catch {}
           return next;
         });
@@ -3240,7 +2662,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         return o;
       });
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(updated));
       } catch (e) {}
       pushCurrentStateToCloud({ orders: updated });
       return updated;
@@ -3298,7 +2719,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     const currentSaved: string[] = (() => {
       try {
-        const s = localStorage.getItem(`${STORAGE_PREFIX}DELETED_ORDER_IDS`);
+        const s = null;
         return s ? JSON.parse(s) : [];
       } catch {
         return [];
@@ -3308,7 +2729,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const newDeletedIds = Array.from(new Set([...currentSaved, ...deletedOrderIds, ...idsToBlacklist]));
     setDeletedOrderIds(newDeletedIds);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}DELETED_ORDER_IDS`, JSON.stringify(newDeletedIds));
     } catch (e) {
       console.warn(e);
     }
@@ -3324,7 +2744,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setAllOrders(prev => {
       const updated = prev.filter(o => !isOrderBlacklisted(o.id, o.invoiceNumber, o.barcode, tombstoneSet));
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(updated));
       } catch (e) {
         console.warn(e);
       }
@@ -3367,7 +2786,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         return o;
       });
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(updated));
       } catch (e) {}
       return updated;
     });
@@ -3424,7 +2842,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setDeletedPatientIds(prev => {
       const currentSaved: string[] = (() => {
         try {
-          const s = localStorage.getItem(`${STORAGE_PREFIX}DELETED_PATIENT_IDS`);
+          const s = null;
           return s ? JSON.parse(s) : [];
         } catch {
           return [];
@@ -3432,7 +2850,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       })();
       const newDeleted = Array.from(new Set([...currentSaved, ...prev, ...idsToBlacklist]));
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}DELETED_PATIENT_IDS`, JSON.stringify(newDeleted));
       } catch (e) {}
       return newDeleted;
     });
@@ -3440,7 +2857,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setPatients(prev => {
       const updated = prev.filter(p => !idsToBlacklist.includes(p.id) && (!(p as any).uhid || !idsToBlacklist.includes((p as any).uhid)));
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}PATIENTS`, JSON.stringify(updated));
       } catch (e) {}
       pushCurrentStateToCloud({ patients: updated });
       return updated;
@@ -3450,7 +2866,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setAllOrders(prev => {
       const updated = prev.filter(o => !idsToBlacklist.includes(o.patientId) && (!o.patient?.id || !idsToBlacklist.includes(o.patient.id)) && (!(o.patient as any)?.uhid || !idsToBlacklist.includes((o.patient as any).uhid)));
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(updated));
       } catch (e) {}
       return updated;
     });
@@ -3464,7 +2879,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         return true;
       });
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}APPOINTMENTS`, JSON.stringify(updated));
       } catch (e) {}
       return updated;
     });
@@ -3535,13 +2949,11 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const newDeleted = Array.from(new Set([...deletedExpenseIds, ...idsToBlacklist]));
     setDeletedExpenseIds(newDeleted);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}DELETED_EXPENSE_IDS`, JSON.stringify(newDeleted));
     } catch (e) {}
 
     setAllExpenses(prev => {
       const updated = prev.filter(e => !idsToBlacklist.includes(e.id) && (!e.receiptNo || !idsToBlacklist.includes(e.receiptNo)));
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}EXPENSES`, JSON.stringify(updated));
       } catch (e) {}
       pushCurrentStateToCloud({ expenses: updated });
       return updated;
@@ -3579,37 +2991,30 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   // Sync state changes to localStorage
   useEffect(() => {
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}REFERRERS`, JSON.stringify(referrers));
     } catch {}
   }, [referrers]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}PATIENTS`, JSON.stringify(patients));
     } catch {}
   }, [patients]);
 
   useEffect(() => {
-    localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(allOrders));
   }, [allOrders]);
 
   useEffect(() => {
     reportsRef.current = reports;
-    localStorage.setItem(`${STORAGE_PREFIX}REPORTS`, JSON.stringify(reports));
   }, [reports]);
 
   useEffect(() => {
     staffRef.current = staff;
-    localStorage.setItem(`${STORAGE_PREFIX}STAFF`, JSON.stringify(staff));
   }, [staff]);
 
   useEffect(() => {
-    localStorage.setItem(`${STORAGE_PREFIX}EXPENSES`, JSON.stringify(allExpenses));
   }, [allExpenses]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}APPOINTMENTS`, JSON.stringify(allAppointments));
     } catch (e) {
       console.warn(e);
     }
@@ -3880,7 +3285,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       referrersRef.current = next;
       setReferrers(next);
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}REFERRERS`, JSON.stringify(next));
       } catch {}
       syncReferringDoctorToGoogleSheets(approvedToSync).catch(() => {});
       logActivity('DOCTOR_APPROVED', `Approved doctor ${approvedToSync.name} into roster`, { doctorId: id });
@@ -3909,7 +3313,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       referrersRef.current = next;
       setReferrers(next);
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}REFERRERS`, JSON.stringify(next));
       } catch {}
       syncReferringDoctorToGoogleSheets(updatedDocToSync).catch(() => {});
       logActivity('DOCTOR_REGISTERED', `Updated details for doctor ${(updatedDocToSync as ReferringDoctor).name}`, { doctorId: id });
@@ -3932,7 +3335,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       referrersRef.current = next;
       setReferrers(next);
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}REFERRERS`, JSON.stringify(next));
       } catch {}
       syncReferringDoctorToGoogleSheets(rejectedDoc).catch(() => {});
       logActivity('DOCTOR_APPROVED', `Rejected doctor approval for ${(rejectedDoc as ReferringDoctor).name}`, { doctorId: id });
@@ -3949,14 +3351,12 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const newDeleted = Array.from(new Set([...deletedReferrerIds, ...idsToBlacklist]));
     setDeletedReferrerIds(newDeleted);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}DELETED_REFERRER_IDS`, JSON.stringify(newDeleted));
     } catch (e) {}
 
     const next = referrersRef.current.filter(d => !idsToBlacklist.includes(d.id) && (!match?.name || d.name !== match.name));
     referrersRef.current = next;
     setReferrers(next);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}REFERRERS`, JSON.stringify(next));
     } catch (e) {}
     pushCurrentStateToCloud({ referrers: next });
     logActivity('DELETION_APPROVED', `Deleted referring doctor ${match?.name || id}`, { doctorId: id });
@@ -3988,7 +3388,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       referrersRef.current = next;
       setReferrers(next);
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}REFERRERS`, JSON.stringify(next));
       } catch {}
       syncReferringDoctorToGoogleSheets(updatedDoc).catch(() => {});
       logActivity('DOCTOR_APPROVED', `Updated commission for ${(updatedDoc as ReferringDoctor).name} to ${safePct}%`, { doctorId: id });
@@ -4028,7 +3427,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       referrersRef.current = next;
       setReferrers(next);
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}REFERRERS`, JSON.stringify(next));
       } catch {}
       syncReferringDoctorToGoogleSheets(updatedDoc).catch(() => {});
       logActivity('PAYMENT_RECEIVED', `Recorded payout of ₹${cleanAmount.toLocaleString()} to ${(updatedDoc as ReferringDoctor).name}`, { doctorId: id, amount: cleanAmount });
@@ -4113,14 +3511,12 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const newDeleted = Array.from(new Set([...deletedRosterRef.current, ...idsToBlacklist]));
     setDeletedDoctorRosterIds(newDeleted);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}DELETED_DOCTOR_ROSTER_IDS`, JSON.stringify(newDeleted));
     } catch {}
 
     const next = rosterRef.current.filter(d => !idsToBlacklist.includes(d.id) && (!match?.name || d.name !== match.name));
     rosterRef.current = next;
     setDoctorRoster(next);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}DOCTOR_ROSTER`, JSON.stringify(next));
     } catch {}
     if (match) {
       logActivity('DELETION_APPROVED', `Removed ${match.name} from Doctor Roster`, { doctorId: id });
@@ -4226,20 +3622,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const dd = String(now.getDate()).padStart(2, '0');
     const dateStr = `${yy}${mm}${dd}`;
 
-    let allKnownPatientsList = [...patients];
-    try {
-      const savedPat = localStorage.getItem(`${STORAGE_PREFIX}PATIENTS`);
-      if (savedPat) {
-        const parsed = JSON.parse(savedPat);
-        if (Array.isArray(parsed)) {
-          parsed.forEach((sp: Patient) => {
-            if (!allKnownPatientsList.some(p => p.id === sp.id)) {
-              allKnownPatientsList.push(sp);
-            }
-          });
-        }
-      }
-    } catch {}
+    const allKnownPatientsList = [...patients];
 
     const todayPatients = allKnownPatientsList.filter(p => (p.id || '').includes(dateStr));
     let nextPatSeq = todayPatients.length + 1;
@@ -4386,7 +3769,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     appointmentsRef.current = next;
     setAllAppointments(next);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}APPOINTMENTS`, JSON.stringify(next));
     } catch (e) {
       console.warn(e);
     }
@@ -4426,7 +3808,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     appointmentsRef.current = next;
     setAllAppointments(next);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}APPOINTMENTS`, JSON.stringify(next));
     } catch {}
     syncAppointmentToGoogleSheets(mod).catch(() => {});
     triggerDebouncedFullBackupToSheets(1000);
@@ -4453,7 +3834,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         return a;
       });
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}APPOINTMENTS`, JSON.stringify(updated));
       } catch (e) {}
       pushCurrentStateToCloud({ appointments: updated });
       return updated;
@@ -4470,13 +3850,11 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const newDeleted = Array.from(new Set([...deletedAppointmentIds, appointmentId]));
     setDeletedAppointmentIds(newDeleted);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}DELETED_APPOINTMENT_IDS`, JSON.stringify(newDeleted));
     } catch (e) {}
 
     setAllAppointments(prev => {
       const next = prev.filter(a => a.id !== appointmentId);
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}APPOINTMENTS`, JSON.stringify(next));
       } catch (e) {}
       pushCurrentStateToCloud({ appointments: next });
       return next;
@@ -4583,18 +3961,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       formFRef?: string;
     };
   }): DiagnosticOrder => {
-    let patient = directPatient || patients.find(p => p.id === patientId);
-    if (!patient && patientId) {
-      try {
-        const saved = localStorage.getItem(`${STORAGE_PREFIX}PATIENTS`);
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          patient = parsed.find((p: Patient) => p.id === patientId);
-        }
-      } catch (e) {
-        console.warn(e);
-      }
-    }
+    const patient = directPatient || patients.find(p => p.id === patientId);
     const resolvedPatient: Patient = patient || {
       id: patientId,
       name: 'Patient',
@@ -4703,32 +4070,9 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const dd = String(orderDateObj.getDate()).padStart(2, '0');
     const datePrefix = `ATLS${yy}${mm}${dd}.`;
 
-    // 1. Gather all known orders across memory and localStorage
-    let allOrdersSources: DiagnosticOrder[] = [...allOrders];
-    try {
-      const savedOrders = localStorage.getItem(`${STORAGE_PREFIX}ORDERS`);
-      if (savedOrders) {
-        const parsed = JSON.parse(savedOrders);
-        if (Array.isArray(parsed)) {
-          parsed.forEach((po: DiagnosticOrder) => {
-            if (!allOrdersSources.some(o => o.id === po.id || o.invoiceNumber === po.invoiceNumber)) {
-              allOrdersSources.push(po);
-            }
-          });
-        }
-      }
-    } catch {}
-
-    // 2. Read persistent monotonic counter for target date
-    let persistentSeq = 0;
-    try {
-      const savedCounter = localStorage.getItem(`${STORAGE_PREFIX}LAST_INV_SEQ_${datePrefix}`);
-      if (savedCounter) {
-        persistentSeq = parseInt(savedCounter, 10) || 0;
-      }
-    } catch {}
-
-    let nextInvSeq = Math.max(1, persistentSeq + 1);
+    // Gather all known orders from live Google Sheets state in memory
+    const allOrdersSources: DiagnosticOrder[] = [...ordersRef.current];
+    let nextInvSeq = 1;
     allOrdersSources.forEach(o => {
       if (o.invoiceNumber) {
         let rawNum = o.invoiceNumber;
@@ -4762,7 +4106,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     // 4. Save updated monotonic sequence
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}LAST_INV_SEQ_${datePrefix}`, String(nextInvSeq));
     } catch {}
 
     const invoiceNumber = candidateInvoice;
@@ -4771,14 +4114,13 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     // Ensure this newly generated active invoice is removed from any deletion blacklist or tombstones
     try {
-      const savedDel = localStorage.getItem(`${STORAGE_PREFIX}DELETED_ORDER_IDS`);
+      const savedDel = null;
       if (savedDel) {
         const arr: string[] = JSON.parse(savedDel);
         const filtered = arr.filter(x => {
           const l = String(x).toLowerCase().trim();
           return l !== candidateInvoice.toLowerCase() && l !== orderId.toLowerCase();
         });
-        localStorage.setItem(`${STORAGE_PREFIX}DELETED_ORDER_IDS`, JSON.stringify(filtered));
         setDeletedOrderIds(filtered);
       }
     } catch {}
@@ -4859,7 +4201,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     const nextOrders = sortOrdersChronologicallyDescending([newOrder, ...allOrders]);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(nextOrders));
     } catch (e) {
       console.warn(e);
     }
@@ -4908,7 +4249,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               return resolvedOrd;
             });
             try {
-              localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(updated));
             } catch {}
             return updated;
           });
@@ -4993,7 +4333,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       ordersRef.current = next;
       setAllOrders(next);
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(next));
       } catch {}
       logActivity(
         'ORDER_REFUNDED',
@@ -5004,7 +4343,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         if (res.success && res.verified === true) {
           setAllOrders(prev => {
             const mapped = prev.map(o => (o.id === updatedRefundOrder?.id ? { ...o, syncedToGoogleSheets: true } : o));
-            try { localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(mapped)); } catch {}
             return mapped;
           });
         }
@@ -5040,7 +4378,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     ordersRef.current = sortedNext;
     setAllOrders(sortedNext);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(sortedNext));
     } catch {}
     logActivity('SAMPLE_COLLECTED', `Sample collected for Order #${updatedOrder.invoiceNumber} by ${collector}`, { orderId: updatedOrder.id, collector });
     syncOrderToGoogleSheets(updatedOrder, updatedOrder.centerCode || selectedCenter.code, true).then(res => {
@@ -5048,7 +4385,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setAllOrders(prev => {
           const syncedNext = prev.map(o => (o.id === updatedOrder?.id ? { ...o, syncedToGoogleSheets: true } : o));
           try {
-            localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(syncedNext));
           } catch {}
           return syncedNext;
         });
@@ -5086,14 +4422,12 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     ordersRef.current = sortedNext;
     setAllOrders(sortedNext);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(sortedNext));
     } catch {}
     logActivity('SAMPLE_REJECTED', `Sample rejected for Order #${updatedOrder.invoiceNumber} by ${collector}: ${cleanReason}`, { orderId: updatedOrder.id, reason: cleanReason });
     syncOrderToGoogleSheets(updatedOrder, updatedOrder.centerCode || selectedCenter.code, true).then(res => {
       if (res.success && res.verified === true) {
         setAllOrders(prev => {
           const syncedNext = prev.map(o => (o.id === updatedOrder?.id ? { ...o, syncedToGoogleSheets: true } : o));
-          try { localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(syncedNext)); } catch {}
           return syncedNext;
         });
       }
@@ -5192,7 +4526,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       ordersRef.current = sortedNext;
       setAllOrders(sortedNext);
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(sortedNext));
       } catch (e) {
         console.warn(e);
       }
@@ -5208,7 +4541,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           setAllOrders(prev => {
             const syncedNext = prev.map(o => (o.id === updatedOrderRecord?.id ? { ...o, syncedToGoogleSheets: true } : o));
             try {
-              localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(syncedNext));
             } catch (e) {}
             return syncedNext;
           });
@@ -5265,7 +4597,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     ordersRef.current = sortedNext;
     setAllOrders(sortedNext);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(sortedNext));
     } catch {}
 
     syncOrderToGoogleSheets(updatedOrder, updatedOrder.centerCode || selectedCenter.code, true).then(res => {
@@ -5273,7 +4604,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setAllOrders(prev => {
           const syncedNext = prev.map(o => (o.id === updatedOrder?.id ? { ...o, syncedToGoogleSheets: true } : o));
           try {
-            localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(syncedNext));
           } catch {}
           return syncedNext;
         });
@@ -5338,7 +4668,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     ordersRef.current = sortedNext;
     setAllOrders(sortedNext);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(sortedNext));
     } catch {}
 
     logActivity('PAYMENT_RECEIVED', `Received ₹${appliedAdd} payment (${paymentMode}) for Bill #${updatedOrder.invoiceNumber}`, { orderId: updatedOrder.id, additionalAmount: appliedAdd, paymentMode });
@@ -5348,7 +4677,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setAllOrders(prev => {
           const syncedNext = prev.map(o => (o.id === updatedOrder?.id ? { ...o, syncedToGoogleSheets: true } : o));
           try {
-            localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(syncedNext));
           } catch {}
           return syncedNext;
         });
@@ -5438,7 +4766,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     reportsRef.current = nextReports;
     setReports(nextReports);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}REPORTS`, JSON.stringify(nextReports));
     } catch {}
     scheduleReportCloudSync(fullReport);
 
@@ -5501,7 +4828,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     reportsRef.current = nextReports;
     setReports(nextReports);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}REPORTS`, JSON.stringify(nextReports));
     } catch {}
     scheduleReportCloudSync(updatedReport);
 
@@ -5569,7 +4895,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     reportsRef.current = nextReports;
     setReports(nextReports);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}REPORTS`, JSON.stringify(nextReports));
     } catch {}
     scheduleReportCloudSync(amendedReport);
 
@@ -5632,7 +4957,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (updatedDispatchedOrder) {
       ordersRef.current = nextOrders;
       setAllOrders(nextOrders);
-      try { localStorage.setItem(`${STORAGE_PREFIX}ORDERS`, JSON.stringify(nextOrders)); } catch {}
       syncOrderToGoogleSheets(updatedDispatchedOrder, updatedDispatchedOrder.centerCode || selectedCenter.code, true).catch(() => {});
     }
 
@@ -5659,7 +4983,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     staffRef.current = nextStaff;
     setStaff(nextStaff);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}STAFF`, JSON.stringify(stripPasswordsFromStaffList(nextStaff)));
     } catch {}
     syncStaffToGoogleSheets({ ...employeeData, id: newEmp.id }).catch(() => {});
     triggerDebouncedFullBackupToSheets(1000);
@@ -5678,14 +5001,12 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const newDeleted = Array.from(new Set([...deletedStaffRef.current, ...idsToBlacklist]));
     setDeletedStaffIds(newDeleted);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}DELETED_STAFF_IDS`, JSON.stringify(newDeleted));
     } catch {}
 
     const next = staffRef.current.filter(s => !idsToBlacklist.includes(s.id) && (!match?.username || s.username !== match.username));
     staffRef.current = next;
     setStaff(next);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}STAFF`, JSON.stringify(stripPasswordsFromStaffList(next)));
     } catch {}
     logActivity('STAFF_LOGOUT', `Removed staff member ${match?.name || id}`, { staffId: id });
 
@@ -5765,7 +5086,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     staffRef.current = cleaned;
     setStaff(cleaned);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}STAFF`, JSON.stringify(cleaned));
     } catch {}
 
     const target = cleaned.find(e => e.id === id) ||
@@ -5805,7 +5125,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     staffRef.current = nextStaff;
     setStaff(nextStaff);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}STAFF`, JSON.stringify(stripPasswordsFromStaffList(nextStaff)));
     } catch {}
 
     setAttendanceLogs(prev => prev.map(att => {
@@ -5829,18 +5148,15 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     });
   };
 
-  const clearActivities = () => { setActivities([]); try { localStorage.setItem(`${STORAGE_PREFIX}ACTIVITIES`, "[]"); } catch (e) {} };
   const deleteAttendanceLog = (logId: string) => {
     const newDeleted = Array.from(new Set([...deletedAttendanceIds, logId]));
     setDeletedAttendanceIds(newDeleted);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}DELETED_ATTENDANCE_IDS`, JSON.stringify(newDeleted));
     } catch (e) {}
 
     setAttendanceLogs(prev => {
       const updated = prev.filter(a => a.id !== logId);
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}ATTENDANCE`, JSON.stringify(updated));
       } catch (e) {
         console.warn(e);
       }
@@ -5860,7 +5176,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setAllExpenses(prev => {
       const next = [newExp, ...prev];
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}EXPENSES`, JSON.stringify(next));
       } catch (e) {
         console.warn(e);
       }
@@ -5877,7 +5192,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setAllExpenses(prev => {
           const next = prev.map(e => (e.id === newExp.id ? { ...e, syncedToGoogleSheets: true } : e));
           try {
-            localStorage.setItem(`${STORAGE_PREFIX}EXPENSES`, JSON.stringify(next));
           } catch (e) {}
           return next;
         });
@@ -5895,7 +5209,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setTests(prev => {
       const next = [newT, ...prev];
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}TESTS`, JSON.stringify(next));
       } catch (e) {}
       return next;
     });
@@ -5973,13 +5286,11 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const newDeleted = Array.from(new Set([...deletedTestIds, ...idsToBlacklist]));
     setDeletedTestIds(newDeleted);
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}DELETED_TEST_IDS`, JSON.stringify(newDeleted));
     } catch (e) {}
 
     setTests(prev => {
       const next = prev.filter(item => !idsToBlacklist.includes(item.id) && (!item.code || !idsToBlacklist.includes(item.code)));
       try {
-        localStorage.setItem(`${STORAGE_PREFIX}TESTS`, JSON.stringify(next));
       } catch (e) {}
       return next;
     });
@@ -6082,6 +5393,10 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setAttendanceLogs([]);
     setDoctorRoster([]);
     pullOrdersFromGoogleSheets(true).catch(() => {});
+  };
+
+  const clearActivities = () => {
+    setActivities([]);
   };
 
   const contextValue = useMemo<DiagnosticContextType>(() => ({
