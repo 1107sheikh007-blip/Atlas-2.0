@@ -237,10 +237,7 @@ export const postToGoogleAppsScript = async (payload: SyncPayload): Promise<Sync
     };
   }
 
-  const maxAttempts =
-    payload.action === 'SYNC_ACTIVITY' || payload.action === 'AUTHENTICATE_STAFF' || payload.action === 'PATIENT_LOOKUP'
-      ? 1
-      : 3;
+  const maxAttempts = payload.action === 'SYNC_ACTIVITY' ? 1 : 3;
   let lastErrorMsg = '';
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {

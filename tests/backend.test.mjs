@@ -335,3 +335,36 @@ test('backend: tombstones track STAFF/DOCTOR/ROSTER and SYNC_TEST_CATALOG blocks
   assert.equal(wipeAttempt.status, 'ERROR');
   assert.equal(catalogSheet.getLastRow(), 2);
 });
+
+test('backend: AUTHENTICATE_STAFF & PATIENT_LOOKUP do not block when write lock is busy', () => {
+  const { sandbox } = createMockSpreadsheetHarness();
+  sandbox.LockService = {
+    getScriptLock: () => ({
+      tryLock: () => false,
+      waitLock: () => {},
+      releaseLock: () => {}
+    })
+  };
+
+  const loginRes = JSON.parse(
+    sandbox.doPost({
+      postData: { contents: JSON.stringify({ action: 'AUTHENTICATE_STAFF', username: 'admin', password: 'MOSH@97' }) }
+    }).getContent()
+  );
+  assert.equal(loginRes.status, 'SUCCESS');
+  assert.ok(loginRes.token);
+
+  const lookupRes = JSON.parse(
+    sandbox.doPost({
+      postData: { contents: JSON.stringify({ action: 'PATIENT_LOOKUP', query: 'BAD', phone: '00000' }) }
+    }).getContent()
+  );
+  assert.notEqual(lookupRes.code, 'LOCK_TIMEOUT');
+
+  const writeRes = JSON.parse(
+    sandbox.doPost({
+      postData: { contents: JSON.stringify({ action: 'SYNC_TEST_CATALOG', token: loginRes.token, tests: [] }) }
+    }).getContent()
+  );
+  assert.equal(writeRes.code, 'LOCK_TIMEOUT');
+});

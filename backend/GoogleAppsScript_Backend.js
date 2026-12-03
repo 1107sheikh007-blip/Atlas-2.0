@@ -678,21 +678,8 @@ function doGet(e) {
 // ==========================================
 
 function doPost(e) {
-  var lock = LockService.getScriptLock();
+  var lock = null;
   var hasLock = false;
-  try {
-    hasLock = lock.tryLock(15000);
-  } catch (err) {
-    hasLock = false;
-  }
-  if (!hasLock) {
-    return createJsonResponse({
-      status: "ERROR",
-      code: "LOCK_TIMEOUT",
-      message: "Google Sheets write lock busy due to concurrent traffic. Please retry."
-    });
-  }
-
   try {
     if (!e || !e.postData || !e.postData.contents) {
       return createJsonResponse({ status: "ERROR", message: "Empty payload received." });
@@ -702,7 +689,18 @@ function doPost(e) {
     var action = payload.action ? payload.action.toUpperCase() : "TEST_CONNECTION";
     var ss = SpreadsheetApp.getActiveSpreadsheet();
 
-    // 0. PUBLIC AUTHENTICATION & PATIENT LOOKUP ENDPOINTS
+    // 0. PUBLIC READ-ONLY AUTHENTICATION & PATIENT LOOKUP ENDPOINTS (Never wait on write lock)
+    if (action === "TEST_CONNECTION") {
+      return createJsonResponse({
+        status: "SUCCESS",
+        application: APP_NAME,
+        version: APP_VERSION,
+        spreadsheetId: ss.getId(),
+        spreadsheetName: ss.getName(),
+        timestamp: new Date().toISOString()
+      });
+    }
+
     if (action === "AUTHENTICATE_STAFF" || action === "LOGIN") {
       var authResult = authenticateStaff_(ss, payload.username, payload.password);
       if (authResult.success) {
@@ -723,7 +721,7 @@ function doPost(e) {
       return createJsonResponse(performPatientLookup_(ss, payload.query, payload.phone));
     }
 
-    // Require valid authenticated staff token for ALL data-mutating POST actions
+    // Require valid authenticated staff token BEFORE acquiring write lock
     var postAuth = verifyAuthToken_(payload.token || (e.parameter && e.parameter.token));
     if (!postAuth) {
       return createJsonResponse({
@@ -734,6 +732,21 @@ function doPost(e) {
     }
     var postIsSuperAdmin = postAuth.role === "SUPER_ADMIN";
     var postPerms = postAuth.permissions || {};
+
+    // Acquire script write lock ONLY for authenticated data-mutating POST actions
+    lock = LockService.getScriptLock();
+    try {
+      hasLock = lock.tryLock(25000);
+    } catch (errLock) {
+      hasLock = false;
+    }
+    if (!hasLock) {
+      return createJsonResponse({
+        status: "ERROR",
+        code: "LOCK_TIMEOUT",
+        message: "Google Sheets write lock busy due to concurrent traffic. Please retry."
+      });
+    }
 
     // 1. INITIALIZE ALL SHEETS & FORMATTING
     if (action === "INITIALIZE_SHEETS") {
@@ -1668,7 +1681,7 @@ function doPost(e) {
   } catch (err) {
     return createJsonResponse({ status: "ERROR", message: err.toString(), stack: err.stack });
   } finally {
-    if (hasLock) {
+    if (hasLock && lock) {
       try { lock.releaseLock(); } catch(eLock) {}
     }
   }
