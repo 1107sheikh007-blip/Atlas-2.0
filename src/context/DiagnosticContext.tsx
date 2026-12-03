@@ -1174,6 +1174,16 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     } catch {}
   };
 
+  const syncDirtyOrderEditsFromStorage = () => {
+    const stored = loadPersistentOrderEdits();
+    stored.forEach((v, k) => {
+      const existing = dirtyOrderUpdatesRef.current.get(k);
+      if (!existing || v.timestamp > existing.timestamp) {
+        dirtyOrderUpdatesRef.current.set(k, v);
+      }
+    });
+  };
+
   // In-memory & localStorage-backed cache tracking recently modified staff, order, and report records to lock them from stale background overwrites
   const dirtyStaffUpdatesRef = React.useRef<Map<string, { staff: StaffEmployee; timestamp: number }>>(new Map());
   const dirtyOrderUpdatesRef = React.useRef<Map<string, { order: DiagnosticOrder; timestamp: number }>>(loadPersistentOrderEdits());
@@ -1674,6 +1684,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       failedCount += delFlush.remaining;
 
       // 1. Sync pending orders directly to Google Sheets (reading live refs so interval closures never use stale mount arrays)
+      syncDirtyOrderEditsFromStorage();
       const liveOrdersList = ordersRef.current;
       const syncedOrderKeys = new Set<string>();
       const pendingOrdersToSync: DiagnosticOrder[] = [];
@@ -1710,7 +1721,8 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             else failedCount++;
 
             if (verifiedByCloud || invChanged) {
-              setAllOrders(prev => {
+              syncDirtyOrderEditsFromStorage();
+            setAllOrders(prev => {
                 const mapped = prev.map(o => {
                   if (o.id !== ord.id) return o;
                   const updatedOrd: DiagnosticOrder = invChanged
@@ -2098,6 +2110,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                 return !isOrderBlacklisted(o.id, o.invoiceNumber, o.barcode, liveDelOrders);
               });
 
+            syncDirtyOrderEditsFromStorage();
             setAllOrders(prev => {
               const sanitizedSheetOrders = sanitizeOrdersCollection(cleanSheetOrders, availablePatients).map((so: DiagnosticOrder) => {
                 const matched = cleanSheetOrders.find(
@@ -2722,9 +2735,22 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     // 4. Instant cross-tab sync on the same computer via localStorage event
     const handleStorage = (e: StorageEvent) => {
+      if (e.key === `${STORAGE_PREFIX}PENDING_ORDER_EDITS`) {
+        syncDirtyOrderEditsFromStorage();
+      }
       if (e.key === `${STORAGE_PREFIX}ORDERS` && e.newValue) {
         try {
-          setAllOrders(JSON.parse(e.newValue));
+          syncDirtyOrderEditsFromStorage();
+          const parsedOrders: DiagnosticOrder[] = JSON.parse(e.newValue);
+          if (Array.isArray(parsedOrders)) {
+            const overlaid = parsedOrders.map(ord => {
+              const d =
+                dirtyOrderUpdatesRef.current.get(String(ord.id || '').trim().toLowerCase()) ||
+                dirtyOrderUpdatesRef.current.get(String(ord.invoiceNumber || '').trim().toLowerCase());
+              return d && d.order ? { ...ord, ...d.order } : ord;
+            });
+            setAllOrders(overlaid);
+          }
         } catch {}
       }
       if (e.key === `${STORAGE_PREFIX}PATIENTS` && e.newValue) {
