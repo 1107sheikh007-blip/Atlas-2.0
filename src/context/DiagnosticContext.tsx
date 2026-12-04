@@ -272,6 +272,8 @@ interface DiagnosticContextType {
 
   // Network & Offline Status
   isOnline: boolean;
+  isInitialCloudLoading: boolean;
+  initialCloudError: string | null;
   unsyncedOrdersCount: number;
   syncOfflineQueue: () => Promise<{ syncedCount: number; failedCount: number }>;
   pullOrdersFromGoogleSheets: (forceNotify?: boolean) => Promise<{ success: boolean; count: number; message: string }>;
@@ -301,6 +303,7 @@ export const normalizeDocNameKey = (name?: string) => {
     if (raw.includes('deepak') && (raw.includes('geeta') || raw.includes('gita'))) return 'deepakgitabhawan';
     if (raw.includes('irfan') && (raw.includes('thyro') || raw.includes('cear') || raw.includes('care'))) return 'irfanthyrocare';
     if (raw.includes('loyal') && raw.includes('multi')) return 'loyalmultispeciality';
+    if (raw.includes('bano') && (raw.includes('madam') || raw.includes('medam'))) return 'banomadam';
     if (raw.includes('femida') || raw.includes('fehmida')) return 'femidaaasha';
   return raw;
 };
@@ -1372,6 +1375,9 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const [lastCloudSyncTime, setLastCloudSyncTime] = useState<string>(new Date().toISOString());
   const [cloudSyncStatus, setCloudSyncStatus] = useState<'SYNCED' | 'SYNCING' | 'OFFLINE'>('SYNCED');
+  const [isInitialCloudLoading, setIsInitialCloudLoading] = useState<boolean>(() => Boolean(currentUser && currentUser.role !== 'PATIENT'));
+  const [initialCloudError, setInitialCloudError] = useState<string | null>(null);
+  const hasLoadedCloudOnceRef = React.useRef<boolean>(false);
 
   const pushCurrentStateToCloud = async (_overrides?: any) => {
     // Hardwired directly to Google Sheets - zero third-party cloud hub dependency
@@ -1438,6 +1444,9 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
 
     const execPull = async (): Promise<{ success: boolean; count: number; message: string }> => {
+      if (!hasLoadedCloudOnceRef.current) {
+        setIsInitialCloudLoading(true);
+      }
       try {
         // Always flush queued deletions before fetching cloud snapshot
         await flushPendingDeletes();
@@ -1445,8 +1454,20 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         const sheetRes = await fetchOrdersAndDataFromGoogleSheets();
         if (sheetRes.unauthorized) {
           setCloudSyncStatus('OFFLINE');
+          if (!hasLoadedCloudOnceRef.current) {
+            setInitialCloudError(sheetRes.message || 'Session expired — please sign in again');
+          }
           return { success: false, count: 0, message: sheetRes.message || 'Session expired — please sign in again' };
         }
+        if (!sheetRes.success) {
+          setCloudSyncStatus('OFFLINE');
+          if (!hasLoadedCloudOnceRef.current) {
+            setInitialCloudError(sheetRes.message || 'Unable to load records from Google Sheets');
+          }
+          return { success: false, count: 0, message: sheetRes.message || 'Failed to fetch from Google Sheets' };
+        }
+        hasLoadedCloudOnceRef.current = true;
+        setInitialCloudError(null);
         let totalNewOrUpdated = 0;
 
         // Merge cloud-level Deleted_Tombstones with local tombstones so deletions never resurrect across devices
@@ -1583,7 +1604,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
             const preSanitized = sanitizeOrdersCollection(rawWithSoftDeleteFlags, availablePatients);
             // Re-attach soft-deletion metadata post-sanitization in case sanitizeOrderRecord trimmed custom fields
-            const cleanSheetOrders = preSanitized
+            const sanitizedSheetOrders = preSanitized
               .map((o: any, idx: number) => {
                 const orig = rawWithSoftDeleteFlags.find(
                   (r: any) =>
@@ -1613,22 +1634,6 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
             syncDirtyOrderEditsFromStorage();
             setAllOrders(prev => {
-              const sanitizedSheetOrders = sanitizeOrdersCollection(cleanSheetOrders, availablePatients).map((so: DiagnosticOrder) => {
-                const matched = cleanSheetOrders.find(
-                  (c: any) => String(c.id || '').toLowerCase() === String(so.id || '').toLowerCase() || String(c.invoiceNumber || '').toLowerCase() === String(so.invoiceNumber || '').toLowerCase()
-                );
-                if (matched?.isDeleted && matched?.deletionPendingApproval) {
-                  return {
-                    ...so,
-                    isDeleted: true,
-                    deletionPendingApproval: true,
-                    deletionReason: matched.deletionReason,
-                    deletedBy: matched.deletedBy,
-                    deletedAt: matched.deletedAt
-                  };
-                }
-                return so;
-              });
               const sheetMap = new Map<string, DiagnosticOrder>();
 
               sanitizedSheetOrders.forEach(so => {
@@ -1672,6 +1677,8 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                     (Array.isArray(so.tests) ? so.tests.length : 0) === (Array.isArray(dOrd.tests) ? dOrd.tests.length : 0) &&
                     testSig(so.tests) === testSig(dOrd.tests);
                   const sameDel = Boolean(so.isDeleted) === Boolean(dOrd.isDeleted) && Boolean(so.deletionPendingApproval) === Boolean(dOrd.deletionPendingApproval);
+                  const sameRefund = (Number(so.refundAmount) || 0) === (Number(dOrd.refundAmount) || 0);
+                  const sameRefundMode = String(so.refundMode || '').trim().toLowerCase() === String(dOrd.refundMode || '').trim().toLowerCase();
 
                   const hasSheetCaughtUp = (
                     sheetPaid === dirtyPaid &&
@@ -1689,7 +1696,9 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                     sameDiscReason &&
                     sameDate &&
                     sameTests &&
-                    sameDel
+                    sameDel &&
+                    sameRefund &&
+                    sameRefundMode
                   );
 
                   if (hasSheetCaughtUp) {
@@ -1757,7 +1766,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             const pMap = new Map<string, Patient>();
             (sheetRes.patients || []).forEach((p: Patient) => {
               const k = String(p.id || '').trim().toLowerCase();
-              if (k && !liveDelPatients.has(k)) pMap.set(k, p);
+              if (k && !liveDelPatients.has(k)) pMap.set(k, { ...p, syncedToGoogleSheets: true });
             });
             prev.forEach(lp => {
               const k = String(lp.id || '').trim().toLowerCase();
@@ -1780,7 +1789,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             const eMap = new Map<string, OperatingExpense>();
             (sheetRes.expenses || []).forEach((e: OperatingExpense) => {
               const k = String(e.id || '').trim().toLowerCase();
-              if (k && !liveDelExpenses.has(k)) eMap.set(k, e);
+              if (k && !liveDelExpenses.has(k)) eMap.set(k, { ...e, syncedToGoogleSheets: true });
             });
             prev.forEach(le => {
               const k = String(le.id || '').trim().toLowerCase();
@@ -1882,8 +1891,9 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               if (k && !liveDelAppointments.has(k)) {
                 aMap.set(k, {
                   ...a,
-                  appointmentTime: a.appointmentTime ? convert24To12HourTime(a.appointmentTime) : a.appointmentTime
-                });
+                  appointmentTime: a.appointmentTime ? convert24To12HourTime(a.appointmentTime) : a.appointmentTime,
+                  syncedToGoogleSheets: true
+                } as PatientAppointment);
               }
             });
             prev.forEach(la => {
@@ -2062,12 +2072,16 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         };
       } catch (err: any) {
         setCloudSyncStatus('OFFLINE');
+        if (!hasLoadedCloudOnceRef.current) {
+          setInitialCloudError(err?.message || 'Unable to reach Google Sheets');
+        }
         return {
           success: false,
           count: 0,
           message: `Failed to pull from Google Sheets: ${err.message || 'Network error'}`
         };
       } finally {
+        setIsInitialCloudLoading(false);
         isPullInFlightRef.current = null;
       }
     };
@@ -2203,9 +2217,10 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
 
     window.addEventListener('focus', handleFocus);
+    window.addEventListener('pageshow', handleFocus);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    // 3. Automated 10-second continuous synchronization loop (sync outbound queue/deletes BEFORE pulling cloud state)
+    // 3. Automated 15-second continuous synchronization loop (sync outbound queue/deletes BEFORE pulling cloud state)
     let isSyncActive = false;
     const intervalId = setInterval(async () => {
       if (navigator.onLine && canSyncCloudData() && !isSyncActive) {
@@ -2219,10 +2234,11 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           isSyncActive = false;
         }
       }
-    }, 10000);
+    }, 15000);
 
     return () => {
       window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('pageshow', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       clearInterval(intervalId);
     };
@@ -3031,6 +3047,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (raw.includes('deepak') && (raw.includes('geeta') || raw.includes('gita'))) return 'deepakgitabhawan';
     if (raw.includes('irfan') && (raw.includes('thyro') || raw.includes('cear') || raw.includes('care'))) return 'irfanthyrocare';
     if (raw.includes('loyal') && raw.includes('multi')) return 'loyalmultispeciality';
+    if (raw.includes('bano') && (raw.includes('madam') || raw.includes('medam'))) return 'banomadam';
     if (raw.includes('femida') || raw.includes('fehmida')) return 'femidaaasha';
     return raw;
   };
@@ -5314,22 +5331,13 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const grossRevenue = activeOrders.reduce((sum, o) => sum + o.subtotal, 0);
     const discountsGiven = activeOrders.reduce((sum, o) => sum + o.discountAmount, 0);
     const netRevenue = grossRevenue - discountsGiven;
-    const collectedAmount = activeOrders.reduce((sum, o) => sum + o.paidAmount, 0);
-    const pendingDueAmount = activeOrders.reduce((sum, o) => sum + o.dueAmount, 0);
     const totalRefunds = activeOrders.reduce((sum, o) => sum + (o.refundAmount || 0), 0);
+    const collectedAmount = activeOrders.reduce((sum, o) => sum + getOrderPaymentSplit(o).netCollected, 0);
+    const pendingDueAmount = activeOrders.reduce((sum, o) => sum + o.dueAmount, 0);
 
-    // Cash and Online breakdown with full split payment support
-    const cashIncome = activeOrders.reduce((sum, o) => {
-      const split = getOrderPaymentSplit(o);
-      const refund = o.refundMode === 'Cash' ? (o.refundAmount || 0) : 0;
-      return sum + Math.max(0, split.cash - refund);
-    }, 0);
-
-    const onlineIncome = activeOrders.reduce((sum, o) => {
-      const split = getOrderPaymentSplit(o);
-      const refund = o.refundMode && o.refundMode !== 'Cash' ? (o.refundAmount || 0) : 0;
-      return sum + Math.max(0, split.online - refund);
-    }, 0);
+    // Net Cash and Online breakdown (handles Split Payments and cross-channel Cash/UPI refunds)
+    const cashIncome = activeOrders.reduce((sum, o) => sum + getOrderPaymentSplit(o).netCash, 0);
+    const onlineIncome = activeOrders.reduce((sum, o) => sum + getOrderPaymentSplit(o).netOnline, 0);
 
     const isCenterManager = currentRole === 'CENTER_MANAGER';
 
@@ -5344,8 +5352,8 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }, 0);
 
     const totalOutflow = totalOperatingExpenses + totalPayrollExpenses;
-    const netProfit = collectedAmount - totalRefunds - totalOutflow;
-    const netRealized = Math.max(0, collectedAmount - totalRefunds);
+    const netProfit = collectedAmount - totalOutflow;
+    const netRealized = Math.max(0, collectedAmount);
     const profitMarginPct = netRealized > 0 ? Math.round((netProfit / netRealized) * 100 * 10) / 10 : 0;
 
     return {
@@ -5511,6 +5519,8 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setActiveReportToView,
     resetAllData,
     isOnline,
+    isInitialCloudLoading,
+    initialCloudError,
     unsyncedOrdersCount,
     syncOfflineQueue,
     pullOrdersFromGoogleSheets,
@@ -5555,6 +5565,8 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     activeReferrerId,
     activeReportToView,
     isOnline,
+    isInitialCloudLoading,
+    initialCloudError,
     unsyncedOrdersCount,
     lastCloudSyncTime,
     cloudSyncStatus

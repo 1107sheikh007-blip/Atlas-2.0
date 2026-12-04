@@ -257,6 +257,81 @@ export const AdminDashboard: React.FC = () => {
   const isManager = currentRole === 'CENTER_MANAGER' || currentUser?.role === 'CENTER_MANAGER';
   const isManagerOrAdmin = isSuperAdmin || isManager;
 
+  const duplicatePartnerClusters = useMemo(() => {
+    const groups: { canonicalName: string; test: (v?: string) => boolean }[] = [
+      {
+        canonicalName: 'Bano Madam',
+        test: (v?: string) => {
+          const l = String(v || '').trim().toLowerCase();
+          return l.includes('bano') && (l.includes('madam') || l.includes('medam'));
+        }
+      },
+      {
+        canonicalName: 'LOYAL MULTISPECIALITY',
+        test: (v?: string) => {
+          const l = String(v || '').trim().toLowerCase();
+          return l.includes('loyal') && l.includes('multi');
+        }
+      }
+    ];
+    return groups.map(g => {
+      const matchingRefs = referrers.filter(r => g.test(r.name) || g.test(r.organizationName));
+      const matchingOrders = allOrders.filter(o => !o.isDeleted && (g.test(o.referringDoctorName) || g.test(o.commissionBeneficiaryName)));
+      const needsRefFix = matchingRefs.length > 1 || matchingRefs.some(r => r.name.trim() !== g.canonicalName);
+      const needsOrdFix = matchingOrders.some(
+        o =>
+          (g.test(o.referringDoctorName) && String(o.referringDoctorName || '').trim() !== g.canonicalName) ||
+          (g.test(o.commissionBeneficiaryName) && String(o.commissionBeneficiaryName || '').trim() !== g.canonicalName)
+      );
+      return { ...g, matchingRefs, matchingOrders, needsFix: needsRefFix || needsOrdFix };
+    });
+  }, [referrers, allOrders]);
+
+  const hasDuplicatePartnersToMerge = duplicatePartnerClusters.some(c => c.needsFix);
+
+  const handleConsolidateDuplicatePartners = () => {
+    if (!isSuperAdmin) return;
+    let mergedRefs = 0;
+    let updatedOrdersCount = 0;
+
+    duplicatePartnerClusters.forEach(cluster => {
+      if (!cluster.needsFix) return;
+      const primaryRef =
+        cluster.matchingRefs.find(r => r.name.trim().toLowerCase() === cluster.canonicalName.toLowerCase()) ||
+        cluster.matchingRefs[0];
+
+      if (primaryRef) {
+        if (primaryRef.name.trim() !== cluster.canonicalName) {
+          updateReferringDoctor(primaryRef.id, { name: cluster.canonicalName });
+        }
+        cluster.matchingRefs.forEach(r => {
+          if (r.id !== primaryRef.id && deleteReferringDoctor) {
+            deleteReferringDoctor(r.id);
+            mergedRefs++;
+          }
+        });
+      }
+
+      cluster.matchingOrders.forEach(ord => {
+        const patch: Partial<DiagnosticOrder> = {};
+        if (cluster.test(ord.referringDoctorName) && String(ord.referringDoctorName || '').trim() !== cluster.canonicalName) {
+          patch.referringDoctorName = cluster.canonicalName;
+          if (primaryRef) patch.referringDoctorId = primaryRef.id;
+        }
+        if (cluster.test(ord.commissionBeneficiaryName) && String(ord.commissionBeneficiaryName || '').trim() !== cluster.canonicalName) {
+          patch.commissionBeneficiaryName = cluster.canonicalName;
+          if (primaryRef) patch.commissionBeneficiaryId = primaryRef.id;
+        }
+        if (Object.keys(patch).length > 0) {
+          updateOrder(ord.id, patch);
+          updatedOrdersCount++;
+        }
+      });
+    });
+
+    showToast(`Consolidated ${mergedRefs} duplicate partner(s) and updated ${updatedOrdersCount} order(s) in Google Sheets.`);
+  };
+
   const handleSavePatientEdits = (updatedData: Partial<Patient>) => {
     if (!selectedPatientForEdit) return;
     updatePatient(selectedPatientForEdit.id, updatedData);
@@ -1331,7 +1406,7 @@ export const AdminDashboard: React.FC = () => {
         const timeStr = formatSafeTime(ord.createdAt);
         const mrp = ord.subtotal || ord.totalAmount || 0;
         const discount = ord.discountAmount || 0;
-        const paid = ord.paidAmount || 0;
+        const paid = getOrderPaymentSplit(ord).netCollected;
         const due = ord.dueAmount || 0;
         const tests = (ord.tests && ord.tests.length > 0) ? ord.tests : [{ name: 'Diagnostic Services' }];
         const testsFormatted = tests.map(t => t.name).join('\n');
@@ -1680,6 +1755,7 @@ export const AdminDashboard: React.FC = () => {
     if (raw.includes('deepak') && (raw.includes('geeta') || raw.includes('gita'))) return 'deepakgitabhawan';
     if (raw.includes('irfan') && (raw.includes('thyro') || raw.includes('cear') || raw.includes('care'))) return 'irfanthyrocare';
     if (raw.includes('loyal') && raw.includes('multi')) return 'loyalmultispeciality';
+    if (raw.includes('bano') && (raw.includes('madam') || raw.includes('medam'))) return 'banomadam';
     if (raw.includes('femida') || raw.includes('fehmida')) return 'femidaaasha';
     if (raw.includes('direct') && raw.includes('walkin')) return 'directwalkin';
     if (raw === 'walkin' || raw === 'direct') return 'directwalkin';
@@ -1846,6 +1922,7 @@ export const AdminDashboard: React.FC = () => {
       if (lower.includes('deepak') && (lower.includes('geeta') || lower.includes('gita'))) return 'DEEPAK GITA BHAWAN';
       if (lower.includes('irfan') && (lower.includes('thyro') || lower.includes('cear') || lower.includes('care'))) return 'IRFAN THYRO CARE';
       if (lower.includes('loyal') && lower.includes('multi')) return 'LOYAL MULTISPECIALITY';
+      if (lower.includes('bano') && (lower.includes('madam') || lower.includes('medam'))) return 'Bano Madam';
       if (lower.includes('femida') || lower.includes('fehmida')) return 'FEMIDA AASHA';
       if (/^direct[\s/\\-]*walk[\s-]*in$/i.test(lower) || lower === 'walk-in' || lower === 'walkin' || lower === 'direct') return 'Direct Walk-in';
       return rawName.trim();
@@ -1904,6 +1981,7 @@ export const AdminDashboard: React.FC = () => {
       if (lower.includes('deepak') && (lower.includes('geeta') || lower.includes('gita'))) return 'DEEPAK GITA BHAWAN';
       if (lower.includes('irfan') && (lower.includes('thyro') || lower.includes('cear') || lower.includes('care'))) return 'IRFAN THYRO CARE';
       if (lower.includes('loyal') && lower.includes('multi')) return 'LOYAL MULTISPECIALITY';
+      if (lower.includes('bano') && (lower.includes('madam') || lower.includes('medam'))) return 'Bano Madam';
       if (lower.includes('femida') || lower.includes('fehmida')) return 'FEMIDA AASHA';
       if (/^direct[\s/\\-]*walk[\s-]*in$/i.test(lower) || lower === 'walk-in' || lower === 'walkin' || lower === 'direct') return 'Direct Walk-in';
       return rawName.trim();
@@ -2206,7 +2284,7 @@ export const AdminDashboard: React.FC = () => {
   }, [filteredReferralMISOrders]);
 
   const misOrderTotalPaid = useMemo(() => {
-    return filteredReferralMISOrders.reduce((sum, { order }) => sum + (order.paidAmount || 0), 0);
+    return filteredReferralMISOrders.reduce((sum, { order }) => sum + getOrderPaymentSplit(order).netCollected, 0);
   }, [filteredReferralMISOrders]);
 
   const misOrderTotalDue = useMemo(() => {
@@ -2222,9 +2300,7 @@ export const AdminDashboard: React.FC = () => {
       const found = staff.find(s => s.id === ord.createdByStaffId);
       if (found && found.name) return found.name;
     }
-    const rec = staff.find(s => s.role === 'Receptionist' || s.username === 'TASHI' || s.name.toLowerCase().includes('tash'));
-    if (rec && rec.name) return rec.name;
-    return 'Tashmiya';
+    return 'Reception Desk';
   }, [staff]);
 
   // Breakdown of Referred Diagnostics by Modality per Doctor / Beneficiary Partner
@@ -2273,7 +2349,8 @@ export const AdminDashboard: React.FC = () => {
   const misTotalPaid = misTestRows.reduce((sum, item) => {
     const mrp = item.testPrice;
     const ord = item.order;
-    const p = ord.subtotal > 0 ? Math.round((ord.paidAmount || 0) * (mrp / ord.subtotal)) : (item.totalTestsInOrder === 1 ? (ord.paidAmount || 0) : mrp);
+    const netOrdPaid = getOrderPaymentSplit(ord).netCollected;
+    const p = ord.subtotal > 0 ? Math.round(netOrdPaid * (mrp / ord.subtotal)) : (item.totalTestsInOrder === 1 ? netOrdPaid : mrp);
     return sum + p;
   }, 0);
   const misTotalDue = Math.max(0, misTotalMRP - misTotalDiscount - misTotalPaid);
@@ -2449,6 +2526,19 @@ export const AdminDashboard: React.FC = () => {
 
     return sortOrdersChronologicallyDescending(filtered);
   }, [allOrders, isSuperAdmin, selectedCenter.id, orderCenterFilter, orderPaymentFilter, orderDateRange, orderStartDate, orderEndDate, orderSearch]);
+
+  const ADMIN_ORDERS_PAGE_SIZE = 50;
+  const [adminOrdersPage, setAdminOrdersPage] = useState<number>(1);
+  const totalAdminOrdersPages = Math.max(1, Math.ceil(filteredAdminOrders.length / ADMIN_ORDERS_PAGE_SIZE));
+  const safeAdminOrdersPage = Math.min(adminOrdersPage, totalAdminOrdersPages);
+  const paginatedAdminOrders = useMemo(() => {
+    const start = (safeAdminOrdersPage - 1) * ADMIN_ORDERS_PAGE_SIZE;
+    return filteredAdminOrders.slice(start, start + ADMIN_ORDERS_PAGE_SIZE);
+  }, [filteredAdminOrders, safeAdminOrdersPage]);
+
+  useEffect(() => {
+    setAdminOrdersPage(1);
+  }, [orderCenterFilter, orderPaymentFilter, orderDateRange, orderStartDate, orderEndDate, orderSearch]);
 
   const totalAdminOrdersMRP = Math.round(
     filteredAdminOrders.reduce(
@@ -3192,7 +3282,7 @@ export const AdminDashboard: React.FC = () => {
                       </td>
                     </tr>
                   ) : (
-                    filteredAdminOrders.map(ord => {
+                    paginatedAdminOrders.map(ord => {
                       const orderReports = getReportsByOrderId(ord.id);
                       const rep = orderReports[0] || getReportByOrderId(ord.id);
                       const isReadyToDispatch = orderReports.some(r => r.status === 'AUTHORIZED') || rep?.status === 'AUTHORIZED' || ord.status === 'VERIFIED' || ord.status === 'DISPATCHED';
@@ -3335,9 +3425,22 @@ export const AdminDashboard: React.FC = () => {
 
                           {/* 7. Paid Amount */}
                           <td className="p-3.5">
-                            <span className="font-extrabold text-slate-900 text-sm block">
-                              ₹{ord.paidAmount.toLocaleString()}
-                            </span>
+                            {(() => {
+                              const refundAmt = Number(ord.refundAmount) || 0;
+                              const netPaid = getOrderPaymentSplit(ord).netCollected;
+                              return (
+                                <>
+                                  <span className="font-extrabold text-slate-900 text-sm block">
+                                    ₹{(refundAmt > 0 ? netPaid : ord.paidAmount).toLocaleString()}
+                                  </span>
+                                  {refundAmt > 0 && (
+                                    <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200 whitespace-nowrap">
+                                      Refunded -₹{refundAmt.toLocaleString()} ({ord.refundMode || 'Cash'})
+                                    </span>
+                                  )}
+                                </>
+                              );
+                            })()}
                             {(() => {
                               const isSplit = ord.paymentMode === "Split Payment" || String(ord.paymentMode || "").toLowerCase().includes("split");
                               if (isSplit) {
@@ -3636,6 +3739,32 @@ export const AdminDashboard: React.FC = () => {
                 </tbody>
               </table>
             </div>
+            {filteredAdminOrders.length > ADMIN_ORDERS_PAGE_SIZE && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-slate-100 bg-slate-50/70 text-xs text-slate-600">
+                <span>
+                  Showing {(safeAdminOrdersPage - 1) * ADMIN_ORDERS_PAGE_SIZE + 1}–{Math.min(safeAdminOrdersPage * ADMIN_ORDERS_PAGE_SIZE, filteredAdminOrders.length)} of {filteredAdminOrders.length} orders
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={safeAdminOrdersPage <= 1}
+                    onClick={() => setAdminOrdersPage(p => Math.max(1, p - 1))}
+                    className="px-3 py-1 rounded-lg border border-slate-200 bg-white font-bold disabled:opacity-40 cursor-pointer"
+                  >
+                    Previous
+                  </button>
+                  <span className="font-bold text-slate-800">Page {safeAdminOrdersPage} / {totalAdminOrdersPages}</span>
+                  <button
+                    type="button"
+                    disabled={safeAdminOrdersPage >= totalAdminOrdersPages}
+                    onClick={() => setAdminOrdersPage(p => Math.min(totalAdminOrdersPages, p + 1))}
+                    className="px-3 py-1 rounded-lg border border-slate-200 bg-white font-bold disabled:opacity-40 cursor-pointer"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
             </>
           )}
@@ -5439,6 +5568,19 @@ export const AdminDashboard: React.FC = () => {
                 >
                   <UserPlus className="w-3.5 h-3.5" />
                   <span>+ Add Referral Partner</span>
+                </button>
+              )}
+
+              {/* One-Click Duplicate Partner Merge (Bano Madam & Loyal Multi-Speciality) */}
+              {isSuperAdmin && hasDuplicatePartnersToMerge && (
+                <button
+                  type="button"
+                  onClick={handleConsolidateDuplicatePartners}
+                  className="px-3.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+                  title="Merge Bano Medam -> Bano Madam and LOYAL MULTI- SPECIALITY CLINIC -> LOYAL MULTISPECIALITY in Google Sheets"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Merge Duplicate Partners</span>
                 </button>
               )}
 

@@ -366,6 +366,34 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
     showToast(`Appointment time synced to current time (${getCurrent12HourTime()})`);
   };
 
+  // Automatically sync order date to current live date (handles midnight rollover & wake-up when creating new orders)
+  const lastKnownLiveDateRef = useRef<string>(getLocalYYYYMMDD());
+  useEffect(() => {
+    const syncDateIfNeeded = () => {
+      if (orderBeingEdited) return;
+      const liveToday = getLocalYYYYMMDD();
+      if (!isSuperAdmin && !isManager) {
+        if (appointmentDate !== liveToday) setAppointmentDate(liveToday);
+      } else if (lastKnownLiveDateRef.current !== liveToday) {
+        setAppointmentDate(liveToday);
+        setAppointmentTime(getCurrent24HourTime());
+      }
+      lastKnownLiveDateRef.current = liveToday;
+    };
+    syncDateIfNeeded();
+    const onFocusOrWake = () => syncDateIfNeeded();
+    window.addEventListener('focus', onFocusOrWake);
+    window.addEventListener('pageshow', onFocusOrWake);
+    document.addEventListener('visibilitychange', onFocusOrWake);
+    const tickId = setInterval(syncDateIfNeeded, 30000);
+    return () => {
+      window.removeEventListener('focus', onFocusOrWake);
+      window.removeEventListener('pageshow', onFocusOrWake);
+      document.removeEventListener('visibilitychange', onFocusOrWake);
+      clearInterval(tickId);
+    };
+  }, [orderBeingEdited, appointmentDate, isSuperAdmin, isManager]);
+
   // Selected Tests
   const [selectedTestIds, setSelectedTestIds] = useState<string[]>(initialDraft?.selectedTestIds || []);
   const [testSearch, setTestSearch] = useState('');
@@ -817,6 +845,8 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
     setCustomStatusRemark('');
     setHasMissedAppointment(false);
     setMissedAppointmentNotes('');
+    setAppointmentDate(getLocalYYYYMMDD());
+    setAppointmentTime(getCurrent24HourTime());
     try {
       localStorage.removeItem(DRAFT_STORAGE_KEY);
     } catch {}
@@ -930,6 +960,8 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
   const [queueDateRange, setQueueDateRange] = useState<DatePresetType>('TODAY');
   const [queueStartDate, setQueueStartDate] = useState<string>('');
   const [queueEndDate, setQueueEndDate] = useState<string>('');
+  const [queuePage, setQueuePage] = useState<number>(1);
+  const QUEUE_PAGE_SIZE = 50;
 
   const handleRegisterNewBeneficiary = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1627,7 +1659,9 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
       setInvoiceModalOrder(createdOrder);
       setQueueSearch('');
       setQueueStatusFilter('ALL');
-      setQueueDateRange('ALL');
+      setQueueDateRange('TODAY');
+      setAppointmentDate(getLocalYYYYMMDD());
+      setAppointmentTime(getCurrent24HourTime());
       const isBackDate = appointmentDate && appointmentDate !== getLocalYYYYMMDD();
       if (isBackDate) {
         showToast(`Patient registered! Back-date Bill #${createdOrder.invoiceNumber} recorded for ${appointmentDate}.`);
@@ -1713,18 +1747,19 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
   };
 
   const filteredOrders = useMemo(() => {
+    const todayIso = getLocalYYYYMMDD();
     const filtered = orders.filter(ord => {
       if (ord.isDeleted || ord.deletionPendingApproval) return false;
 
-      const dateMatches = 
-        isDateInSelectedRange(ord.createdAt, queueDateRange, queueStartDate, queueEndDate) ||
-        (ord.appointmentDate && ord.appointmentDate !== ord.createdAt
-          ? isDateInSelectedRange(ord.appointmentDate, queueDateRange, queueStartDate, queueEndDate)
-          : false);
+      // Reception Desk shows ONLY current-date orders (Admin Dashboard retains full historical access)
+      const createdNorm = normalizeToYYYYMMDD(ord.createdAt);
+      const apptNorm = ord.appointmentDate ? normalizeToYYYYMMDD(ord.appointmentDate) : '';
+      const dateMatches = createdNorm === todayIso || apptNorm === todayIso;
+      if (!dateMatches) return false;
 
       const q = (queueSearch || '').toLowerCase().trim();
       if (q) {
-        const matchesSearch = 
+        const matchesSearch =
           (ord.patient?.name || '').toLowerCase().includes(q) ||
           (ord.patientId || '').toLowerCase().includes(q) ||
           (ord.id || '').toLowerCase().includes(q) ||
@@ -1732,22 +1767,26 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
           (ord.barcode || '').toLowerCase().includes(q) ||
           (ord.referringDoctorName || '').toLowerCase().includes(q) ||
           (ord.commissionBeneficiaryName || '').toLowerCase().includes(q);
-        
-        // If user is searching explicitly (e.g. typing invoice number or name), prioritize showing the match
-        if (matchesSearch && q.length >= 2) {
-          if (queueStatusFilter === 'ALL') return true;
-          return ord.status === queueStatusFilter;
-        }
         if (!matchesSearch) return false;
       }
 
-      if (!dateMatches) return false;
       if (queueStatusFilter === 'ALL') return true;
       return ord.status === queueStatusFilter;
     });
 
     return sortOrdersChronologicallyDescending(filtered);
-  }, [orders, queueDateRange, queueStartDate, queueEndDate, queueSearch, queueStatusFilter]);
+  }, [orders, queueSearch, queueStatusFilter]);
+
+  const totalQueuePages = Math.max(1, Math.ceil(filteredOrders.length / QUEUE_PAGE_SIZE));
+  const safeQueuePage = Math.min(queuePage, totalQueuePages);
+  const paginatedOrders = useMemo(() => {
+    const start = (safeQueuePage - 1) * QUEUE_PAGE_SIZE;
+    return filteredOrders.slice(start, start + QUEUE_PAGE_SIZE);
+  }, [filteredOrders, safeQueuePage]);
+
+  useEffect(() => {
+    setQueuePage(1);
+  }, [queueSearch, queueStatusFilter]);
 
   const queueCashIncome = useMemo(() => {
     return filteredOrders.reduce((sum, o) => sum + getOrderPaymentSplit(o).netCash, 0);
@@ -2268,8 +2307,14 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                       <input
                         type="date"
                         value={appointmentDate}
-                        onChange={e => setAppointmentDate(e.target.value)}
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 font-medium"
+                        readOnly={!isSuperAdmin && !isManager && !orderBeingEdited}
+                        onChange={e => {
+                          if (isSuperAdmin || isManager || orderBeingEdited) {
+                            setAppointmentDate(e.target.value);
+                          }
+                        }}
+                        title={!isSuperAdmin && !isManager && !orderBeingEdited ? 'Auto-synced to current date' : 'Order Date'}
+                        className={`w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 font-medium ${!isSuperAdmin && !isManager && !orderBeingEdited ? 'cursor-not-allowed opacity-90' : ''}`}
                       />
                     </div>
                     <div>
@@ -3618,16 +3663,11 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                 />
               </div>
 
-              {/* Total Orders Badge */}
+              {/* Total Orders Badge (Current Date Only) */}
               <div className="hidden sm:flex items-center gap-1.5 px-3 py-2 bg-sky-50 text-sky-800 border border-sky-200 rounded-xl text-xs font-bold whitespace-nowrap shadow-2xs shrink-0">
                 <Receipt className="w-3.5 h-3.5 text-sky-600" />
                 <span>
-                  Total Orders: <strong className="text-sky-950 font-black">{filteredOrders.length}</strong>
-                  {filteredOrders.length !== orders.length && (
-                    <span className="text-[11px] text-sky-600 font-semibold ml-1">
-                      (of {orders.length})
-                    </span>
-                  )}
+                  Today&apos;s Orders: <strong className="text-sky-950 font-black">{filteredOrders.length}</strong>
                 </span>
               </div>
             </div>
@@ -3636,22 +3676,18 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
               {/* Mobile Total Orders Pill */}
               <div className="sm:hidden flex items-center gap-1.5 px-2.5 py-1.5 bg-sky-50 text-sky-800 border border-sky-200 rounded-xl text-[11px] font-bold w-full justify-between shadow-2xs">
                 <span className="flex items-center gap-1 text-slate-600">
-                  <Receipt className="w-3.5 h-3.5 text-sky-600" /> Total Orders
+                  <Receipt className="w-3.5 h-3.5 text-sky-600" /> Today&apos;s Orders
                 </span>
                 <span className="text-sky-950 font-black text-xs">
-                  {filteredOrders.length} {filteredOrders.length !== orders.length && <span className="font-normal text-sky-700">/ {orders.length}</span>}
+                  {filteredOrders.length}
                 </span>
               </div>
 
-              {/* Date Range Preset & Custom Selector */}
-              <DateRangeFilter
-                preset={queueDateRange}
-                startDate={queueStartDate}
-                endDate={queueEndDate}
-                onPresetChange={setQueueDateRange}
-                onStartDateChange={setQueueStartDate}
-                onEndDateChange={setQueueEndDate}
-              />
+              {/* Current Date Only Lock Indicator (Reception Desk) */}
+              <div className="flex items-center gap-1.5 px-3 py-1.5 bg-sky-50 text-sky-800 border border-sky-200 rounded-xl text-xs font-bold shadow-2xs">
+                <Calendar className="w-3.5 h-3.5 text-sky-600" />
+                <span>Today Only ({getLocalYYYYMMDD()})</span>
+              </div>
 
               {/* Status Pills */}
               <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-2xl border border-slate-200">
@@ -3706,7 +3742,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                       </td>
                     </tr>
                   ) : (
-                    filteredOrders.map(ord => {
+                    paginatedOrders.map(ord => {
                       const orderReports = getReportsByOrderId(ord.id);
                       const rep = orderReports[0] || getReportByOrderId(ord.id);
                       const isReadyToDispatch = orderReports.some(r => r.status === 'AUTHORIZED') || rep?.status === 'AUTHORIZED' || ord.status === 'VERIFIED' || ord.status === 'DISPATCHED';
@@ -3828,7 +3864,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                           {/* 7. Paid Amount */}
                           <td className="p-3.5">
                             <span className="font-extrabold text-slate-900 text-sm block">
-                              ₹{ord.paidAmount.toLocaleString()}
+                              ₹{((Number(ord.refundAmount) || 0) > 0 ? getOrderPaymentSplit(ord).netCollected : ord.paidAmount).toLocaleString()}
                             </span>
                             {(() => {
                               const isSplit = ord.paymentMode === "Split Payment" || String(ord.paymentMode || "").toLowerCase().includes("split");
@@ -4128,6 +4164,32 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                 </tbody>
               </table>
             </div>
+            {filteredOrders.length > QUEUE_PAGE_SIZE && (
+              <div className="flex items-center justify-between px-4 py-3 border-t border-slate-100 bg-slate-50/70 text-xs text-slate-600">
+                <span>
+                  Showing {(safeQueuePage - 1) * QUEUE_PAGE_SIZE + 1}–{Math.min(safeQueuePage * QUEUE_PAGE_SIZE, filteredOrders.length)} of {filteredOrders.length} today&apos;s orders
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={safeQueuePage <= 1}
+                    onClick={() => setQueuePage(p => Math.max(1, p - 1))}
+                    className="px-3 py-1 rounded-lg border border-slate-200 bg-white font-bold disabled:opacity-40 cursor-pointer"
+                  >
+                    Previous
+                  </button>
+                  <span className="font-bold text-slate-800">Page {safeQueuePage} / {totalQueuePages}</span>
+                  <button
+                    type="button"
+                    disabled={safeQueuePage >= totalQueuePages}
+                    onClick={() => setQueuePage(p => Math.min(totalQueuePages, p + 1))}
+                    className="px-3 py-1 rounded-lg border border-slate-200 bg-white font-bold disabled:opacity-40 cursor-pointer"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -120,17 +120,20 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
 
   const effectiveTopMm = printMode === 'LETTERHEAD' ? topMarginMm : (isOnePageFit ? 10 : 12);
   const effectiveBottomMm = printMode === 'LETTERHEAD' ? (isOnePageFit ? 18 : 22) : (isOnePageFit ? 12 : 14);
-  const printablePageHeightPx = Math.round((297 - effectiveTopMm - effectiveBottomMm) * MM_TO_PX);
+  const printablePageHeightPx = Math.max(200, Math.round((297 - effectiveTopMm - effectiveBottomMm) * MM_TO_PX));
+  const plainFooterAllowancePx = printMode === 'PLAIN' ? 92 : 0;
+  const totalMeasuredHeightPx = measuredContentPx + plainFooterAllowancePx;
   const manualBreakCount = ((report.findingsHtml || '').match(/data-page-break="true"/gi) || []).length;
-  const contentPages = Math.max(1, Math.ceil((measuredContentPx - 4) / printablePageHeightPx));
-  const totalPages = Math.max(contentPages, 1 + manualBreakCount);
-  const firstPageFillPct = Math.min(100, Math.round((measuredContentPx / printablePageHeightPx) * 100));
+  const contentPages = Math.min(20, Math.max(1, Math.ceil((totalMeasuredHeightPx - 4) / printablePageHeightPx)));
+  const totalPages = Math.min(20, Math.max(contentPages, 1 + manualBreakCount));
+  const firstPageFillPct = Math.min(100, Math.round((totalMeasuredHeightPx / printablePageHeightPx) * 100));
 
   useLayoutEffect(() => {
     const el = contentMeasureRef.current;
     if (!el) return;
     const measure = () => {
-      setMeasuredContentPx(el.scrollHeight);
+      const h = Math.round(el.getBoundingClientRect().height || el.scrollHeight || 0);
+      if (h > 0) setMeasuredContentPx(h);
     };
     measure();
     const obs = new ResizeObserver(measure);
@@ -142,7 +145,7 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
     if (totalPages <= 1) return;
     setIsOnePageFit(true);
     setReportLineHeight(1.1);
-    const ratio = printablePageHeightPx / Math.max(measuredContentPx, 1);
+    const ratio = printablePageHeightPx / Math.max(totalMeasuredHeightPx, 1);
     const estimatedFont = Math.max(10, Math.min(reportFontSize - 1, Math.floor(reportFontSize * Math.sqrt(ratio))));
     setReportFontSize(estimatedFont);
   };
@@ -696,11 +699,12 @@ export const ReportPrintView: React.FC<ReportPrintViewProps> = ({
                 </div>
               )}
 
-              {/* Measured Printable Content Block */}
-              <div ref={contentMeasureRef} className="relative flex flex-col flex-1 justify-between">
+              {/* Outer Paper Flex Wrapper (stretches to A4 page height; never measured directly to avoid ResizeObserver feedback loop) */}
+              <div className="relative flex flex-col flex-1 justify-between">
                 {printMode === 'PLAIN' && <AtlasLetterheadWatermark />}
 
-                <div className="relative z-10 flex flex-col flex-none">
+                {/* Measure ONLY the natural flex-none clinical content block */}
+                <div ref={contentMeasureRef} className="relative z-10 flex flex-col flex-none">
                   {printMode === 'PLAIN' && <AtlasLetterheadTopHeader />}
 
                 {/* 2. Exact Stationery Patient Demographics Strip */}

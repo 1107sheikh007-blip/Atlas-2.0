@@ -33,6 +33,8 @@ const MainContent: React.FC = () => {
     currentRole,
     selectedCenter,
     isOnline,
+    isInitialCloudLoading,
+    initialCloudError,
     unsyncedOrdersCount,
     syncOfflineQueue,
     pullOrdersFromGoogleSheets
@@ -50,6 +52,36 @@ const MainContent: React.FC = () => {
     <div className="min-h-screen bg-[#f0f4f8] text-slate-800 flex flex-col font-sans selection:bg-sky-500 selection:text-white">
       {/* Top Header with Profile, Role Switcher, Sync Status & Logout */}
       <Header />
+
+      {/* Initial Cloud Load / Error Status Banner */}
+      {currentRole !== 'PATIENT' && (isInitialCloudLoading || initialCloudError) && (
+        <div
+          role="status"
+          className={`border-b px-4 py-2.5 text-xs font-semibold flex flex-wrap items-center justify-between gap-2 ${
+            initialCloudError
+              ? 'bg-rose-50 border-rose-200 text-rose-900'
+              : 'bg-sky-50 border-sky-200 text-sky-900'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {!initialCloudError && (
+              <span className="inline-block w-3.5 h-3.5 border-2 border-sky-600 border-t-transparent rounded-full animate-spin" />
+            )}
+            {initialCloudError
+              ? `Could not load records from Google Sheets: ${initialCloudError}`
+              : 'Loading live records from Google Sheets...'}
+          </span>
+          {initialCloudError && (
+            <button
+              type="button"
+              onClick={() => pullOrdersFromGoogleSheets(true).catch(() => {})}
+              className="px-3 py-1 rounded-lg bg-white border border-rose-300 hover:bg-rose-100 text-rose-800 text-[11px] font-bold cursor-pointer transition-colors"
+            >
+              Retry Load
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Non-blocking Offline / Pending Queue Banner */}
       {(!isOnline || unsyncedOrdersCount > 0) && (

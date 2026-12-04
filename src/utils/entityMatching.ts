@@ -6,10 +6,13 @@ import { DiagnosticOrder, ReferringDoctor } from '../types';
  * across 264 live doctors & 129 organizations).
  */
 export const normalizeEntityKey = (val?: string | null): string => {
-  return String(val || '')
+  const s = String(val || '')
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
+  if (s === 'banomadam' || s === 'banomedam') return 'banomadam';
+  if (s.includes('loyal') && s.includes('multi')) return 'loyalmultispeciality';
+  return s;
 };
 
 /**
@@ -27,6 +30,7 @@ export const normalizeDoctorLookupKey = (val?: string | null): string => {
   if (s.includes('deepak') && (s.includes('geeta') || s.includes('gita'))) return 'deepakgitabawan';
   if (s.includes('irfan') && (s.includes('tyro') || s.includes('cear') || s.includes('care'))) return 'irfanthyrocare';
   if (s.includes('loyal') && s.includes('multi')) return 'loyalmultispeciality';
+  if (s === 'banomadam' || s === 'banomedam' || (s.includes('bano') && (s.includes('madam') || s.includes('medam')))) return 'banomadam';
   if (s.includes('femida') || s.includes('fehmida')) return 'femidaaasa';
   if (s === 'directwalkin' || s === 'direct' || s === 'walkin') return 'directwalkin';
   return s;

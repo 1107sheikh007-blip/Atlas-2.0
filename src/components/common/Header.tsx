@@ -44,6 +44,8 @@ export const Header: React.FC = () => {
     orders,
     isOnline,
     cloudSyncStatus,
+    lastCloudSyncTime,
+    pullOrdersFromGoogleSheets,
     unsyncedOrdersCount
   } = useDiagnostic();
 
@@ -120,15 +122,21 @@ export const Header: React.FC = () => {
           {/* Center / Branch Badge & Live Sync Indicator */}
           <div className="hidden md:flex items-center gap-2 shrink-0">
             {currentRole !== 'PATIENT' && (
-              <div
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold border ${
+              <button
+                type="button"
+                onClick={() => {
+                  if (navigator.onLine) {
+                    pullOrdersFromGoogleSheets(true).catch(() => {});
+                  }
+                }}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold border cursor-pointer transition-colors ${
                   !isOnline || cloudSyncStatus === 'OFFLINE'
-                    ? 'bg-amber-50 border-amber-200 text-amber-800'
+                    ? 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
                     : cloudSyncStatus === 'SYNCING'
                     ? 'bg-sky-50 border-sky-200 text-sky-800'
-                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
                 }`}
-                title="Real-time Google Sheets sync status"
+                title="Click to sync live records from Google Sheets now"
               >
                 <span
                   className={`w-2 h-2 rounded-full ${
@@ -145,9 +153,9 @@ export const Header: React.FC = () => {
                     ? `Offline (${unsyncedOrdersCount} queued)`
                     : cloudSyncStatus === 'SYNCING'
                     ? 'Syncing...'
-                    : 'Synced'}
+                    : `Synced · ${lastCloudSyncTime ? new Date(lastCloudSyncTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Live'}`}
                 </span>
-              </div>
+              </button>
             )}
             {isCenterLocked ? (
               <div className="flex items-center gap-2 bg-sky-50/80 border border-sky-200 px-3 py-1.5 rounded-2xl text-xs">
