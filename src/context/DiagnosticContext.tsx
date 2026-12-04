@@ -465,6 +465,16 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const parsed: AuthUser = JSON.parse(saved);
       if (!parsed || !parsed.role) return null;
       if (parsed.sessionToken) {
+        try {
+          const payloadB64 = String(parsed.sessionToken).split('.')[0] || '';
+          const normB64 = payloadB64.replace(/-/g, '+').replace(/_/g, '/');
+          const paddedB64 = normB64.padEnd(Math.ceil(normB64.length / 4) * 4, '=');
+          const decoded = JSON.parse(atob(paddedB64));
+          if (decoded?.exp && Date.now() > Number(decoded.exp)) {
+            localStorage.removeItem(AUTH_STORAGE_KEY);
+            return null;
+          }
+        } catch {}
         setAuthSessionToken(parsed.sessionToken);
         return parsed;
       }
@@ -1437,6 +1447,13 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return { success: false, count: 0, message: 'Device is offline' };
     }
     if (!getAuthSessionToken()) {
+      setIsInitialCloudLoading(false);
+      if (currentRole !== 'PATIENT') {
+        try {
+          localStorage.removeItem(AUTH_STORAGE_KEY);
+        } catch {}
+        setCurrentUser(null);
+      }
       return { success: false, count: 0, message: 'Sign in required before loading clinical data' };
     }
     if (isPullInFlightRef.current && !forceNotify) {
@@ -1454,6 +1471,14 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         const sheetRes = await fetchOrdersAndDataFromGoogleSheets();
         if (sheetRes.unauthorized) {
           setCloudSyncStatus('OFFLINE');
+          hasLoadedCloudOnceRef.current = false;
+    setInitialCloudError(null);
+    setIsInitialCloudLoading(false);
+    setAuthSessionToken(null);
+          try {
+            localStorage.removeItem(AUTH_STORAGE_KEY);
+          } catch {}
+          setCurrentUser(null);
           if (!hasLoadedCloudOnceRef.current) {
             setInitialCloudError(sheetRes.message || 'Session expired — please sign in again');
           }
@@ -2338,6 +2363,9 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
 
     const recordLoginSuccess = (authUser: AuthUser, staffEmp?: StaffEmployee) => {
+      hasLoadedCloudOnceRef.current = false;
+      setInitialCloudError(null);
+      setIsInitialCloudLoading(authUser.role !== 'PATIENT');
       if (authUser.sessionToken) {
         setAuthSessionToken(authUser.sessionToken);
       }
@@ -2453,7 +2481,10 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         designation: 'Patient Report Viewer',
         staffId: patUhid
       };
-      setAuthSessionToken(null);
+      hasLoadedCloudOnceRef.current = false;
+    setInitialCloudError(null);
+    setIsInitialCloudLoading(false);
+    setAuthSessionToken(null);
       setCurrentUser(patientAuthUser);
       setCurrentRole('PATIENT');
       setActivePatientUHID(patUhid || primaryOrder.invoiceNumber);
@@ -2518,6 +2549,9 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       });
     }
 
+    hasLoadedCloudOnceRef.current = false;
+    setInitialCloudError(null);
+    setIsInitialCloudLoading(false);
     setAuthSessionToken(null);
     setActivePatientUHID(undefined);
     setActiveReferrerId(undefined);
