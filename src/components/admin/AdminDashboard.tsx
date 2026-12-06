@@ -257,88 +257,6 @@ export const AdminDashboard: React.FC = () => {
   const isManager = currentRole === 'CENTER_MANAGER' || currentUser?.role === 'CENTER_MANAGER';
   const isManagerOrAdmin = isSuperAdmin || isManager;
 
-  const duplicatePartnerClusters = useMemo(() => {
-    const groups: { canonicalName: string; test: (v?: string) => boolean }[] = [
-      {
-        canonicalName: 'Bano Madam',
-        test: (v?: string) => {
-          const l = String(v || '').trim().toLowerCase();
-          return l.includes('bano') && (l.includes('madam') || l.includes('medam'));
-        }
-      },
-      {
-        canonicalName: 'LOYAL MULTISPECIALITY',
-        test: (v?: string) => {
-          const l = String(v || '').trim().toLowerCase();
-          return l.includes('loyal') && l.includes('multi');
-        }
-      },
-      {
-        canonicalName: 'DR. NAZIYA SHEIKH',
-        test: (v?: string) => {
-          const l = String(v || '').trim().toLowerCase();
-          return (l.includes('naziya') || l.includes('nazia')) && (l.includes('shaik') || l.includes('sheik'));
-        }
-      }
-    ];
-    return groups.map(g => {
-      const matchingRefs = referrers.filter(r => g.test(r.name) || g.test(r.organizationName));
-      const matchingOrders = allOrders.filter(o => !o.isDeleted && (g.test(o.referringDoctorName) || g.test(o.commissionBeneficiaryName)));
-      const needsRefFix = matchingRefs.length > 1 || matchingRefs.some(r => r.name.trim() !== g.canonicalName);
-      const needsOrdFix = matchingOrders.some(
-        o =>
-          (g.test(o.referringDoctorName) && String(o.referringDoctorName || '').trim() !== g.canonicalName) ||
-          (g.test(o.commissionBeneficiaryName) && String(o.commissionBeneficiaryName || '').trim() !== g.canonicalName)
-      );
-      return { ...g, matchingRefs, matchingOrders, needsFix: needsRefFix || needsOrdFix };
-    });
-  }, [referrers, allOrders]);
-
-  const hasDuplicatePartnersToMerge = duplicatePartnerClusters.some(c => c.needsFix);
-
-  const handleConsolidateDuplicatePartners = () => {
-    if (!isSuperAdmin) return;
-    let mergedRefs = 0;
-    let updatedOrdersCount = 0;
-
-    duplicatePartnerClusters.forEach(cluster => {
-      if (!cluster.needsFix) return;
-      const primaryRef =
-        cluster.matchingRefs.find(r => r.name.trim().toLowerCase() === cluster.canonicalName.toLowerCase()) ||
-        cluster.matchingRefs[0];
-
-      if (primaryRef) {
-        if (primaryRef.name.trim() !== cluster.canonicalName) {
-          updateReferringDoctor(primaryRef.id, { name: cluster.canonicalName });
-        }
-        cluster.matchingRefs.forEach(r => {
-          if (r.id !== primaryRef.id && deleteReferringDoctor) {
-            deleteReferringDoctor(r.id);
-            mergedRefs++;
-          }
-        });
-      }
-
-      cluster.matchingOrders.forEach(ord => {
-        const patch: Partial<DiagnosticOrder> = {};
-        if (cluster.test(ord.referringDoctorName) && String(ord.referringDoctorName || '').trim() !== cluster.canonicalName) {
-          patch.referringDoctorName = cluster.canonicalName;
-          if (primaryRef) patch.referringDoctorId = primaryRef.id;
-        }
-        if (cluster.test(ord.commissionBeneficiaryName) && String(ord.commissionBeneficiaryName || '').trim() !== cluster.canonicalName) {
-          patch.commissionBeneficiaryName = cluster.canonicalName;
-          if (primaryRef) patch.commissionBeneficiaryId = primaryRef.id;
-        }
-        if (Object.keys(patch).length > 0) {
-          updateOrder(ord.id, patch);
-          updatedOrdersCount++;
-        }
-      });
-    });
-
-    showToast(`Consolidated ${mergedRefs} duplicate partner(s) and updated ${updatedOrdersCount} order(s) in Google Sheets.`);
-  };
-
   const handleSavePatientEdits = (updatedData: Partial<Patient>) => {
     if (!selectedPatientForEdit) return;
     updatePatient(selectedPatientForEdit.id, updatedData);
@@ -5578,19 +5496,6 @@ export const AdminDashboard: React.FC = () => {
                 >
                   <UserPlus className="w-3.5 h-3.5" />
                   <span>+ Add Referral Partner</span>
-                </button>
-              )}
-
-              {/* One-Click Duplicate Partner Merge (Bano Madam & Loyal Multi-Speciality) */}
-              {isSuperAdmin && hasDuplicatePartnersToMerge && (
-                <button
-                  type="button"
-                  onClick={handleConsolidateDuplicatePartners}
-                  className="px-3.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
-                  title="Merge Bano Medam -> Bano Madam and LOYAL MULTI- SPECIALITY CLINIC -> LOYAL MULTISPECIALITY in Google Sheets"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Merge Duplicate Partners</span>
                 </button>
               )}
 

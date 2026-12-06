@@ -1389,6 +1389,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [isInitialCloudLoading, setIsInitialCloudLoading] = useState<boolean>(() => Boolean(currentUser && currentUser.role !== 'PATIENT'));
   const [initialCloudError, setInitialCloudError] = useState<string | null>(null);
   const hasLoadedCloudOnceRef = React.useRef<boolean>(false);
+  const hasAutoMergedDuplicatesRef = React.useRef<boolean>(false);
 
   const pushCurrentStateToCloud = async (_overrides?: any) => {
     // Hardwired directly to Google Sheets - zero third-party cloud hub dependency
@@ -1902,6 +1903,81 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           const cleanDocs = deduplicateAndCleanReferrers(Array.from(mergedDocMap.values()));
           referrersRef.current = cleanDocs;
           setReferrers(cleanDocs);
+
+          // Automatically consolidate known duplicate partner rows & order references in Google Sheets once per Super Admin session
+          if (currentRole === 'SUPER_ADMIN' && !hasAutoMergedDuplicatesRef.current) {
+            hasAutoMergedDuplicatesRef.current = true;
+            const clusters: { canonicalName: string; test: (v?: string) => boolean }[] = [
+              {
+                canonicalName: 'Bano Madam',
+                test: (v?: string) => {
+                  const l = String(v || '').trim().toLowerCase();
+                  return l.includes('bano') && (l.includes('madam') || l.includes('medam'));
+                }
+              },
+              {
+                canonicalName: 'LOYAL MULTISPECIALITY',
+                test: (v?: string) => {
+                  const l = String(v || '').trim().toLowerCase();
+                  return l.includes('loyal') && l.includes('multi');
+                }
+              },
+              {
+                canonicalName: 'DR. NAZIYA SHEIKH',
+                test: (v?: string) => {
+                  const l = String(v || '').trim().toLowerCase();
+                  return (l.includes('naziya') || l.includes('nazia')) && (l.includes('shaik') || l.includes('sheik'));
+                }
+              }
+            ];
+
+            (async () => {
+              let changedAny = false;
+              const rawSheetOrders: any[] = Array.isArray(sheetRes.orders) ? sheetRes.orders : [];
+              for (const cluster of clusters) {
+                const matchingRefs = rawDocs.filter((r: ReferringDoctor) => cluster.test(r.name) || cluster.test(r.organizationName));
+                const primaryRef =
+                  matchingRefs.find((r: ReferringDoctor) => String(r.name || '').trim().toLowerCase() === cluster.canonicalName.toLowerCase()) ||
+                  matchingRefs[0];
+
+                if (primaryRef) {
+                  if (String(primaryRef.name || '').trim() !== cluster.canonicalName) {
+                    changedAny = true;
+                    await syncReferringDoctorToGoogleSheets({ ...primaryRef, name: cluster.canonicalName }).catch(() => {});
+                  }
+                  for (const dup of matchingRefs) {
+                    if (dup.id !== primaryRef.id) {
+                      changedAny = true;
+                      await deleteReferringDoctorFromGoogleSheets(dup.id, dup.name, dup.phone).catch(() => {});
+                    }
+                  }
+                }
+
+                for (const rawOrd of rawSheetOrders) {
+                  if (rawOrd.isDeleted || rawOrd.deletionPendingApproval) continue;
+                  const docNeedsFix = cluster.test(rawOrd.referringDoctorName) && String(rawOrd.referringDoctorName || '').trim() !== cluster.canonicalName;
+                  const benNeedsFix = cluster.test(rawOrd.commissionBeneficiaryName) && String(rawOrd.commissionBeneficiaryName || '').trim() !== cluster.canonicalName;
+                  if (docNeedsFix || benNeedsFix) {
+                    changedAny = true;
+                    const sanitizedList = sanitizeOrdersCollection([rawOrd], sheetRes.patients || patientsRef.current);
+                    const baseOrd = sanitizedList[0] || rawOrd;
+                    const updatedOrd: DiagnosticOrder = {
+                      ...baseOrd,
+                      referringDoctorName: docNeedsFix ? cluster.canonicalName : baseOrd.referringDoctorName,
+                      referringDoctorId: docNeedsFix && primaryRef ? primaryRef.id : baseOrd.referringDoctorId,
+                      commissionBeneficiaryName: benNeedsFix ? cluster.canonicalName : baseOrd.commissionBeneficiaryName,
+                      commissionBeneficiaryId: benNeedsFix && primaryRef ? primaryRef.id : baseOrd.commissionBeneficiaryId,
+                      updatedAt: new Date().toISOString()
+                    };
+                    await syncOrderToGoogleSheets(updatedOrd, updatedOrd.centerCode || selectedCenter.code, true).catch(() => {});
+                  }
+                }
+              }
+              if (changedAny) {
+                pullOrdersFromGoogleSheets(false).catch(() => {});
+              }
+            })().catch(() => {});
+          }
           try {
           } catch (e) {
             console.warn(e);
