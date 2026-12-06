@@ -304,6 +304,7 @@ export const normalizeDocNameKey = (name?: string) => {
     if (raw.includes('irfan') && (raw.includes('thyro') || raw.includes('cear') || raw.includes('care'))) return 'irfanthyrocare';
     if (raw.includes('loyal') && raw.includes('multi')) return 'loyalmultispeciality';
     if (raw.includes('bano') && (raw.includes('madam') || raw.includes('medam'))) return 'banomadam';
+    if ((raw.includes('naziya') || raw.includes('nazia')) && (raw.includes('saik') || raw.includes('seik'))) return 'naziyasheikh';
     if (raw.includes('femida') || raw.includes('fehmida')) return 'femidaaasha';
   return raw;
 };
@@ -3082,6 +3083,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (raw.includes('irfan') && (raw.includes('thyro') || raw.includes('cear') || raw.includes('care'))) return 'irfanthyrocare';
     if (raw.includes('loyal') && raw.includes('multi')) return 'loyalmultispeciality';
     if (raw.includes('bano') && (raw.includes('madam') || raw.includes('medam'))) return 'banomadam';
+    if ((raw.includes('naziya') || raw.includes('nazia')) && (raw.includes('saik') || raw.includes('seik'))) return 'naziyasheikh';
     if (raw.includes('femida') || raw.includes('fehmida')) return 'femidaaasha';
     return raw;
   };

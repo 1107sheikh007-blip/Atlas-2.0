@@ -272,6 +272,13 @@ export const AdminDashboard: React.FC = () => {
           const l = String(v || '').trim().toLowerCase();
           return l.includes('loyal') && l.includes('multi');
         }
+      },
+      {
+        canonicalName: 'DR. NAZIYA SHEIKH',
+        test: (v?: string) => {
+          const l = String(v || '').trim().toLowerCase();
+          return (l.includes('naziya') || l.includes('nazia')) && (l.includes('shaik') || l.includes('sheik'));
+        }
       }
     ];
     return groups.map(g => {
@@ -1756,6 +1763,7 @@ export const AdminDashboard: React.FC = () => {
     if (raw.includes('irfan') && (raw.includes('thyro') || raw.includes('cear') || raw.includes('care'))) return 'irfanthyrocare';
     if (raw.includes('loyal') && raw.includes('multi')) return 'loyalmultispeciality';
     if (raw.includes('bano') && (raw.includes('madam') || raw.includes('medam'))) return 'banomadam';
+    if ((raw.includes('naziya') || raw.includes('nazia')) && (raw.includes('saik') || raw.includes('seik'))) return 'naziyasheikh';
     if (raw.includes('femida') || raw.includes('fehmida')) return 'femidaaasha';
     if (raw.includes('direct') && raw.includes('walkin')) return 'directwalkin';
     if (raw === 'walkin' || raw === 'direct') return 'directwalkin';
@@ -1923,6 +1931,7 @@ export const AdminDashboard: React.FC = () => {
       if (lower.includes('irfan') && (lower.includes('thyro') || lower.includes('cear') || lower.includes('care'))) return 'IRFAN THYRO CARE';
       if (lower.includes('loyal') && lower.includes('multi')) return 'LOYAL MULTISPECIALITY';
       if (lower.includes('bano') && (lower.includes('madam') || lower.includes('medam'))) return 'Bano Madam';
+      if ((lower.includes('naziya') || lower.includes('nazia')) && (lower.includes('shaik') || lower.includes('sheik'))) return 'DR. NAZIYA SHEIKH';
       if (lower.includes('femida') || lower.includes('fehmida')) return 'FEMIDA AASHA';
       if (/^direct[\s/\\-]*walk[\s-]*in$/i.test(lower) || lower === 'walk-in' || lower === 'walkin' || lower === 'direct') return 'Direct Walk-in';
       return rawName.trim();
@@ -1982,6 +1991,7 @@ export const AdminDashboard: React.FC = () => {
       if (lower.includes('irfan') && (lower.includes('thyro') || lower.includes('cear') || lower.includes('care'))) return 'IRFAN THYRO CARE';
       if (lower.includes('loyal') && lower.includes('multi')) return 'LOYAL MULTISPECIALITY';
       if (lower.includes('bano') && (lower.includes('madam') || lower.includes('medam'))) return 'Bano Madam';
+      if ((lower.includes('naziya') || lower.includes('nazia')) && (lower.includes('shaik') || lower.includes('sheik'))) return 'DR. NAZIYA SHEIKH';
       if (lower.includes('femida') || lower.includes('fehmida')) return 'FEMIDA AASHA';
       if (/^direct[\s/\\-]*walk[\s-]*in$/i.test(lower) || lower === 'walk-in' || lower === 'walkin' || lower === 'direct') return 'Direct Walk-in';
       return rawName.trim();

@@ -12,6 +12,7 @@ export const normalizeEntityKey = (val?: string | null): string => {
     .replace(/[^a-z0-9]/g, '');
   if (s === 'banomadam' || s === 'banomedam') return 'banomadam';
   if (s.includes('loyal') && s.includes('multi')) return 'loyalmultispeciality';
+  if ((s.includes('naziya') || s.includes('nazia')) && (s.includes('shaik') || s.includes('sheik'))) return 'drnaziyasheikh';
   return s;
 };
 
@@ -31,6 +32,7 @@ export const normalizeDoctorLookupKey = (val?: string | null): string => {
   if (s.includes('irfan') && (s.includes('tyro') || s.includes('cear') || s.includes('care'))) return 'irfanthyrocare';
   if (s.includes('loyal') && s.includes('multi')) return 'loyalmultispeciality';
   if (s === 'banomadam' || s === 'banomedam' || (s.includes('bano') && (s.includes('madam') || s.includes('medam')))) return 'banomadam';
+  if ((s.includes('naziya') || s.includes('nazia')) && (s.includes('saik') || s.includes('seik'))) return 'naziyasheikh';
   if (s.includes('femida') || s.includes('fehmida')) return 'femidaaasa';
   if (s === 'directwalkin' || s === 'direct' || s === 'walkin') return 'directwalkin';
   return s;

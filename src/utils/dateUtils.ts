@@ -538,6 +538,9 @@ export const sanitizeOrderRecord = (ord: any, existingPatients: Patient[] = []):
     if (lower.includes('bano') && (lower.includes('madam') || lower.includes('medam'))) {
       return 'Bano Madam';
     }
+    if ((lower.includes('naziya') || lower.includes('nazia')) && (lower.includes('shaik') || lower.includes('sheik'))) {
+      return 'DR. NAZIYA SHEIKH';
+    }
     if (lower.includes('femida') || lower.includes('fehmida')) {
       return 'FEMIDA AASHA';
     }
