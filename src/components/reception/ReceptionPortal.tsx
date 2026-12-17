@@ -18,6 +18,9 @@ import {
 } from '../../utils/dateUtils';
 import {
   buildConsolidatedBeneficiaries,
+  buildRecoveredOrderDoctors,
+  matchesDoctorSearchQuery,
+  normalizeDoctorLookupKey,
   normalizeEntityKey
 } from '../../utils/entityMatching';
 import {
@@ -101,6 +104,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
     approvedReferrers,
     pendingReferrers,
     referrers,
+    deletedReferrerIds,
     orders,
     allOrders,
     selectedCenter,
@@ -554,11 +558,23 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const recoveredOrderDoctors = useMemo(() => {
+    return buildRecoveredOrderDoctors(referrers, allOrders, deletedReferrerIds);
+  }, [referrers, allOrders, deletedReferrerIds]);
+
+  const allDoctorLookupList = useMemo(() => {
+    return [...referrers.filter(r => r.status !== 'REJECTED'), ...recoveredOrderDoctors];
+  }, [referrers, recoveredOrderDoctors]);
+
   // Selected Doctor & Beneficiary Objects
   const selectedDoctorObj = useMemo(() => {
     if (!selectedDoctorId) return null;
-    return referrers.find(r => r.id === selectedDoctorId) || null;
-  }, [selectedDoctorId, referrers]);
+    return (
+      referrers.find(r => r.id === selectedDoctorId) ||
+      recoveredOrderDoctors.find(r => r.id === selectedDoctorId) ||
+      null
+    );
+  }, [selectedDoctorId, referrers, recoveredOrderDoctors]);
 
   const allBeneficiaryOptions = useMemo(() => {
     const consolidated = buildConsolidatedBeneficiaries(referrers, orders, {
@@ -587,88 +603,45 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
   );
   const canModifyPrescribingDoctor = isSuperAdmin || !isDocHardlinkedToPatientOrOrder;
 
-  // Filtered lists for Doctor Combobox
+  // Filtered lists for Doctor Combobox (includes both master doctors & order-ledger recovered MIS doctors)
   const filteredDoctors = useMemo(() => {
-    const rawQuery = doctorSearchQuery.trim().toLowerCase();
-    const cleanTokens = rawQuery
-      .replace(/^(dr\.?|doctor)\s+/i, '')
-      .replace(/[^\w\s]/g, ' ')
-      .split(/\s+/)
-      .filter(Boolean);
-
-    const match = (doc: any) => {
-      if (!rawQuery) return true;
-      const name = (doc.name || '').toLowerCase();
-      const spec = (doc.specialty || '').toLowerCase();
-      const hosp = (doc.hospital || '').toLowerCase();
-      const org = (doc.organizationName || '').toLowerCase();
-      const phone = (doc.phone || '').replace(/\D/g, '');
-      const reg = (doc.registrationNo || doc.registrationNumber || '').toLowerCase();
-      const queryPhone = rawQuery.replace(/\D/g, '');
-
-      // Direct substring matches
-      if (
-        name.includes(rawQuery) ||
-        spec.includes(rawQuery) ||
-        hosp.includes(rawQuery) ||
-        org.includes(rawQuery) ||
-        reg.includes(rawQuery)
-      ) {
-        return true;
-      }
-
-      // Phone match
-      if (queryPhone.length >= 4 && phone.includes(queryPhone)) {
-        return true;
-      }
-
-      // Tokenized / normalized doctor name match (handles 'sachin' matching 'Dr. Sachin', 'dr sachin', 'SACHIN', etc.)
-      const docNormalized = name.replace(/^(dr\.?|doctor)\s+/i, '').replace(/[^\w\s]/g, ' ');
-      if (cleanTokens.length > 0 && cleanTokens.every(token => docNormalized.includes(token))) {
-        return true;
-      }
-
-      return false;
-    };
+    const match = (doc: any) =>
+      matchesDoctorSearchQuery(
+        {
+          ...doc,
+          registrationNo: doc.registrationNo || doc.registrationNumber || ''
+        },
+        doctorSearchQuery
+      );
 
     // Deduplicate matches so that no identical doctor or duplicate organization entry appears multiple times
     const dedupMatches = (list: any[]) => {
       const seen = new Set<string>();
       return list.filter(doc => {
-        const key = (doc.name || '')
-          .toLowerCase()
-          .replace(/^(dr\.?|doctor|mr\.?|mrs\.?|ms\.?)\s*/i, '')
-          .replace(/[^a-z0-9]/g, '')
-          .trim() || doc.id;
+        const key = normalizeDoctorLookupKey(doc.name) || normalizeEntityKey(doc.name) || doc.id;
         if (seen.has(key)) return false;
         seen.add(key);
         return true;
       });
     };
 
+    const approvedAndRecovered = [...approvedReferrers, ...recoveredOrderDoctors];
     return {
-      approved: dedupMatches(approvedReferrers.filter(match)),
+      approved: dedupMatches(approvedAndRecovered.filter(match)),
       pending: dedupMatches(pendingReferrers.filter(match))
     };
-  }, [doctorSearchQuery, approvedReferrers, pendingReferrers]);
+  }, [doctorSearchQuery, approvedReferrers, recoveredOrderDoctors, pendingReferrers]);
 
   const filteredBeneficiaries = useMemo(() => {
     const query = beneficiarySearchQuery.trim().toLowerCase();
     const qNorm = normalizeEntityKey(query);
     if (!query) return allBeneficiaryOptions;
     return allBeneficiaryOptions.filter(r => {
-      const name = (r.name || '').toLowerCase();
-      const spec = (r.specialty || '').toLowerCase();
-      const hosp = (r.hospital || '').toLowerCase();
-      const org = (r.organizationName || '').toLowerCase();
-      const phone = (r.phone || '').toLowerCase();
+      if (matchesDoctorSearchQuery(r, query)) return true;
       return (
-        name.includes(query) ||
-        spec.includes(query) ||
-        hosp.includes(query) ||
-        org.includes(query) ||
-        phone.includes(query) ||
-        (qNorm.length >= 2 && (normalizeEntityKey(r.name).includes(qNorm) || normalizeEntityKey(r.organizationName).includes(qNorm)))
+        qNorm.length >= 2 &&
+        (normalizeEntityKey(r.name).includes(qNorm) ||
+          normalizeEntityKey(r.organizationName).includes(qNorm))
       );
     });
   }, [beneficiarySearchQuery, allBeneficiaryOptions]);
@@ -751,12 +724,14 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
       });
       setSelectedTestIds(matchedTestIds);
 
-      // 1. Resolve matching doctor by ID, exact name, or normalized key from live referrers
+      // 1. Resolve matching doctor by ID, exact name, or normalized key across master + recovered order doctors
       const docKeyNorm = normalizeEntityKey(orderBeingEdited.referringDoctorName);
-      const matchedDoc = referrers.find(r =>
+      const docLookupNorm = normalizeDoctorLookupKey(orderBeingEdited.referringDoctorName);
+      const matchedDoc = allDoctorLookupList.find(r =>
         (orderBeingEdited.referringDoctorId && r.id === orderBeingEdited.referringDoctorId) ||
         (orderBeingEdited.referringDoctorName && r.name.toLowerCase() === orderBeingEdited.referringDoctorName.toLowerCase()) ||
-        (docKeyNorm && normalizeEntityKey(r.name) === docKeyNorm)
+        (docKeyNorm && normalizeEntityKey(r.name) === docKeyNorm) ||
+        (docLookupNorm.length >= 3 && normalizeDoctorLookupKey(r.name) === docLookupNorm)
       );
       setSelectedDoctorId(matchedDoc ? matchedDoc.id : (orderBeingEdited.referringDoctorId || ''));
 
@@ -1175,7 +1150,12 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
     const targetBenName = p.commissionBeneficiaryName || lastOrderForPatient?.commissionBeneficiaryName;
 
     if (targetDocId || targetDocName) {
-      const matchDoc = referrers.find(r => (targetDocId && r.id === targetDocId) || (targetDocName && r.name.toLowerCase() === targetDocName.toLowerCase()));
+      const targetDocLookup = targetDocName ? normalizeDoctorLookupKey(targetDocName) : '';
+      const matchDoc = allDoctorLookupList.find(r =>
+        (targetDocId && r.id === targetDocId) ||
+        (targetDocName && r.name.toLowerCase() === targetDocName.toLowerCase()) ||
+        (targetDocLookup.length >= 3 && normalizeDoctorLookupKey(r.name) === targetDocLookup)
+      );
       if (matchDoc) {
         setSelectedDoctorId(matchDoc.id);
       }
@@ -1441,7 +1421,9 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
         : undefined;
 
       if (orderBeingEdited) {
-        const docObj = selectedDoctorId ? referrers.find(r => r.id === selectedDoctorId) : undefined;
+        const docObj = selectedDoctorId
+          ? (referrers.find(r => r.id === selectedDoctorId) || recoveredOrderDoctors.find(r => r.id === selectedDoctorId))
+          : undefined;
         const beneficiaryObj = (isBeneficiaryDifferent && selectedBeneficiaryId)
           ? allBeneficiaryOptions.find(r => r.id === selectedBeneficiaryId || normalizeEntityKey(r.name) === normalizeEntityKey(selectedBeneficiaryId))
           : undefined;
@@ -1584,7 +1566,9 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
         return;
       }
 
-      const effectiveDoc = selectedDoctorId ? referrers.find(r => r.id === selectedDoctorId) : undefined;
+      const effectiveDoc = selectedDoctorId
+        ? (referrers.find(r => r.id === selectedDoctorId) || recoveredOrderDoctors.find(r => r.id === selectedDoctorId))
+        : undefined;
       const effectiveBen = (isBeneficiaryDifferent && selectedBeneficiaryId)
         ? allBeneficiaryOptions.find(r => r.id === selectedBeneficiaryId || normalizeEntityKey(r.name) === normalizeEntityKey(selectedBeneficiaryId))
         : undefined;
@@ -1594,6 +1578,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
         patient: finalPatient,
         testIds: selectedTestIds,
         referringDoctorId: selectedDoctorId || undefined,
+        referringDoctorName: effectiveDoc ? effectiveDoc.name : undefined,
         commissionBeneficiaryId: isBeneficiaryDifferent && selectedBeneficiaryId ? (selectedBeneficiaryId === ATLAS_SELF_BENEFICIARY.id ? 'Atlas Self' : selectedBeneficiaryId) : (effectiveDoc ? effectiveDoc.id : undefined),
         commissionBeneficiaryName: isBeneficiaryDifferent && selectedBeneficiaryId
           ? (selectedBeneficiaryId === ATLAS_SELF_BENEFICIARY.id ? 'Atlas Self' : (effectiveBen ? (effectiveBen.name || effectiveBen.organizationName) : selectedBeneficiaryId))

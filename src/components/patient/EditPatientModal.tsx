@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { X, Save, User, Phone, Mail, MapPin, Heart, Shield, AlertCircle, Loader2, Stethoscope, Building2, Lock, Sparkles, CheckCircle2 } from 'lucide-react';
-import { Patient } from '../../types';
+import { Patient, ReferringDoctor } from '../../types';
 import { useDiagnostic } from '../../context/DiagnosticContext';
 import { parsePatientNameParts, normalizeAgeCalendar } from '../../utils/dateUtils';
+import { buildRecoveredOrderDoctors, normalizeDoctorLookupKey, normalizeEntityKey } from '../../utils/entityMatching';
 
 interface EditPatientModalProps {
   patient: Patient;
@@ -37,21 +38,47 @@ export const EditPatientModal: React.FC<EditPatientModalProps> = ({
   const [address, setAddress] = useState(patient.address || '');
   const [bloodGroup, setBloodGroup] = useState(patient.bloodGroup || '');
   const [abhaId, setAbhaId] = useState(patient.abhaId || '');
-  const { approvedReferrers, allOrders } = useDiagnostic();
+  const { referrers, approvedReferrers, deletedReferrerIds, allOrders } = useDiagnostic();
+
+  const selectableReferrers = useMemo(() => {
+    const recovered = buildRecoveredOrderDoctors(referrers, allOrders, deletedReferrerIds);
+    const seen = new Set<string>();
+    const list: ReferringDoctor[] = [];
+    const pushDoc = (doc: ReferringDoctor) => {
+      if (!doc || !doc.name || doc.status === 'REJECTED') return;
+      const key = normalizeDoctorLookupKey(doc.name) || normalizeEntityKey(doc.name) || doc.id;
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push(doc);
+    };
+    approvedReferrers.forEach(pushDoc);
+    referrers.filter(r => r.status !== 'REJECTED').forEach(pushDoc);
+    recovered.forEach(pushDoc);
+    return list.sort((a, b) => a.name.localeCompare(b.name));
+  }, [approvedReferrers, referrers, allOrders, deletedReferrerIds]);
 
   // Referring Doctor & Affiliated Commission Beneficiary state (Super Admin exclusive)
-  const [referringDoctorId, setReferringDoctorId] = useState(
-    patient.referringDoctorId || patient.beneficiaryId || ''
-  );
+  const resolvedInitialDocId = useMemo(() => {
+    const rawId = patient.referringDoctorId || patient.beneficiaryId || '';
+    if (rawId && selectableReferrers.some(r => r.id === rawId)) return rawId;
+    const normName = normalizeDoctorLookupKey(patient.referringDoctorName);
+    if (normName.length >= 3) {
+      const matched = selectableReferrers.find(r => normalizeDoctorLookupKey(r.name) === normName);
+      if (matched) return matched.id;
+    }
+    return rawId;
+  }, [patient.referringDoctorId, patient.beneficiaryId, patient.referringDoctorName, selectableReferrers]);
+
+  const [referringDoctorId, setReferringDoctorId] = useState(resolvedInitialDocId);
   const [isBeneficiaryDifferent, setIsBeneficiaryDifferent] = useState(
     Boolean(
       patient.commissionBeneficiaryId &&
-      patient.referringDoctorId &&
-      patient.commissionBeneficiaryId !== patient.referringDoctorId
+      resolvedInitialDocId &&
+      patient.commissionBeneficiaryId !== resolvedInitialDocId
     )
   );
   const [commissionBeneficiaryId, setCommissionBeneficiaryId] = useState(
-    patient.commissionBeneficiaryId || patient.referringDoctorId || patient.beneficiaryId || ''
+    patient.commissionBeneficiaryId || resolvedInitialDocId || ''
   );
 
   const patientDigits = (patient.phone || '').replace(/\D/g, '').slice(-10);
@@ -116,11 +143,11 @@ export const EditPatientModal: React.FC<EditPatientModalProps> = ({
     }
 
     setIsSaving(true);
-    const selectedDoc = approvedReferrers.find(r => r.id === referringDoctorId);
-    const docName = selectedDoc ? selectedDoc.name : (referringDoctorId ? 'Direct Walk-in' : undefined);
+    const selectedDoc = selectableReferrers.find(r => r.id === referringDoctorId);
+    const docName = selectedDoc ? selectedDoc.name : (referringDoctorId ? (patient.referringDoctorName || 'Direct Walk-in') : undefined);
 
     const effectiveBenId = isBeneficiaryDifferent ? commissionBeneficiaryId : referringDoctorId;
-    const selectedBen = approvedReferrers.find(r => r.id === effectiveBenId);
+    const selectedBen = selectableReferrers.find(r => r.id === effectiveBenId);
     let benName: string | undefined = undefined;
     if (selectedBen) {
       benName = selectedBen.organizationName || selectedBen.name;
@@ -404,7 +431,7 @@ export const EditPatientModal: React.FC<EditPatientModalProps> = ({
                   className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500 cursor-pointer"
                 >
                   <option value="">-- Direct Walk-in / Self-Prescribed --</option>
-                  {approvedReferrers.map(r => (
+                  {selectableReferrers.map(r => (
                     <option key={r.id} value={r.id}>
                       {r.name} {r.specialty ? `• ${r.specialty}` : ''} {r.organizationName ? `[${r.organizationName}]` : ''} ({r.commissionPct}%)
                     </option>
@@ -443,7 +470,7 @@ export const EditPatientModal: React.FC<EditPatientModalProps> = ({
                     className="w-full bg-white dark:bg-slate-900 border border-cyan-300 dark:border-cyan-700 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500 cursor-pointer"
                   >
                     <option value="">-- Direct / Walk-in Center Credit --</option>
-                    {approvedReferrers.map(r => (
+                    {selectableReferrers.map(r => (
                       <option key={r.id} value={r.id}>
                         {r.organizationName ? `${r.organizationName} (Dr. ${r.name})` : r.name} - {r.commissionPct}%
                       </option>

@@ -198,3 +198,40 @@ test('htmlSanitizer: strips executable vectors while keeping clinical layout mar
 
   assert.equal(htmlSanitizer.escapeHtml('<"Tom & Jerry">'), '&lt;&quot;Tom &amp; Jerry&quot;&gt;');
 });
+
+test('entityMatching: dot-agnostic doctor lookup, search query matching & historical order recovery', () => {
+  assert.equal(
+    entityMatching.normalizeDoctorLookupKey('DR.KHURSHID PATEL'),
+    entityMatching.normalizeDoctorLookupKey('Dr. Khurshid Patel')
+  );
+  assert.equal(
+    entityMatching.normalizeDoctorLookupKey('DR.KHURSHID PATEL'),
+    'khursidpatel'
+  );
+
+  const sampleDoc = {
+    id: 'doc-kp-1',
+    name: 'DR. KHURSHID PATEL',
+    specialty: 'Recovered from Order History',
+    hospital: 'Order Ledger History'
+  };
+  assert.equal(entityMatching.matchesDoctorSearchQuery(sampleDoc, 'khurshid'), true);
+  assert.equal(entityMatching.matchesDoctorSearchQuery(sampleDoc, 'dr khurshid'), true);
+  assert.equal(entityMatching.matchesDoctorSearchQuery(sampleDoc, 'dr.khurshid'), true);
+  assert.equal(entityMatching.matchesDoctorSearchQuery(sampleDoc, 'Khurshid Patel'), true);
+
+  const recovered = entityMatching.buildRecoveredOrderDoctors(
+    [{ id: 'doc-1', name: 'Dr. Rejected Doc', status: 'REJECTED' }],
+    [
+      { id: 'ord-1', referringDoctorName: 'DR. KHURSHID PATEL', isDeleted: false },
+      { id: 'ord-2', referringDoctorName: 'Dr. Deleted Doc', isDeleted: false },
+      { id: 'ord-3', referringDoctorName: 'Dr. Rejected Doc', isDeleted: false },
+      { id: 'ord-4', referringDoctorName: 'Direct / Walk-in', isDeleted: false }
+    ],
+    ['Dr. Deleted Doc']
+  );
+
+  assert.equal(recovered.length, 1);
+  assert.equal(recovered[0].name, 'DR. KHURSHID PATEL');
+  assert.equal(recovered[0].id, 'hist-doc-khursidpatel');
+});

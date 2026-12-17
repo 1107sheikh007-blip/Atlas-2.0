@@ -368,3 +368,44 @@ test('backend: AUTHENTICATE_STAFF & PATIENT_LOOKUP do not block when write lock 
   );
   assert.equal(writeRes.code, 'LOCK_TIMEOUT');
 });
+
+test('backend: tombstoned duplicate doctor row does not hide active row of same doctor', () => {
+  const { sandbox, ss } = createMockSpreadsheetHarness();
+  const docSheet = ss.getSheetByName('Referring_Doctors_Master');
+  docSheet.appendRow([
+    'doc-old-tombstoned',
+    'DR. KHURSHID PATEL',
+    'General Physician',
+    'City Clinic',
+    '9876500001',
+    'SELF',
+    '',
+    'APPROVED',
+    0,
+    0,
+    0,
+    0
+  ]);
+  docSheet.appendRow([
+    'doc-active-kp',
+    'Dr.Khurshid Patel',
+    'General Physician',
+    'City Clinic',
+    '9876500001',
+    'SELF',
+    '',
+    'APPROVED',
+    5,
+    5000,
+    500,
+    0
+  ]);
+
+  sandbox.recordTombstone(ss, 'DOCTOR', 'doc-old-tombstoned', '', '', 'DELETED', 'Old duplicate row', 'Super Admin');
+  const tombs = sandbox.fetchDeletedTombstones(ss);
+  const doctors = sandbox.fetchDoctorsFromSheet(docSheet, tombs.deletedDoctorSet);
+
+  const kp = doctors.find(d => d.id === 'doc-active-kp');
+  assert.ok(kp, 'Active doctor row must remain visible when older duplicate row ID is tombstoned');
+  assert.equal(doctors.filter(d => d.name.toLowerCase().includes('khurshid')).length, 1);
+});

@@ -16,7 +16,10 @@ import {
 } from '../../utils/dateUtils';
 import {
   normalizeEntityKey,
+  normalizeDoctorLookupKey,
+  isDirectOrSelfEntity,
   buildConsolidatedBeneficiaries,
+  buildRecoveredOrderDoctors,
   calculateOrderCommission,
   getEffectiveCommissionRate
 } from '../../utils/entityMatching';
@@ -185,6 +188,7 @@ export const AdminDashboard: React.FC = () => {
     referrers,
     pendingReferrers,
     approvedReferrers,
+    deletedReferrerIds,
     doctorRoster,
     approveReferringDoctor,
     rejectReferringDoctor,
@@ -583,6 +587,25 @@ export const AdminDashboard: React.FC = () => {
   const [editOrderDate, setEditOrderDate] = useState('');
   const [editOrderTime, setEditOrderTime] = useState('');
 
+  const recoveredOrderDoctors = useMemo(() => {
+    return buildRecoveredOrderDoctors(referrers, allOrders, deletedReferrerIds);
+  }, [referrers, allOrders, deletedReferrerIds]);
+
+  const editableDoctorOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const combined: ReferringDoctor[] = [];
+    const pushUnique = (doc: ReferringDoctor) => {
+      if (!doc || !doc.name || doc.status === 'REJECTED') return;
+      const key = normalizeDoctorLookupKey(doc.name) || normalizeEntityKey(doc.name) || doc.id;
+      if (seen.has(key)) return;
+      seen.add(key);
+      combined.push(doc);
+    };
+    referrers.filter(d => d.status !== 'REJECTED').forEach(pushUnique);
+    recoveredOrderDoctors.forEach(pushUnique);
+    return combined.sort((a, b) => a.name.localeCompare(b.name));
+  }, [referrers, recoveredOrderDoctors]);
+
   const openEditInvoiceModal = (ord: DiagnosticOrder) => {
     setEditingInvoiceOrder(ord);
     setEditPatientName(ord.patient.name);
@@ -590,7 +613,12 @@ export const AdminDashboard: React.FC = () => {
     setEditPatientGender(ord.patient.gender || 'Male');
     setEditPatientPhone(ord.patient.phone || '');
     setEditPatientAddress(ord.patient.address || '');
-    setEditDoctorId(ord.referringDoctorId || '');
+    const ordDocLookup = normalizeDoctorLookupKey(ord.referringDoctorName);
+    const matchedEditDoc = editableDoctorOptions.find(d =>
+      (ord.referringDoctorId && d.id === ord.referringDoctorId) ||
+      (ordDocLookup.length >= 3 && normalizeDoctorLookupKey(d.name) === ordDocLookup)
+    );
+    setEditDoctorId(ord.referringDoctorId || matchedEditDoc?.id || '');
     setEditDoctorName(ord.referringDoctorName || 'Direct / Walk-in');
     setEditBeneficiaryId(ord.commissionBeneficiaryId || '');
     setEditBeneficiaryName(ord.commissionBeneficiaryName || '');
@@ -1855,46 +1883,34 @@ export const AdminDashboard: React.FC = () => {
       return rawName.trim();
     };
 
+    const addPrescribingEntry = (raw: string, increment: number) => {
+      const name = getCanonicalName(raw);
+      if (!name) return;
+      const key = normalizeDoctorLookupKey(name) || normalizeEntityKey(name) || name.toLowerCase();
+      const existing = map.get(key);
+      if (existing) {
+        existing.count += increment;
+        if (!/^\s*dr\.?\b/i.test(existing.name) && /^\s*dr\.?\b/i.test(name)) {
+          existing.name = name;
+        }
+      } else {
+        map.set(key, { name, count: increment });
+      }
+    };
+
     referrers.forEach(r => {
-      const name = getCanonicalName(r.name || '');
-      if (name) {
-        const key = name.toLowerCase();
-        if (!map.has(key)) map.set(key, { name, count: 0 });
-      }
-      const org = getCanonicalName(r.organizationName || '');
-      if (org) {
-        const key = org.toLowerCase();
-        if (!map.has(key)) map.set(key, { name: org, count: 0 });
-      }
+      if (r.status === 'REJECTED') return;
+      if (r.name) addPrescribingEntry(r.name, 0);
+      if (r.organizationName) addPrescribingEntry(r.organizationName, 0);
     });
     allOrders.forEach(ord => {
       if (ord.isDeleted || ord.deletionPendingApproval) return;
       const rawName = (ord.referringDoctorName || '').trim();
-      if (rawName) {
-        const name = getCanonicalName(rawName);
-        const key = name.toLowerCase();
-        const existing = map.get(key);
-        if (existing) {
-          existing.count += 1;
-        } else {
-          map.set(key, { name, count: 1 });
-        }
-      }
+      if (rawName) addPrescribingEntry(rawName, 1);
       const rawAff = ((ord as any).doctorAffiliation || '').trim();
-      if (rawAff) {
-        const aff = getCanonicalName(rawAff);
-        const key = aff.toLowerCase();
-        const existing = map.get(key);
-        if (existing) {
-          existing.count += 1;
-        } else {
-          map.set(key, { name: aff, count: 1 });
-        }
-      }
+      if (rawAff) addPrescribingEntry(rawAff, 1);
     });
-    // Only return beneficiaries that have at least 1 actual affiliated order
     return Array.from(map.values())
-      .filter(b => b.count > 0)
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [referrers, allOrders]);
 
@@ -9340,14 +9356,24 @@ export const AdminDashboard: React.FC = () => {
                       Prescribing / Referring Doctor
                     </label>
                     <select
-                      value={editDoctorId || (editDoctorName === 'Direct / Walk-in' ? '' : editDoctorName)}
+                      value={
+                        editableDoctorOptions.find(
+                          d =>
+                            (editDoctorId && d.id === editDoctorId) ||
+                            (!isDirectOrSelfEntity(editDoctorName) &&
+                              normalizeDoctorLookupKey(d.name) === normalizeDoctorLookupKey(editDoctorName))
+                        )?.id ||
+                        (editDoctorName === 'Direct / Walk-in' || editDoctorName === 'Direct Walk-in'
+                          ? ''
+                          : editDoctorId || editDoctorName)
+                      }
                       onChange={e => {
                         const val = e.target.value;
                         if (!val) {
                           setEditDoctorId('');
                           setEditDoctorName('Direct / Walk-in');
                         } else {
-                          const doc = referrers.find(r => r.id === val);
+                          const doc = editableDoctorOptions.find(r => r.id === val);
                           if (doc) {
                             setEditDoctorId(doc.id);
                             setEditDoctorName(doc.name);
@@ -9365,19 +9391,20 @@ export const AdminDashboard: React.FC = () => {
                     >
                       <option value="">Direct / Walk-in (Self)</option>
                       {editDoctorName &&
-                        editDoctorName !== 'Direct / Walk-in' &&
-                        editDoctorName !== 'Direct Walk-in' &&
-                        !referrers.some(d => d.status !== 'REJECTED' && (d.id === editDoctorId || normalizeEntityKey(d.name) === normalizeEntityKey(editDoctorName))) && (
+                        !isDirectOrSelfEntity(editDoctorName) &&
+                        !editableDoctorOptions.some(
+                          d =>
+                            d.id === editDoctorId ||
+                            normalizeEntityKey(d.name) === normalizeEntityKey(editDoctorName) ||
+                            normalizeDoctorLookupKey(d.name) === normalizeDoctorLookupKey(editDoctorName)
+                        ) && (
                           <option value={editDoctorId || editDoctorName}>{editDoctorName}</option>
                         )}
-                      {referrers
-                        .filter(d => d.status !== 'REJECTED')
-                        .sort((a, b) => a.name.localeCompare(b.name))
-                        .map(doc => (
-                          <option key={doc.id} value={doc.id}>
-                            {doc.name} ({doc.specialty || doc.hospital || `${doc.commissionPct}%`}){doc.status === 'PENDING_APPROVAL' ? ' [Pending]' : ''}
-                          </option>
-                        ))}
+                      {editableDoctorOptions.map(doc => (
+                        <option key={doc.id} value={doc.id}>
+                          {doc.name} ({doc.specialty || doc.hospital || `${doc.commissionPct}%`}){doc.status === 'PENDING_APPROVAL' ? ' [Pending]' : ''}
+                        </option>
+                      ))}
                     </select>
                   </div>
                   <div>

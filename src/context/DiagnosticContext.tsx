@@ -17,7 +17,10 @@ import {
 } from '../utils/dateUtils';
 import {
   getEffectiveCommissionRate,
-  calculateOrderCommission
+  calculateOrderCommission,
+  normalizeDoctorLookupKey,
+  normalizeEntityKey,
+  isDirectOrSelfEntity
 } from '../utils/entityMatching';
 import { sanitizeClinicalHtml } from '../utils/htmlSanitizer';
 import {
@@ -116,6 +119,7 @@ interface DiagnosticContextType {
   referrers: ReferringDoctor[];
   pendingReferrers: ReferringDoctor[];
   approvedReferrers: ReferringDoctor[];
+  deletedReferrerIds: string[];
   addReferringDoctor: (doc: Omit<ReferringDoctor, 'id' | 'totalReferralsCount' | 'totalRevenueGenerated' | 'totalCommissionEarned' | 'payoutPaid' | 'addedAt'>) => string;
   approveReferringDoctor: (id: string, commissionPct?: number, updatedFields?: Partial<ReferringDoctor>) => void;
   updateReferringDoctor: (id: string, updatedFields: Partial<ReferringDoctor>) => void;
@@ -294,8 +298,9 @@ const AUTH_STORAGE_KEY = 'ATLAS_DIAGNOSTICS_AUTH_USER_V12';
 
 export const normalizeDocNameKey = (name?: string) => {
   const raw = String(name || '')
+    .trim()
     .toLowerCase()
-    .replace(/^(dr\.?|doctor|mr\.?|mrs\.?|ms\.?)\s*/i, '')
+    .replace(/^(?:dr|doctor|mr|mrs|ms|miss|prof|pt)(?:\.\s*|\s+)/i, '')
     .replace(/[^a-z0-9]/g, '')
     .replace(/sh/g, 's')
     .trim();
@@ -3149,8 +3154,9 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const normalizeDocNameKey = (name?: string) => {
     const raw = String(name || '')
+      .trim()
       .toLowerCase()
-      .replace(/^(dr\.?|doctor|mr\.?|mrs\.?|ms\.?)\s*/i, '')
+      .replace(/^(?:dr|doctor|mr|mrs|ms|miss|prof|pt)(?:\.\s*|\s+)/i, '')
       .replace(/[^a-z0-9]/g, '')
       .replace(/sh/g, 's')
       .trim();
@@ -4142,15 +4148,44 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         finalDoctorId = createdId;
         finalDoctorName = newDoctorDetails.name;
       }
-    } else if (finalDoctorId) {
-      const doc = referrers.find(r => r.id === finalDoctorId);
+    } else if (finalDoctorId || finalDoctorName) {
+      const targetDocKey = finalDoctorName ? normalizeDoctorLookupKey(finalDoctorName) : '';
+      const doc = referrersRef.current.find(r =>
+        (finalDoctorId && r.id === finalDoctorId) ||
+        (targetDocKey.length >= 3 && normalizeDoctorLookupKey(r.name) === targetDocKey)
+      );
       if (doc) {
-        if (!finalDoctorName) finalDoctorName = doc.name;
+        finalDoctorId = doc.id;
+        finalDoctorName = doc.name;
+      } else if (finalDoctorName && !isDirectOrSelfEntity(finalDoctorName)) {
+        const isSyntheticId = !finalDoctorId || /^(hist-doc-|hist-ben-|org-ben-)/i.test(finalDoctorId);
+        if (isSyntheticId) {
+          const restoredId = addReferringDoctor({
+            name: finalDoctorName.trim(),
+            specialty: '',
+            qualification: '',
+            registrationNo: '',
+            hospital: '',
+            phone: '',
+            email: '',
+            commissionPct: 0,
+            affiliationType: 'SELF',
+            organizationName: '',
+            status: 'APPROVED',
+            addedByRole: 'SUPER_ADMIN'
+          });
+          finalDoctorId = restoredId;
+        }
+      } else if (/^(hist-doc-|hist-ben-|org-ben-)/i.test(String(finalDoctorId || ''))) {
+        finalDoctorId = undefined;
       }
     }
 
     // Determine Doctor Affiliation (e.g. Clinic, Hospital, or Organization)
-    const matchingDoc = referrers.find(r => (finalDoctorId && r.id === finalDoctorId) || (finalDoctorName && r.name.toLowerCase() === finalDoctorName.toLowerCase()));
+    const matchingDoc = referrersRef.current.find(r =>
+      (finalDoctorId && r.id === finalDoctorId) ||
+      (finalDoctorName && normalizeDoctorLookupKey(r.name) === normalizeDoctorLookupKey(finalDoctorName))
+    );
     const finalDoctorAffiliation = (newDoctorDetails && (newDoctorDetails.organizationName || newDoctorDetails.hospital)) ||
       matchingDoc?.organizationName || matchingDoc?.hospital || '';
 
@@ -4589,11 +4624,53 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
         const canEditDoctor = isSuperAdmin || !ord.referringDoctorName;
 
+        let resolvedUpdateDoctorId = updates.referringDoctorId;
+        const resolvedUpdateDoctorName = updates.referringDoctorName;
+        if (
+          canEditDoctor &&
+          resolvedUpdateDoctorId &&
+          /^(hist-doc-|hist-ben-|org-ben-)/i.test(resolvedUpdateDoctorId) &&
+          resolvedUpdateDoctorName &&
+          !isDirectOrSelfEntity(resolvedUpdateDoctorName)
+        ) {
+          const existingByNorm = referrersRef.current.find(
+            r => normalizeDoctorLookupKey(r.name) === normalizeDoctorLookupKey(resolvedUpdateDoctorName)
+          );
+          if (existingByNorm) {
+            resolvedUpdateDoctorId = existingByNorm.id;
+          } else {
+            resolvedUpdateDoctorId = addReferringDoctor({
+              name: resolvedUpdateDoctorName.trim(),
+              specialty: '',
+              qualification: '',
+              registrationNo: '',
+              hospital: '',
+              phone: '',
+              email: '',
+              commissionPct: 0,
+              affiliationType: 'SELF',
+              organizationName: '',
+              status: 'APPROVED',
+              addedByRole: 'SUPER_ADMIN'
+            });
+          }
+        } else if (
+          canEditDoctor &&
+          resolvedUpdateDoctorName &&
+          !resolvedUpdateDoctorId &&
+          !isDirectOrSelfEntity(resolvedUpdateDoctorName)
+        ) {
+          const matchedRef = referrersRef.current.find(
+            r => r.status !== 'REJECTED' && normalizeEntityKey(r.name) === normalizeEntityKey(resolvedUpdateDoctorName)
+          );
+          if (matchedRef) resolvedUpdateDoctorId = matchedRef.id;
+        }
+
         const finalReferringDoctorId = canEditDoctor
-          ? (updates.referringDoctorId !== undefined ? updates.referringDoctorId : ord.referringDoctorId)
+          ? (resolvedUpdateDoctorId !== undefined ? resolvedUpdateDoctorId : ord.referringDoctorId)
           : ord.referringDoctorId;
         const finalReferringDoctorName = canEditDoctor
-          ? (updates.referringDoctorName !== undefined ? updates.referringDoctorName : ord.referringDoctorName)
+          ? (resolvedUpdateDoctorName !== undefined ? resolvedUpdateDoctorName : ord.referringDoctorName)
           : ord.referringDoctorName;
         const finalCommissionBeneficiaryId = canEditDoctor
           ? (updates.commissionBeneficiaryId !== undefined ? updates.commissionBeneficiaryId : ord.commissionBeneficiaryId)
@@ -5545,6 +5622,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     referrers,
     pendingReferrers,
     approvedReferrers,
+    deletedReferrerIds,
     addReferringDoctor,
     approveReferringDoctor,
     updateReferringDoctor,
@@ -5655,6 +5733,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     referrers,
     pendingReferrers,
     approvedReferrers,
+    deletedReferrerIds,
     doctorRoster,
     activePatients,
     patients,

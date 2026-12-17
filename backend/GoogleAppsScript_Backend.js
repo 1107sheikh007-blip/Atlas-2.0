@@ -459,7 +459,8 @@ function doGet(e) {
     // Action: GET_DOCTORS (Reads referring partners & organizations)
     if (action === "GET_DOCTORS" || action === "GET_REFERRALS") {
       var docSheet = ss.getSheetByName(SHEET_NAMES.DOCTORS);
-      var doctors = fetchDoctorsFromSheet(docSheet);
+      var docTombstones = fetchDeletedTombstones(ss);
+      var doctors = fetchDoctorsFromSheet(docSheet, docTombstones.deletedDoctorSet);
       return createJsonResponse({
         status: "SUCCESS",
         count: doctors.length,
@@ -576,9 +577,7 @@ function doGet(e) {
       var snapshotPatients = fetchPatientsFromSheet(ss.getSheetByName(SHEET_NAMES.PATIENTS)).filter(function (p) {
         return !tombstones.deletedPatientSet[String(p.id || "").trim().toLowerCase()];
       });
-      var snapshotDoctors = fetchDoctorsFromSheet(ss.getSheetByName(SHEET_NAMES.DOCTORS)).filter(function (doc) {
-        return !tombstones.deletedDoctorSet[String(doc.id || "").trim().toLowerCase()];
-      });
+      var snapshotDoctors = fetchDoctorsFromSheet(ss.getSheetByName(SHEET_NAMES.DOCTORS), tombstones.deletedDoctorSet);
       var snapshotAppointments = fetchAppointmentsFromSheet(ss.getSheetByName(SHEET_NAMES.APPOINTMENTS)).filter(function (a) {
         if (tombstones.deletedAppointmentSet[String(a.id || "").trim().toLowerCase()]) return false;
         if (!isSuperAdminReq && authSession.assignedCenterId && a.centerId && a.centerId !== authSession.assignedCenterId) return false;
@@ -2675,9 +2674,10 @@ function fetchPatientsFromSheet(patSheet) {
   return patients;
 }
 
-function fetchDoctorsFromSheet(docSheet) {
+function fetchDoctorsFromSheet(docSheet, deletedDoctorSet) {
   var doctors = [];
   if (!docSheet) return doctors;
+  var deletedLookup = deletedDoctorSet || {};
   var dData = docSheet.getDataRange().getValues();
   if (dData.length <= 1) return doctors;
   var headers = dData[0];
@@ -2741,6 +2741,7 @@ function fetchDoctorsFromSheet(docSheet) {
       if (/^(ref|doc)-/i.test(col16Str)) docId = col16Str;
     }
     if (!docId) docId = "ref-" + d;
+    if (deletedLookup[String(docId).trim().toLowerCase()]) continue;
 
     var rawPhone = String(getVal(["Phone", "Mobile", "Contact"], 4, "")).trim();
     if (rawPhone === docName || rawPhone === "SELF" || rawPhone === "ORGANIZATION" || rawPhone === "PENDING_APPROVAL") {
@@ -2770,7 +2771,7 @@ function fetchDoctorsFromSheet(docSheet) {
       payoutPaid: Number(getVal(["Payout Paid (₹)", "Payout Paid", "Payout"], 11, 0)) || 0
     };
 
-    var normNameKey = docName.toLowerCase().replace(/^(dr\.?|mr\.?|mrs\.?|ms\.?)\s+/i, '').replace(/[^a-z0-9]/g, '').trim();
+    var normNameKey = docName.toLowerCase().replace(/^(?:dr|mr|mrs|ms|miss|prof|pt)(?:\.\s*|\s+)/i, '').replace(/[^a-z0-9]/g, '').trim();
     var lookupKey = normNameKey.length >= 3 ? normNameKey : docId.toLowerCase();
 
     if (!docMap[lookupKey]) {

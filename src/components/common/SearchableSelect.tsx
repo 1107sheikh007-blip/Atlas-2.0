@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useId } from 'react';
 import { Search, ChevronDown, Check, X } from 'lucide-react';
+import { matchesDoctorSearchQuery } from '../../utils/entityMatching';
 
 export interface SearchableOption {
   value: string;
@@ -62,12 +63,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
 
   const filtered = options.filter(opt => {
     if (!query.trim()) return true;
-    const q = query.toLowerCase();
-    return (
-      opt.label.toLowerCase().includes(q) ||
-      (opt.subLabel && opt.subLabel.toLowerCase().includes(q)) ||
-      opt.value.toLowerCase().includes(q)
-    );
+    return matchesDoctorSearchQuery(opt, query);
   });
 
   return (
