@@ -9432,13 +9432,13 @@ export const AdminDashboard: React.FC = () => {
                           <Plus className="w-3 h-3" />
                           <span>Add New</span>
                         </button>
-                      ) : (
+                      ) : !isManager ? (
                         <span className="text-[10px] text-amber-700 font-semibold lowercase tracking-normal flex items-center gap-1">
-                          <Lock className="w-3 h-3" /> super admin only
+                          <Lock className="w-3 h-3" /> super admin / manager only
                         </span>
-                      )}
+                      ) : null}
                     </div>
-                    {isSuperAdmin ? (
+                    {(isSuperAdmin || isManager) ? (
                       <select
                         value={(() => {
                           if (!editBeneficiaryId && (!editBeneficiaryName || editBeneficiaryName === 'Direct / Walk-in' || editBeneficiaryName === 'Direct Walk-in')) return '';

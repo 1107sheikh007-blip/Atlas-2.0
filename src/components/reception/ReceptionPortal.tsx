@@ -19,6 +19,7 @@ import {
 import {
   buildConsolidatedBeneficiaries,
   buildRecoveredOrderDoctors,
+  canEditOrderDoctorOrBeneficiary,
   matchesDoctorSearchQuery,
   normalizeDoctorLookupKey,
   normalizeEntityKey
@@ -601,7 +602,11 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
     (orderBeingEdited && (orderBeingEdited.referringDoctorId || orderBeingEdited.referringDoctorName)) ||
     (selectedPatientId && (patients.find(p => p.id === selectedPatientId)?.referringDoctorId || patients.find(p => p.id === selectedPatientId)?.referringDoctorName))
   );
-  const canModifyPrescribingDoctor = isSuperAdmin || !isDocHardlinkedToPatientOrOrder;
+  const effectiveDoctorEditorRole = isSuperAdmin ? 'SUPER_ADMIN' : (isManager ? 'CENTER_MANAGER' : currentRole);
+  const canModifyPrescribingDoctor = canEditOrderDoctorOrBeneficiary(
+    effectiveDoctorEditorRole,
+    isDocHardlinkedToPatientOrOrder
+  );
 
   // Filtered lists for Doctor Combobox (includes both master doctors & order-ledger recovered MIS doctors)
   const filteredDoctors = useMemo(() => {
@@ -2404,6 +2409,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                             <button
                               type="button"
                               onClick={() => {
+                                doctorClearedExplicitlyRef.current = true;
                                 setSelectedDoctorId('');
                                 if (!isBeneficiaryDifferent) setSelectedBeneficiaryId('');
                                 setDoctorSearchQuery('');
@@ -2415,7 +2421,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                             </button>
                           </>
                         ) : (
-                          <div className="flex items-center gap-1.5 px-2.5 py-1 bg-amber-50 border border-amber-200 rounded-xl text-[10px] font-bold text-amber-800 shrink-0" title="Only Super Admin can change a hard-linked referring doctor">
+                          <div className="flex items-center gap-1.5 px-2.5 py-1 bg-amber-50 border border-amber-200 rounded-xl text-[10px] font-bold text-amber-800 shrink-0" title="Only Super Admin or Center Manager can change a hard-linked referring doctor">
                             <Lock className="w-3 h-3 text-amber-600" />
                             <span>Hard-Linked</span>
                           </div>
@@ -2607,8 +2613,8 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                   )}
                 </div>
 
-                {/* Decoupled Commission Beneficiary Selector (Super Admin restricted during order editing) */}
-                {(!orderBeingEdited || isSuperAdmin) ? (
+                {/* Decoupled Commission Beneficiary Selector (Super Admin & Center Manager allowed during order editing; blocked for Receptionist) */}
+                {(!orderBeingEdited || isSuperAdmin || isManager) ? (
                   <div className="pt-2 border-t border-slate-100 space-y-2">
                     <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-slate-700 select-none">
                       <input
@@ -2627,9 +2633,9 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                         className="rounded border-slate-300 text-sky-600 focus:ring-sky-500 w-4 h-4 cursor-pointer"
                       />
                       <span>Referrer / Beneficiary is different from Prescribing Doctor</span>
-                      {orderBeingEdited && isSuperAdmin && (
+                      {orderBeingEdited && (isSuperAdmin || isManager) && (
                         <span className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded ml-auto">
-                          Super Admin Edit
+                          {isSuperAdmin ? 'Super Admin Edit' : 'Manager Edit'}
                         </span>
                       )}
                     </label>
@@ -2786,7 +2792,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                   )}
                 </div>
                 ) : (
-                  /* Read-only notice for non-superadmin users editing an order */
+                  /* Read-only notice for non-admin/non-manager users (e.g. Receptionist) editing an order */
                   <div className="pt-2 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between p-2.5 bg-slate-50 rounded-xl border border-slate-200">
                     <div className="flex items-center gap-1.5">
                       <Lock className="w-3.5 h-3.5 text-slate-400" />
@@ -2795,7 +2801,7 @@ export const ReceptionPortal: React.FC<ReceptionPortalProps> = ({ onClose, onOrd
                         {orderBeingEdited.commissionBeneficiaryName || orderBeingEdited.referringDoctorName || 'Prescribing Doctor'}
                       </span>
                     </div>
-                    <span className="text-[10px] text-slate-400 italic">Only Super Admin can change beneficiary</span>
+                    <span className="text-[10px] text-slate-400 italic">Only Super Admin or Center Manager can change beneficiary</span>
                   </div>
                 )}
               </div>

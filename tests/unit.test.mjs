@@ -234,4 +234,10 @@ test('entityMatching: dot-agnostic doctor lookup, search query matching & histor
   assert.equal(recovered.length, 1);
   assert.equal(recovered[0].name, 'DR. KHURSHID PATEL');
   assert.equal(recovered[0].id, 'hist-doc-khursidpatel');
+
+  // Role permissions: Super Admin & Center Manager can change existing order doctor/beneficiary; Receptionist cannot
+  assert.equal(entityMatching.canEditOrderDoctorOrBeneficiary('SUPER_ADMIN', true), true);
+  assert.equal(entityMatching.canEditOrderDoctorOrBeneficiary('CENTER_MANAGER', true), true);
+  assert.equal(entityMatching.canEditOrderDoctorOrBeneficiary('RECEPTIONIST', true), false);
+  assert.equal(entityMatching.canEditOrderDoctorOrBeneficiary('RECEPTIONIST', false), true);
 });

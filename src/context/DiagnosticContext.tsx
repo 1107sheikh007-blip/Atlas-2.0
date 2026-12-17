@@ -20,7 +20,8 @@ import {
   calculateOrderCommission,
   normalizeDoctorLookupKey,
   normalizeEntityKey,
-  isDirectOrSelfEntity
+  isDirectOrSelfEntity,
+  canEditOrderDoctorOrBeneficiary
 } from '../utils/entityMatching';
 import { sanitizeClinicalHtml } from '../utils/htmlSanitizer';
 import {
@@ -4602,6 +4603,8 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const updateOrder = (orderId: string, updates: Partial<DiagnosticOrder>) => {
     let updatedOrderRecord: DiagnosticOrder | undefined;
     const isSuperAdmin = currentRole === 'SUPER_ADMIN' || currentUser?.role === 'SUPER_ADMIN';
+    const isManager = currentRole === 'CENTER_MANAGER' || currentUser?.role === 'CENTER_MANAGER';
+    const effectiveEditorRole = isSuperAdmin ? 'SUPER_ADMIN' : (isManager ? 'CENTER_MANAGER' : currentRole);
     const next = ordersRef.current.map(ord => {
       if (ord.id === orderId || ord.invoiceNumber === orderId) {
         const subtotal = updates.tests
@@ -4622,7 +4625,10 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         const dueAmount = Math.max(0, totalAmount - paidAmount);
         const paymentStatus = dueAmount === 0 ? 'PAID' : paidAmount > 0 ? 'PARTIAL' : 'DUE';
 
-        const canEditDoctor = isSuperAdmin || !ord.referringDoctorName;
+        const canEditDoctor = canEditOrderDoctorOrBeneficiary(
+          effectiveEditorRole,
+          Boolean(ord.referringDoctorName)
+        );
 
         let resolvedUpdateDoctorId = updates.referringDoctorId;
         const resolvedUpdateDoctorName = updates.referringDoctorName;
@@ -4651,7 +4657,7 @@ export const DiagnosticProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               affiliationType: 'SELF',
               organizationName: '',
               status: 'APPROVED',
-              addedByRole: 'SUPER_ADMIN'
+              addedByRole: isManager && !isSuperAdmin ? 'CENTER_MANAGER' : 'SUPER_ADMIN'
             });
           }
         } else if (

@@ -289,6 +289,17 @@ export const doesOrderMatchEntity = (
   return false;
 };
 
+export const canEditOrderDoctorOrBeneficiary = (
+  role?: string | null,
+  hasExistingDoctorOrBeneficiary = false
+): boolean => {
+  const normalizedRole = String(role || '').trim().toUpperCase();
+  if (normalizedRole === 'SUPER_ADMIN' || normalizedRole === 'CENTER_MANAGER') {
+    return true;
+  }
+  return !hasExistingDoctorOrBeneficiary;
+};
+
 /**
  * Strips leading clinical honorifics safely (handling both "Dr. Khurshid" and "Dr.Khurshid"
  * without truncating words like "Drip") for search/token comparison.
